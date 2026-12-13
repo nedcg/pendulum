@@ -1,0 +1,361 @@
+import type { WorldEvent } from '../game/types';
+
+function resolveAudioContextCtor(): typeof AudioContext | null {
+  if (typeof globalThis === 'undefined') {
+    return null;
+  }
+  if (typeof globalThis.AudioContext === 'function') {
+    return globalThis.AudioContext;
+  }
+  return null;
+}
+
+export class GameAudio {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private muted = false;
+
+  unlock(): void {
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  playEvents(events: readonly WorldEvent[]): void {
+    if (this.muted || events.length === 0) {
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') {
+      return;
+    }
+
+    for (const event of events) {
+      switch (event.kind) {
+        case 'hookLaunched':
+          this.playHookLaunched(ctx);
+          break;
+        case 'hookAnchored':
+          this.playHookAnchored(ctx);
+          break;
+        case 'hookReleased':
+          this.playHookReleased(ctx);
+          break;
+        case 'cannonFired':
+          this.playCannonFired(ctx);
+          break;
+        case 'asteroidHit':
+          this.playAsteroidHit(ctx);
+          break;
+        case 'asteroidShattered':
+          this.playAsteroidShattered(ctx);
+          break;
+        case 'stageCleared':
+          this.playStageCleared(ctx);
+          break;
+        case 'robotDied':
+          this.playRobotDied(ctx);
+          break;
+        default: {
+          const _exhaustive: never = event;
+          void _exhaustive;
+        }
+      }
+    }
+  }
+
+  destroy(): void {
+    if (this.ctx) {
+      void this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.noiseBuffer = null;
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.ctx) {
+      return this.ctx;
+    }
+    const Ctor = resolveAudioContextCtor();
+    if (!Ctor) {
+      return null;
+    }
+    try {
+      this.ctx = new Ctor();
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 0.5);
+      return this.ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  private createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
+    const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      channel[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  private playHookLaunched(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.085);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
+  private playHookAnchored(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const partials: readonly [number, number, OscillatorType][] = [
+      [520, 0.12, 'square'],
+      [785, 0.08, 'triangle'],
+    ];
+    for (const [freq, peak, type] of partials) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.11);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.Q.setValueAtTime(2.5, now);
+
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.045,
+      peakGain: 0.09,
+      filterType: 'highpass',
+      startFreq: 1800,
+      endFreq: 900,
+    });
+  }
+
+  private playHookReleased(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.055);
+
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  private playCannonFired(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const bass = ctx.createOscillator();
+    const bassGain = ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(175, now);
+    bass.frequency.exponentialRampToValueAtTime(44, now + 0.17);
+
+    bassGain.gain.setValueAtTime(0.24, now);
+    bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    bass.connect(bassGain);
+    bassGain.connect(ctx.destination);
+    bass.start(now);
+    bass.stop(now + 0.19);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.15,
+      peakGain: 0.18,
+      filterType: 'lowpass',
+      startFreq: 1100,
+      endFreq: 180,
+    });
+  }
+
+  private playAsteroidHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.09);
+
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.075,
+      peakGain: 0.09,
+      filterType: 'bandpass',
+      startFreq: 650,
+      endFreq: 260,
+    });
+  }
+
+  private playAsteroidShattered(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+
+    subGain.gain.setValueAtTime(0.16, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.26);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.28,
+      peakGain: 0.2,
+      filterType: 'lowpass',
+      startFreq: 950,
+      endFreq: 140,
+    });
+
+    this.playNoiseBurst(ctx, {
+      startTime: now + 0.015,
+      durationSec: 0.12,
+      peakGain: 0.12,
+      filterType: 'highpass',
+      startFreq: 2200,
+      endFreq: 1100,
+    });
+  }
+
+  private playStageCleared(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const notes: readonly number[] = [523.25, 659.25, 783.99, 1046.5];
+    for (let i = 0; i < notes.length; i++) {
+      const freq = notes[i];
+      if (freq === undefined) {
+        continue;
+      }
+      const start = now + i * 0.085;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.14, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.36);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    }
+  }
+
+  private playRobotDied(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.setValueAtTime(210, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.42);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(240, now + 0.42);
+
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  private playNoiseBurst(
+    ctx: AudioContext,
+    options: {
+      readonly startTime: number;
+      readonly durationSec: number;
+      readonly peakGain: number;
+      readonly filterType: BiquadFilterType;
+      readonly startFreq: number;
+      readonly endFreq: number;
+    },
+  ): void {
+    if (!this.noiseBuffer) {
+      return;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = options.filterType;
+    filter.frequency.setValueAtTime(options.startFreq, options.startTime);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(40, options.endFreq),
+      options.startTime + options.durationSec,
+    );
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(options.peakGain, options.startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, options.startTime + options.durationSec);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(options.startTime);
+    source.stop(options.startTime + options.durationSec + 0.01);
+  }
+}

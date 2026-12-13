@@ -1,0 +1,987 @@
+import * as Phaser from 'phaser';
+import {
+  CANNON_MUZZLE_OFFSET,
+  OOB_MARGIN_BOTTOM,
+  OOB_MARGIN_LEFT,
+  OOB_MARGIN_RIGHT,
+  OOB_MARGIN_TOP,
+  VIEWPORT_HEIGHT,
+  VIEWPORT_WIDTH,
+} from '../game/config';
+import { computeShoulderWorldPosition } from '../game/hooks';
+import type {
+  AsteroidId,
+  AsteroidSnapshot,
+  HookHand,
+  HookState,
+  ProjectileSnapshot,
+  RobotSnapshot,
+  Vec2,
+  WorldEvent,
+  WorldSnapshot,
+} from '../game/types';
+
+const COLOR_BG = 0x070b14;
+const COLOR_LEFT_HOOK = 0x38bdf8;
+const COLOR_RIGHT_HOOK = 0xf59e0b;
+const COLOR_ANCHOR_FILL = 0x1e293b;
+const COLOR_ANCHOR_INNER = 0x334155;
+const COLOR_ANCHOR_RIM = 0x64748b;
+const COLOR_BREAKABLE_FILL = 0x451a03;
+const COLOR_BREAKABLE_INNER = 0x7c2d12;
+const COLOR_BREAKABLE_RIM = 0xd97706;
+const COLOR_BREAKABLE_CRACK = 0xfbbf24;
+const COLOR_HAZARD = 0xef4444;
+const COLOR_PORTAL_OUTER = 0x22d3ee;
+const COLOR_PORTAL_INNER = 0xa7f3d0;
+const EDGE_WARNING_DISTANCE = 110;
+
+interface Star {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly alpha: number;
+  readonly parallax: number;
+  readonly color: number;
+}
+
+interface AsteroidShape {
+  readonly angles: readonly number[];
+  readonly radii: readonly number[];
+  readonly cracks: readonly (readonly [Vec2, Vec2])[];
+}
+
+interface SparkParticle {
+  readonly kind: 'spark';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: number;
+  age: number;
+  maxAge: number;
+}
+
+interface ShardParticle {
+  readonly kind: 'shard';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  spin: number;
+  size: number;
+  color: number;
+  rimColor: number;
+  age: number;
+  maxAge: number;
+}
+
+interface RingParticle {
+  readonly kind: 'ring';
+  x: number;
+  y: number;
+  startRadius: number;
+  endRadius: number;
+  color: number;
+  age: number;
+  maxAge: number;
+}
+
+type Particle = SparkParticle | ShardParticle | RingParticle;
+
+function hashString(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function createRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hookAccentColor(hand: HookHand): number {
+  return hand === 'left' ? COLOR_LEFT_HOOK : COLOR_RIGHT_HOOK;
+}
+
+function positiveMod(value: number, modulus: number): number {
+  return ((value % modulus) + modulus) % modulus;
+}
+
+export class WorldRenderer {
+  private readonly bgGraphics: Phaser.GameObjects.Graphics;
+  private readonly worldGraphics: Phaser.GameObjects.Graphics;
+  private readonly overlayGraphics: Phaser.GameObjects.Graphics;
+  private readonly stars: readonly Star[];
+  private readonly asteroidShapes = new Map<AsteroidId, AsteroidShape>();
+  private particles: Particle[] = [];
+
+  constructor(scene: Phaser.Scene) {
+    this.bgGraphics = scene.add.graphics().setScrollFactor(0).setDepth(0);
+    this.worldGraphics = scene.add.graphics().setScrollFactor(1).setDepth(10);
+    this.overlayGraphics = scene.add.graphics().setScrollFactor(0).setDepth(20);
+    this.stars = this.generateStars();
+  }
+
+  clearParticles(): void {
+    this.particles = [];
+  }
+
+  consumeEvents(events: readonly WorldEvent[]): void {
+    for (const event of events) {
+      switch (event.kind) {
+        case 'hookLaunched':
+          this.spawnSparks(event.origin, event.direction, hookAccentColor(event.hand), 5, 110, 0.18);
+          break;
+        case 'hookAnchored':
+          this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 10, 170, 0.28);
+          this.particles.push({
+            kind: 'ring',
+            x: event.point.x,
+            y: event.point.y,
+            startRadius: 4,
+            endRadius: 26,
+            color: hookAccentColor(event.hand),
+            age: 0,
+            maxAge: 0.24,
+          });
+          break;
+        case 'hookReleased':
+          this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 4, 80, 0.16);
+          break;
+        case 'cannonFired':
+          this.spawnCannonBurst(event.origin, event.direction);
+          break;
+        case 'asteroidHit':
+          this.spawnRadialSparks(event.point, 0xfbbf24, 9, 190, 0.25);
+          break;
+        case 'asteroidShattered':
+          this.spawnShatterShards(event.position, event.radius);
+          break;
+        case 'robotDied':
+          this.spawnRadialSparks(event.position, COLOR_HAZARD, 18, 240, 0.55);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 10,
+            endRadius: 72,
+            color: COLOR_HAZARD,
+            age: 0,
+            maxAge: 0.45,
+          });
+          break;
+        case 'stageCleared':
+          this.spawnRadialSparks(event.position, COLOR_PORTAL_INNER, 22, 260, 0.65);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 12,
+            endRadius: 96,
+            color: COLOR_PORTAL_OUTER,
+            age: 0,
+            maxAge: 0.55,
+          });
+          break;
+        default: {
+          const _exhaustive: never = event;
+          void _exhaustive;
+        }
+      }
+    }
+  }
+
+  updateParticles(dtSec: number): void {
+    if (this.particles.length === 0) {
+      return;
+    }
+    const next: Particle[] = [];
+    for (const p of this.particles) {
+      p.age += dtSec;
+      if (p.age >= p.maxAge) {
+        continue;
+      }
+      if (p.kind === 'spark') {
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.vx *= 0.96;
+        p.vy *= 0.96;
+      } else if (p.kind === 'shard') {
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.angle += p.spin * dtSec;
+        p.vx *= 0.985;
+        p.vy *= 0.985;
+      }
+      next.push(p);
+    }
+    this.particles = next;
+  }
+
+  render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): void {
+    this.drawBackground(snapshot.cameraX, timeMs);
+
+    const g = this.worldGraphics;
+    g.clear();
+
+    this.drawFinishPortal(g, snapshot.finishPortal, timeMs);
+
+    for (const asteroid of snapshot.asteroids) {
+      this.drawAsteroid(g, asteroid);
+    }
+
+    this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left);
+    this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right);
+    this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
+    this.drawRobot(g, snapshot.robot, timeMs);
+
+    for (const proj of snapshot.projectiles) {
+      this.drawProjectile(g, proj);
+    }
+
+    this.drawParticles(g);
+    this.drawLeftHazardWall(g, snapshot.cameraX, timeMs);
+    this.drawEdgeWarnings(snapshot, timeMs);
+  }
+
+  destroy(): void {
+    this.bgGraphics.destroy();
+    this.worldGraphics.destroy();
+    this.overlayGraphics.destroy();
+    this.particles = [];
+  }
+
+  private generateStars(): Star[] {
+    const rng = createRng(0x5a7f1c3d);
+    const palette: readonly number[] = [0xe2e8f0, 0xbae6fd, 0xfef3c7, 0x94a3b8];
+    const layers: readonly { count: number; parallax: number; minR: number; maxR: number; alpha: number }[] = [
+      { count: 70, parallax: 0.12, minR: 0.7, maxR: 1.3, alpha: 0.42 },
+      { count: 48, parallax: 0.28, minR: 1.1, maxR: 1.9, alpha: 0.65 },
+      { count: 26, parallax: 0.52, minR: 1.5, maxR: 2.5, alpha: 0.88 },
+    ];
+
+    const stars: Star[] = [];
+    for (const layer of layers) {
+      for (let i = 0; i < layer.count; i++) {
+        const colorIndex = Math.floor(rng() * palette.length);
+        const color = palette[colorIndex] ?? 0xe2e8f0;
+        stars.push({
+          x: rng() * VIEWPORT_WIDTH,
+          y: rng() * VIEWPORT_HEIGHT,
+          radius: layer.minR + rng() * (layer.maxR - layer.minR),
+          alpha: layer.alpha * (0.7 + rng() * 0.3),
+          parallax: layer.parallax,
+          color,
+        });
+      }
+    }
+    return stars;
+  }
+
+  private drawBackground(cameraX: number, timeMs: number): void {
+    const g = this.bgGraphics;
+    g.clear();
+
+    g.fillStyle(COLOR_BG, 1);
+    g.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+
+    const gridSpacing = 160;
+    const gridOffsetX = positiveMod(-cameraX * 0.18, gridSpacing);
+    g.lineStyle(1, 0x132036, 0.32);
+    for (let x = gridOffsetX; x < VIEWPORT_WIDTH; x += gridSpacing) {
+      g.lineBetween(x, 0, x, VIEWPORT_HEIGHT);
+    }
+    for (let y = 80; y < VIEWPORT_HEIGHT; y += gridSpacing) {
+      g.lineBetween(0, y, VIEWPORT_WIDTH, y);
+    }
+
+    const twinklePhase = timeMs * 0.0025;
+    for (let i = 0; i < this.stars.length; i++) {
+      const star = this.stars[i];
+      if (!star) {
+        continue;
+      }
+      const sx = positiveMod(star.x - cameraX * star.parallax, VIEWPORT_WIDTH);
+      const twinkle = 0.82 + 0.18 * Math.sin(twinklePhase + i * 1.37);
+      g.fillStyle(star.color, star.alpha * twinkle);
+      g.fillCircle(sx, star.y, star.radius);
+    }
+  }
+
+  private getAsteroidShape(id: AsteroidId): AsteroidShape {
+    const existing = this.asteroidShapes.get(id);
+    if (existing) {
+      return existing;
+    }
+
+    const rng = createRng(hashString(id));
+    const vertexCount = 9 + Math.floor(rng() * 4);
+    const angles: number[] = [];
+    const radii: number[] = [];
+
+    for (let i = 0; i < vertexCount; i++) {
+      const baseAngle = (i / vertexCount) * Phaser.Math.TAU;
+      const jitter = (rng() - 0.5) * (Phaser.Math.TAU / vertexCount) * 0.28;
+      angles.push(baseAngle + jitter);
+      radii.push(0.84 + rng() * 0.2);
+    }
+
+    const cracks: [Vec2, Vec2][] = [];
+    const crackCount = 4;
+    for (let i = 0; i < crackCount; i++) {
+      const a = rng() * Phaser.Math.TAU;
+      const innerR = 0.12 + rng() * 0.2;
+      const outerR = 0.68 + rng() * 0.22;
+      cracks.push([
+        { x: Math.cos(a) * innerR, y: Math.sin(a) * innerR },
+        { x: Math.cos(a + 0.18) * outerR, y: Math.sin(a + 0.18) * outerR },
+      ]);
+    }
+
+    const shape: AsteroidShape = { angles, radii, cracks };
+    this.asteroidShapes.set(id, shape);
+    return shape;
+  }
+
+  private drawAsteroid(g: Phaser.GameObjects.Graphics, asteroid: AsteroidSnapshot): void {
+    const shape = this.getAsteroidShape(asteroid.id);
+    const outerPoints: Phaser.Math.Vector2[] = [];
+    const innerPoints: Phaser.Math.Vector2[] = [];
+
+    for (let i = 0; i < shape.angles.length; i++) {
+      const a = (shape.angles[i] ?? 0) + asteroid.angle;
+      const rScale = shape.radii[i] ?? 1;
+      const r = asteroid.radius * rScale;
+      outerPoints.push(
+        new Phaser.Math.Vector2(
+          asteroid.position.x + Math.cos(a) * r,
+          asteroid.position.y + Math.sin(a) * r,
+        ),
+      );
+      innerPoints.push(
+        new Phaser.Math.Vector2(
+          asteroid.position.x + Math.cos(a) * r * 0.64,
+          asteroid.position.y + Math.sin(a) * r * 0.64,
+        ),
+      );
+    }
+
+    if (asteroid.kind === 'anchor') {
+      g.fillStyle(COLOR_ANCHOR_FILL, 1);
+      g.fillPoints(outerPoints, true, true);
+
+      g.fillStyle(COLOR_ANCHOR_INNER, 0.72);
+      g.fillPoints(innerPoints, true, true);
+
+      g.lineStyle(2.2, COLOR_ANCHOR_RIM, 0.95);
+      g.strokePoints(outerPoints, true, true);
+
+      const coreRadius = Math.max(8, Math.min(20, asteroid.radius * 0.34));
+      g.lineStyle(2.5, COLOR_LEFT_HOOK, 0.55);
+      g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+      g.lineStyle(1.2, 0xe0f2fe, 0.85);
+      g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.52);
+    } else {
+      g.fillStyle(COLOR_BREAKABLE_FILL, 1);
+      g.fillPoints(outerPoints, true, true);
+
+      g.fillStyle(COLOR_BREAKABLE_INNER, 0.78);
+      g.fillPoints(innerPoints, true, true);
+
+      g.lineStyle(2.2, COLOR_BREAKABLE_RIM, 0.95);
+      g.strokePoints(outerPoints, true, true);
+
+      const damaged = asteroid.maxHp > 0 && asteroid.hp < asteroid.maxHp;
+      const crackAlpha = damaged ? 0.95 : 0.32;
+      const crackWidth = damaged ? 2.4 : 1.2;
+      g.lineStyle(crackWidth, damaged ? COLOR_BREAKABLE_CRACK : 0xf97316, crackAlpha);
+
+      const cosA = Math.cos(asteroid.angle);
+      const sinA = Math.sin(asteroid.angle);
+      for (const [p0, p1] of shape.cracks) {
+        const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
+        const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
+        const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
+        const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
+        g.lineBetween(x0, y0, x1, y1);
+      }
+
+      if (damaged) {
+        g.fillStyle(0xfbbf24, 0.45);
+        g.fillCircle(asteroid.position.x, asteroid.position.y, asteroid.radius * 0.22);
+      }
+    }
+  }
+
+  private drawHook(
+    g: Phaser.GameObjects.Graphics,
+    robot: RobotSnapshot,
+    hand: HookHand,
+    hook: HookState,
+  ): void {
+    if (hook.kind === 'stowed') {
+      return;
+    }
+
+    const shoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, hand);
+    const tip = hook.kind === 'anchored' ? hook.worldAnchor : hook.position;
+    const accent = hookAccentColor(hand);
+
+    const dx = tip.x - shoulder.x;
+    const dy = tip.y - shoulder.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) {
+      return;
+    }
+
+    const isAnchored = hook.kind === 'anchored';
+    const isTaut = isAnchored && hook.taut;
+    const slack = isAnchored && !isTaut ? Math.max(0, hook.chainLength - dist) : 0;
+
+    const midX = (shoulder.x + tip.x) * 0.5;
+    const midY = (shoulder.y + tip.y) * 0.5;
+    const perpX = -dy / dist;
+    const perpY = dx / dist;
+    const sagSign = hand === 'left' ? -1 : 1;
+    const sagAmount = Math.min(48, slack * 0.45) * sagSign;
+    const ctrlX = midX + perpX * sagAmount;
+    const ctrlY = midY + perpY * sagAmount;
+
+    const linkSpacing = 12;
+    const steps = Math.max(2, Math.ceil(dist / linkSpacing));
+
+    if (isTaut) {
+      g.lineStyle(6, accent, 0.24);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+      g.lineStyle(2.4, 0xf8fafc, 0.9);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+    }
+
+    let prevX = shoulder.x;
+    let prevY = shoulder.y;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const inv = 1 - t;
+      const px = isTaut
+        ? shoulder.x + dx * t
+        : inv * inv * shoulder.x + 2 * inv * t * ctrlX + t * t * tip.x;
+      const py = isTaut
+        ? shoulder.y + dy * t
+        : inv * inv * shoulder.y + 2 * inv * t * ctrlY + t * t * tip.y;
+
+      const linkColor = i % 2 === 0 ? accent : 0xcbd5e1;
+      g.lineStyle(isTaut ? 2.6 : 2.0, linkColor, isTaut ? 1 : 0.85);
+      g.lineBetween(prevX, prevY, px, py);
+
+      if (i < steps) {
+        g.fillStyle(0x0f172a, 1);
+        g.fillCircle(px, py, 2.2);
+        g.lineStyle(1.1, linkColor, 0.9);
+        g.strokeCircle(px, py, 2.6);
+      }
+
+      prevX = px;
+      prevY = py;
+    }
+
+    const tangentX = isTaut ? dx : tip.x - ctrlX;
+    const tangentY = isTaut ? dy : tip.y - ctrlY;
+    const headAngle = Math.atan2(tangentY, tangentX);
+    this.drawHarpoonHead(g, tip, headAngle, accent, isTaut);
+  }
+
+  private drawHarpoonHead(
+    g: Phaser.GameObjects.Graphics,
+    tip: Vec2,
+    angle: number,
+    color: number,
+    isTaut: boolean,
+  ): void {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const tipX = tip.x + cosA * 5;
+    const tipY = tip.y + sinA * 5;
+    const leftX = tip.x - cosA * 8 - sinA * 5.5;
+    const leftY = tip.y - sinA * 8 + cosA * 5.5;
+    const rightX = tip.x - cosA * 8 + sinA * 5.5;
+    const rightY = tip.y - sinA * 8 - cosA * 5.5;
+
+    g.fillStyle(color, 1);
+    g.fillTriangle(tipX, tipY, leftX, leftY, rightX, rightY);
+    g.lineStyle(1.2, 0xf8fafc, 0.9);
+    g.strokeTriangle(tipX, tipY, leftX, leftY, rightX, rightY);
+
+    if (isTaut) {
+      g.lineStyle(2, color, 0.75);
+      g.strokeCircle(tip.x, tip.y, 9);
+    }
+  }
+
+  private drawAimReticle(
+    g: Phaser.GameObjects.Graphics,
+    robot: RobotSnapshot,
+    aimWorld: Vec2,
+    phaseKind: WorldSnapshot['phase']['kind'],
+  ): void {
+    if (phaseKind === 'dead') {
+      return;
+    }
+    const dirX = Math.cos(robot.aimAngle);
+    const dirY = Math.sin(robot.aimAngle);
+    const startX = robot.position.x + dirX * (CANNON_MUZZLE_OFFSET + 6);
+    const startY = robot.position.y + dirY * (CANNON_MUZZLE_OFFSET + 6);
+    const dx = aimWorld.x - startX;
+    const dy = aimWorld.y - startY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 14) {
+      const dashLen = 8;
+      const gapLen = 8;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const maxLen = Math.min(dist - 10, 420);
+      g.lineStyle(1.2, 0x94a3b8, 0.35);
+      for (let d = 0; d < maxLen; d += dashLen + gapLen) {
+        const segEnd = Math.min(d + dashLen, maxLen);
+        g.lineBetween(
+          startX + ux * d,
+          startY + uy * d,
+          startX + ux * segEnd,
+          startY + uy * segEnd,
+        );
+      }
+    }
+
+    const r = 9;
+    g.lineStyle(1.5, 0x38bdf8, 0.8);
+    g.strokeCircle(aimWorld.x, aimWorld.y, r);
+    g.lineBetween(aimWorld.x - r - 4, aimWorld.y, aimWorld.x - r + 2, aimWorld.y);
+    g.lineBetween(aimWorld.x + r - 2, aimWorld.y, aimWorld.x + r + 4, aimWorld.y);
+    g.lineBetween(aimWorld.x, aimWorld.y - r - 4, aimWorld.x, aimWorld.y - r + 2);
+    g.lineBetween(aimWorld.x, aimWorld.y + r - 2, aimWorld.x, aimWorld.y + r + 4);
+  }
+
+  private drawRobot(g: Phaser.GameObjects.Graphics, robot: RobotSnapshot, timeMs: number): void {
+    const { x, y } = robot.position;
+    const r = robot.radius;
+    const speed = Math.hypot(robot.velocity.x, robot.velocity.y);
+
+    if (speed > 25) {
+      const vx = -robot.velocity.x / speed;
+      const vy = -robot.velocity.y / speed;
+      const intensity = Math.min(1, speed / 340);
+      const flameLen = 10 + intensity * 16 + Math.sin(timeMs * 0.04) * 3;
+      const baseX = x + vx * (r - 2);
+      const baseY = y + vy * (r - 2);
+      const tipX = baseX + vx * flameLen;
+      const tipY = baseY + vy * flameLen;
+      const sideX = -vy * (5 + intensity * 3);
+      const sideY = vx * (5 + intensity * 3);
+
+      g.fillStyle(0x38bdf8, 0.42 * intensity);
+      g.fillTriangle(tipX, tipY, baseX + sideX, baseY + sideY, baseX - sideX, baseY - sideY);
+      g.fillStyle(0xe0f2fe, 0.65 * intensity);
+      g.fillCircle(baseX + vx * 3, baseY + vy * 3, 3.5);
+    }
+
+    const readyRatio =
+      robot.cannonCooldownMaxMs > 0
+        ? Math.max(0, Math.min(1, 1 - robot.cannonCooldownMs / robot.cannonCooldownMaxMs))
+        : 1;
+    const ringRadius = r + 5;
+    if (readyRatio < 1) {
+      g.lineStyle(2.2, 0x334155, 0.55);
+      g.strokeCircle(x, y, ringRadius);
+      g.lineStyle(2.4, 0xfbbf24, 0.9);
+      g.beginPath();
+      g.arc(
+        x,
+        y,
+        ringRadius,
+        -Math.PI / 2,
+        -Math.PI / 2 + readyRatio * Phaser.Math.TAU,
+        false,
+      );
+      g.strokePath();
+    } else {
+      g.lineStyle(1.4, 0x38bdf8, 0.35);
+      g.strokeCircle(x, y, ringRadius);
+    }
+
+    const leftShoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, 'left');
+    const rightShoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, 'right');
+
+    g.fillStyle(0x0f172a, 1);
+    g.fillCircle(leftShoulder.x, leftShoulder.y, 5.5);
+    g.lineStyle(2, COLOR_LEFT_HOOK, 0.95);
+    g.strokeCircle(leftShoulder.x, leftShoulder.y, 5.5);
+
+    g.fillStyle(0x0f172a, 1);
+    g.fillCircle(rightShoulder.x, rightShoulder.y, 5.5);
+    g.lineStyle(2, COLOR_RIGHT_HOOK, 0.95);
+    g.strokeCircle(rightShoulder.x, rightShoulder.y, 5.5);
+
+    g.fillStyle(0x1e293b, 1);
+    g.fillCircle(x, y, r);
+    g.lineStyle(2.5, 0x94a3b8, 1);
+    g.strokeCircle(x, y, r);
+
+    g.fillStyle(0x0f172a, 1);
+    g.fillCircle(x, y, r * 0.58);
+    g.lineStyle(1.4, 0x475569, 0.9);
+    g.strokeCircle(x, y, r * 0.58);
+
+    const visorX = x + Math.cos(robot.aimAngle) * 4;
+    const visorY = y + Math.sin(robot.aimAngle) * 4;
+    g.fillStyle(0x38bdf8, 0.92);
+    g.fillCircle(visorX, visorY, 4.2);
+
+    const cosA = Math.cos(robot.aimAngle);
+    const sinA = Math.sin(robot.aimAngle);
+    const perpX = -sinA;
+    const perpY = cosA;
+    const barrelStart = r * 0.45;
+    const barrelEnd = CANNON_MUZZLE_OFFSET + 2;
+    const halfW = 4.2;
+
+    const p0 = new Phaser.Math.Vector2(
+      x + cosA * barrelStart + perpX * halfW,
+      y + sinA * barrelStart + perpY * halfW,
+    );
+    const p1 = new Phaser.Math.Vector2(
+      x + cosA * barrelEnd + perpX * (halfW * 0.8),
+      y + sinA * barrelEnd + perpY * (halfW * 0.8),
+    );
+    const p2 = new Phaser.Math.Vector2(
+      x + cosA * barrelEnd - perpX * (halfW * 0.8),
+      y + sinA * barrelEnd - perpY * (halfW * 0.8),
+    );
+    const p3 = new Phaser.Math.Vector2(
+      x + cosA * barrelStart - perpX * halfW,
+      y + sinA * barrelStart - perpY * halfW,
+    );
+
+    g.fillStyle(0x64748b, 1);
+    g.fillPoints([p0, p1, p2, p3], true, true);
+    g.lineStyle(1.4, 0xe2e8f0, 0.95);
+    g.strokePoints([p0, p1, p2, p3], true, true);
+
+    if (readyRatio >= 1) {
+      g.fillStyle(0xfef08a, 0.85);
+      g.fillCircle(x + cosA * barrelEnd, y + sinA * barrelEnd, 2.4);
+    }
+  }
+
+  private drawProjectile(g: Phaser.GameObjects.Graphics, proj: ProjectileSnapshot): void {
+    const speed = Math.hypot(proj.velocity.x, proj.velocity.y);
+    if (speed > 1) {
+      const ux = proj.velocity.x / speed;
+      const uy = proj.velocity.y / speed;
+      const tailX = proj.position.x - ux * 24;
+      const tailY = proj.position.y - uy * 24;
+      g.lineStyle(proj.radius * 1.4, 0xf97316, 0.38);
+      g.lineBetween(tailX, tailY, proj.position.x, proj.position.y);
+      g.lineStyle(proj.radius * 0.75, 0xfef08a, 0.85);
+      g.lineBetween(
+        proj.position.x - ux * 12,
+        proj.position.y - uy * 12,
+        proj.position.x,
+        proj.position.y,
+      );
+    }
+
+    g.fillStyle(0xf97316, 0.35);
+    g.fillCircle(proj.position.x, proj.position.y, proj.radius * 1.8);
+    g.fillStyle(0xfef08a, 1);
+    g.fillCircle(proj.position.x, proj.position.y, proj.radius);
+  }
+
+  private drawFinishPortal(
+    g: Phaser.GameObjects.Graphics,
+    portal: WorldSnapshot['finishPortal'],
+    timeMs: number,
+  ): void {
+    const t = timeMs * 0.0022;
+    const { x, y, radius } = portal;
+
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.1);
+    g.fillCircle(x, y, radius * 1.35);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.16);
+    g.fillCircle(x, y, radius);
+    g.fillStyle(COLOR_PORTAL_INNER, 0.25);
+    g.fillCircle(x, y, radius * 0.55);
+
+    const ringCount = 3;
+    for (let i = 0; i < ringCount; i++) {
+      const r = radius * (0.45 + i * 0.27);
+      const dir = i % 2 === 0 ? 1 : -1;
+      const startAngle = t * dir * (1.2 + i * 0.4) + i * 1.1;
+      g.lineStyle(2.6 - i * 0.4, i === 0 ? COLOR_PORTAL_INNER : COLOR_PORTAL_OUTER, 0.9);
+      g.beginPath();
+      g.arc(x, y, r, startAngle, startAngle + Math.PI * 1.25, false);
+      g.strokePath();
+    }
+
+    g.lineStyle(1.5, 0xffffff, 0.75);
+    g.strokeCircle(x, y, radius * 0.22 + Math.sin(t * 3) * 3);
+  }
+
+  private drawLeftHazardWall(g: Phaser.GameObjects.Graphics, cameraX: number, timeMs: number): void {
+    const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.008);
+
+    g.fillStyle(COLOR_HAZARD, 0.18 * pulse);
+    g.fillRect(cameraX, 0, 14, VIEWPORT_HEIGHT);
+    g.fillStyle(COLOR_HAZARD, 0.08 * pulse);
+    g.fillRect(cameraX + 14, 0, 22, VIEWPORT_HEIGHT);
+
+    g.lineStyle(3, 0xfca5a5, 0.95 * pulse);
+    g.lineBetween(cameraX + 2, 0, cameraX + 2, VIEWPORT_HEIGHT);
+
+    const tickSpacing = 36;
+    const offset = positiveMod(timeMs * 0.045, tickSpacing);
+    g.lineStyle(2, COLOR_HAZARD, 0.8);
+    for (let y = offset; y < VIEWPORT_HEIGHT; y += tickSpacing) {
+      g.lineBetween(cameraX + 2, y, cameraX + 12, y - 8);
+    }
+  }
+
+  private drawEdgeWarnings(snapshot: WorldSnapshot, timeMs: number): void {
+    const g = this.overlayGraphics;
+    g.clear();
+
+    if (snapshot.phase.kind !== 'playing') {
+      return;
+    }
+
+    const screenX = snapshot.robot.position.x - snapshot.cameraX;
+    const screenY = snapshot.robot.position.y;
+    const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.015);
+
+    const distLeft = screenX + OOB_MARGIN_LEFT;
+    const distRight = VIEWPORT_WIDTH + OOB_MARGIN_RIGHT - screenX;
+    const distTop = screenY + OOB_MARGIN_TOP;
+    const distBottom = VIEWPORT_HEIGHT + OOB_MARGIN_BOTTOM - screenY;
+
+    if (distLeft < EDGE_WARNING_DISTANCE + OOB_MARGIN_LEFT) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distLeft - OOB_MARGIN_LEFT) / EDGE_WARNING_DISTANCE));
+      this.drawChevron(g, 28, Phaser.Math.Clamp(screenY, 72, VIEWPORT_HEIGHT - 72), Math.PI, urgency * pulse);
+    }
+    if (distRight < EDGE_WARNING_DISTANCE + OOB_MARGIN_RIGHT) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distRight - OOB_MARGIN_RIGHT) / EDGE_WARNING_DISTANCE));
+      this.drawChevron(
+        g,
+        VIEWPORT_WIDTH - 28,
+        Phaser.Math.Clamp(screenY, 72, VIEWPORT_HEIGHT - 72),
+        0,
+        urgency * pulse,
+      );
+    }
+    if (distTop < EDGE_WARNING_DISTANCE + OOB_MARGIN_TOP) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distTop - OOB_MARGIN_TOP) / EDGE_WARNING_DISTANCE));
+      this.drawChevron(
+        g,
+        Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
+        68,
+        -Math.PI / 2,
+        urgency * pulse,
+      );
+    }
+    if (distBottom < EDGE_WARNING_DISTANCE + OOB_MARGIN_BOTTOM) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distBottom - OOB_MARGIN_BOTTOM) / EDGE_WARNING_DISTANCE));
+      this.drawChevron(
+        g,
+        Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
+        VIEWPORT_HEIGHT - 44,
+        Math.PI / 2,
+        urgency * pulse,
+      );
+    }
+  }
+
+  private drawChevron(
+    g: Phaser.GameObjects.Graphics,
+    x: number,
+    y: number,
+    angle: number,
+    alpha: number,
+  ): void {
+    if (alpha <= 0.04) {
+      return;
+    }
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+
+    for (let i = 0; i < 2; i++) {
+      const offset = i * 9;
+      const cx = x - cosA * offset;
+      const cy = y - sinA * offset;
+      const tipX = cx + cosA * 10;
+      const tipY = cy + sinA * 10;
+      const leftX = cx - cosA * 6 - sinA * 10;
+      const leftY = cy - sinA * 6 + cosA * 10;
+      const rightX = cx - cosA * 6 + sinA * 10;
+      const rightY = cy - sinA * 6 - cosA * 10;
+
+      g.lineStyle(3, COLOR_HAZARD, alpha * (1 - i * 0.3));
+      g.lineBetween(leftX, leftY, tipX, tipY);
+      g.lineBetween(rightX, rightY, tipX, tipY);
+    }
+  }
+
+  private drawParticles(g: Phaser.GameObjects.Graphics): void {
+    for (const p of this.particles) {
+      const progress = p.age / p.maxAge;
+      const alpha = Math.max(0, 1 - progress);
+
+      switch (p.kind) {
+        case 'spark': {
+          g.fillStyle(p.color, alpha);
+          g.fillCircle(p.x, p.y, Math.max(0.8, p.radius * (1 - progress * 0.5)));
+          break;
+        }
+        case 'shard': {
+          const cosA = Math.cos(p.angle);
+          const sinA = Math.sin(p.angle);
+          const s = p.size * (1 - progress * 0.25);
+          const pts = [
+            new Phaser.Math.Vector2(p.x + cosA * s, p.y + sinA * s),
+            new Phaser.Math.Vector2(p.x - sinA * s * 0.75, p.y + cosA * s * 0.75),
+            new Phaser.Math.Vector2(p.x - cosA * s * 0.9, p.y - sinA * s * 0.6),
+            new Phaser.Math.Vector2(p.x + sinA * s * 0.65, p.y - cosA * s * 0.8),
+          ];
+          g.fillStyle(p.color, alpha);
+          g.fillPoints(pts, true, true);
+          g.lineStyle(1.2, p.rimColor, alpha);
+          g.strokePoints(pts, true, true);
+          break;
+        }
+        case 'ring': {
+          const r = p.startRadius + (p.endRadius - p.startRadius) * progress;
+          g.lineStyle(2.5 * alpha, p.color, alpha);
+          g.strokeCircle(p.x, p.y, r);
+          break;
+        }
+        default: {
+          const _exhaustive: never = p;
+          void _exhaustive;
+        }
+      }
+    }
+  }
+
+  private spawnSparks(
+    origin: Vec2,
+    direction: Vec2,
+    color: number,
+    count: number,
+    speed: number,
+    maxAge: number,
+  ): void {
+    const baseAngle = Math.atan2(direction.y, direction.x);
+    for (let i = 0; i < count; i++) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      const spd = speed * (0.4 + Math.random() * 0.75);
+      this.particles.push({
+        kind: 'spark',
+        x: origin.x,
+        y: origin.y,
+        vx: Math.cos(baseAngle + spread) * spd,
+        vy: Math.sin(baseAngle + spread) * spd,
+        radius: 1.8 + Math.random() * 1.8,
+        color,
+        age: 0,
+        maxAge: maxAge * (0.7 + Math.random() * 0.5),
+      });
+    }
+  }
+
+  private spawnRadialSparks(
+    origin: Vec2,
+    color: number,
+    count: number,
+    speed: number,
+    maxAge: number,
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.35;
+      const spd = speed * (0.35 + Math.random() * 0.8);
+      this.particles.push({
+        kind: 'spark',
+        x: origin.x,
+        y: origin.y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        radius: 1.8 + Math.random() * 2.2,
+        color,
+        age: 0,
+        maxAge: maxAge * (0.7 + Math.random() * 0.5),
+      });
+    }
+  }
+
+  private spawnCannonBurst(origin: Vec2, direction: Vec2): void {
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: 3,
+      endRadius: 20,
+      color: 0xfef08a,
+      age: 0,
+      maxAge: 0.14,
+    });
+    this.spawnSparks(origin, direction, 0xfef08a, 8, 220, 0.22);
+    this.spawnSparks(
+      origin,
+      { x: -direction.x, y: -direction.y },
+      0x38bdf8,
+      5,
+      140,
+      0.24,
+    );
+  }
+
+  private spawnShatterShards(origin: Vec2, radius: number): void {
+    const shardCount = Math.max(7, Math.min(14, Math.round(radius * 0.32)));
+    for (let i = 0; i < shardCount; i++) {
+      const angle = (i / shardCount) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.4;
+      const speed = 70 + Math.random() * 190;
+      this.particles.push({
+        kind: 'shard',
+        x: origin.x + Math.cos(angle) * (radius * 0.3),
+        y: origin.y + Math.sin(angle) * (radius * 0.3),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 9,
+        size: 5 + Math.random() * 7,
+        color: COLOR_BREAKABLE_INNER,
+        rimColor: COLOR_BREAKABLE_CRACK,
+        age: 0,
+        maxAge: 0.55 + Math.random() * 0.35,
+      });
+    }
+    this.spawnRadialSparks(origin, 0xfbbf24, 14, 240, 0.35);
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: radius * 0.4,
+      endRadius: radius * 1.9,
+      color: 0xf97316,
+      age: 0,
+      maxAge: 0.32,
+    });
+  }
+}
