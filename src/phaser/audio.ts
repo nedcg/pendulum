@@ -79,6 +79,9 @@ export class GameAudio {
         case 'robotHealed':
           this.playRobotHealed(ctx);
           break;
+        case 'propulsionStarted':
+          this.playPropulsionThruster(ctx);
+          break;
         case 'stageCleared':
           this.playStageCleared(ctx);
           break;
@@ -111,7 +114,7 @@ export class GameAudio {
     }
     try {
       this.ctx = new Ctor();
-      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 0.5);
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 1.6);
       return this.ctx;
     } catch {
       return null;
@@ -462,6 +465,86 @@ export class GameAudio {
       gain.connect(ctx.destination);
       osc.start(start);
       osc.stop(start + 0.22);
+    }
+  }
+
+  private playPropulsionThruster(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const duration = 1.42;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(125, now);
+    sub.frequency.exponentialRampToValueAtTime(36, now + 0.28);
+
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.28, now + 0.02);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.34);
+
+    if (this.noiseBuffer) {
+      const jetSource = ctx.createBufferSource();
+      jetSource.buffer = this.noiseBuffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.Q.setValueAtTime(1.1, now);
+      bandpass.frequency.setValueAtTime(220, now);
+      bandpass.frequency.exponentialRampToValueAtTime(1350, now + duration * 0.78);
+      bandpass.frequency.exponentialRampToValueAtTime(700, now + duration);
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(520, now);
+      lowpass.frequency.exponentialRampToValueAtTime(2600, now + duration * 0.72);
+      lowpass.frequency.exponentialRampToValueAtTime(950, now + duration);
+
+      const jetGain = ctx.createGain();
+      jetGain.gain.setValueAtTime(0.001, now);
+      jetGain.gain.linearRampToValueAtTime(0.22, now + 0.09);
+      jetGain.gain.setValueAtTime(0.22, now + duration * 0.68);
+      jetGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      jetSource.connect(bandpass);
+      bandpass.connect(lowpass);
+      lowpass.connect(jetGain);
+      jetGain.connect(ctx.destination);
+      jetSource.start(now);
+      jetSource.stop(now + duration + 0.02);
+    }
+
+    const turbineFilter = ctx.createBiquadFilter();
+    turbineFilter.type = 'lowpass';
+    turbineFilter.frequency.setValueAtTime(850, now);
+    turbineFilter.frequency.exponentialRampToValueAtTime(2600, now + duration * 0.75);
+    turbineFilter.frequency.exponentialRampToValueAtTime(1100, now + duration);
+
+    const turbineGain = ctx.createGain();
+    turbineGain.gain.setValueAtTime(0.001, now);
+    turbineGain.gain.linearRampToValueAtTime(0.11, now + 0.14);
+    turbineGain.gain.setValueAtTime(0.11, now + duration * 0.68);
+    turbineGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    turbineFilter.connect(turbineGain);
+    turbineGain.connect(ctx.destination);
+
+    const harmonics: readonly [OscillatorType, number, number][] = [
+      ['sawtooth', 105, 320],
+      ['triangle', 210, 640],
+    ];
+    for (const [type, startFreq, endFreq] of harmonics) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration * 0.85);
+      osc.connect(turbineFilter);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
     }
   }
 

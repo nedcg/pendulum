@@ -51,6 +51,9 @@ import {
   PROJECTILE_LIFETIME_MS,
   PROJECTILE_RADIUS,
   PROJECTILE_SPEED,
+  PROPULSION_DURATION_MS,
+  PROPULSION_ROTATE_SPEED,
+  PROPULSION_THRUST_ACCEL,
   ROBOT_AIR_FRICTION,
   ROBOT_DENSITY,
   ROBOT_MAX_HP,
@@ -214,6 +217,17 @@ interface ProjectileEntity {
 
 const HANDS: readonly HookHand[] = ['left', 'right'];
 
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) {
+    diff -= Math.PI * 2;
+  }
+  if (diff < -Math.PI) {
+    diff += Math.PI * 2;
+  }
+  return diff;
+}
+
 export class GameWorld {
   private readonly stages: readonly StageDefinition[];
   private stageIndex: number;
@@ -313,6 +327,11 @@ export class GameWorld {
       this.phase.kind === 'cleared' ||
       this.phase.kind === 'paused'
     ) {
+      return events;
+    }
+
+    if (this.phase.kind === 'propelling') {
+      this.stepPropelling(dtMs, events);
       return events;
     }
 
@@ -453,7 +472,7 @@ export class GameWorld {
       asteroids: asteroidSnapshots,
       enemies: enemySnapshots,
       projectiles: projectileSnapshots,
-      finishPortal: this.stage.finishPortal,
+      finishLineX: this.stage.finishLineX,
     };
   }
 
@@ -1300,12 +1319,58 @@ export class GameWorld {
     return best;
   }
 
-  private checkStageClear(events: WorldEvent[]): boolean {
-    const portal = this.stage.finishPortal;
-    if (distance(this.robotBody.position, portal) <= portal.radius + ROBOT_RADIUS) {
+  private stepPropelling(dtMs: number, events: WorldEvent[]): void {
+    if (this.phase.kind !== 'propelling') {
+      return;
+    }
+
+    const dtSec = dtMs / 1000;
+    const propellingElapsed = this.phase.elapsedMs + dtMs;
+
+    const maxRotateStep = PROPULSION_ROTATE_SPEED * dtSec;
+    const angleDiff = shortestAngleDiff(this.aimAngle, Math.PI);
+    this.aimAngle += clamp(angleDiff, -maxRotateStep, maxRotateStep);
+
+    const ramp = clamp(propellingElapsed / 250, 0.2, 1);
+    const nextVx =
+      this.robotBody.velocity.x + PROPULSION_THRUST_ACCEL * ramp * dtSec * FIXED_DT_SEC;
+    const nextVy = this.robotBody.velocity.y * Math.exp(-3.5 * dtSec);
+    Matter.Body.setVelocity(this.robotBody, { x: nextVx, y: nextVy });
+
+    Matter.Engine.update(this.engine, dtMs);
+
+    if (propellingElapsed >= this.phase.durationMs) {
       this.phase = { kind: 'cleared' };
       events.push({
         kind: 'stageCleared',
+        stageIndex: this.stageIndex,
+        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+      });
+    } else {
+      this.phase = {
+        kind: 'propelling',
+        elapsedMs: propellingElapsed,
+        durationMs: this.phase.durationMs,
+      };
+    }
+  }
+
+  private checkStageClear(events: WorldEvent[]): boolean {
+    if (this.robotBody.position.x + ROBOT_RADIUS >= this.stage.finishLineX) {
+      this.hooks = {
+        left: { kind: 'stowed' },
+        right: { kind: 'stowed' },
+      };
+      this.cannonCharge = { kind: 'idle' };
+      this.signalStrength = 1;
+      this.signalDrainingBoundary = null;
+      this.phase = {
+        kind: 'propelling',
+        elapsedMs: 0,
+        durationMs: PROPULSION_DURATION_MS,
+      };
+      events.push({
+        kind: 'propulsionStarted',
         stageIndex: this.stageIndex,
         position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
       });

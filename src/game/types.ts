@@ -98,6 +98,7 @@ export type RunPhase =
   | { readonly kind: 'ready' }
   | { readonly kind: 'playing' }
   | { readonly kind: 'paused' }
+  | { readonly kind: 'propelling'; readonly elapsedMs: number; readonly durationMs: number }
   | { readonly kind: 'dead'; readonly reason: DeathReason }
   | { readonly kind: 'cleared' };
 
@@ -150,19 +151,13 @@ export interface EnemyConfig {
   readonly fireIntervalMs: number;
 }
 
-export interface FinishPortal {
-  readonly x: number;
-  readonly y: number;
-  readonly radius: number;
-}
-
 export interface StageDefinition {
   readonly id: string;
   readonly name: string;
   readonly length: number;
   readonly scrollSpeed: number;
   readonly robotSpawn: Vec2;
-  readonly finishPortal: FinishPortal;
+  readonly finishLineX: number;
   readonly asteroids: readonly AsteroidConfig[];
   readonly enemies: readonly EnemyConfig[];
 }
@@ -291,6 +286,11 @@ export type WorldEvent =
       readonly position: Vec2;
     }
   | {
+      readonly kind: 'propulsionStarted';
+      readonly stageIndex: number;
+      readonly position: Vec2;
+    }
+  | {
       readonly kind: 'stageCleared';
       readonly stageIndex: number;
       readonly position: Vec2;
@@ -315,5 +315,5 @@ export interface WorldSnapshot {
   readonly asteroids: readonly AsteroidSnapshot[];
   readonly enemies: readonly EnemySnapshot[];
   readonly projectiles: readonly ProjectileSnapshot[];
-  readonly finishPortal: FinishPortal;
+  readonly finishLineX: number;
 }

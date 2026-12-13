@@ -238,6 +238,22 @@ export class WorldRenderer {
             maxAge: 0.45,
           });
           break;
+        case 'propulsionStarted': {
+          const backDir: Vec2 = { x: -1, y: 0 };
+          this.spawnSparks(event.position, backDir, COLOR_PORTAL_OUTER, 18, 360, 0.42);
+          this.spawnSparks(event.position, backDir, COLOR_PORTAL_INNER, 12, 260, 0.34);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 8,
+            endRadius: 68,
+            color: COLOR_PORTAL_OUTER,
+            age: 0,
+            maxAge: 0.32,
+          });
+          break;
+        }
         case 'stageCleared':
           this.spawnRadialSparks(event.position, COLOR_PORTAL_INNER, 22, 260, 0.65);
           this.particles.push({
@@ -286,13 +302,40 @@ export class WorldRenderer {
     this.particles = next;
   }
 
+  emitPropulsionExhaust(robot: RobotSnapshot, elapsedMs: number): void {
+    const cosA = Math.cos(robot.aimAngle);
+    const sinA = Math.sin(robot.aimAngle);
+    const muzzle: Vec2 = {
+      x: robot.position.x + cosA * (CANNON_MUZZLE_OFFSET + 2),
+      y: robot.position.y + sinA * (CANNON_MUZZLE_OFFSET + 2),
+    };
+    const direction: Vec2 = { x: cosA, y: sinA };
+    const ramp = Phaser.Math.Clamp(elapsedMs / 250, 0.3, 1);
+
+    this.spawnSparks(muzzle, direction, COLOR_PORTAL_OUTER, 3, 420 * ramp, 0.28);
+    this.spawnSparks(muzzle, direction, 0xe0f2fe, 2, 320 * ramp, 0.2);
+
+    if (Math.random() < 0.24) {
+      this.particles.push({
+        kind: 'ring',
+        x: muzzle.x + cosA * 10,
+        y: muzzle.y + sinA * 10,
+        startRadius: 4,
+        endRadius: 24 * ramp,
+        color: COLOR_PORTAL_INNER,
+        age: 0,
+        maxAge: 0.2,
+      });
+    }
+  }
+
   render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): void {
     this.drawBackground(snapshot.cameraX, timeMs);
 
     const g = this.worldGraphics;
     g.clear();
 
-    this.drawFinishPortal(g, snapshot.finishPortal, timeMs);
+    this.drawFinishLine(g, snapshot.finishLineX, timeMs);
 
     for (const asteroid of snapshot.asteroids) {
       this.drawAsteroid(g, asteroid, timeMs);
@@ -306,6 +349,15 @@ export class WorldRenderer {
     this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right, timeMs);
     this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
     this.drawRobot(g, snapshot.robot, timeMs);
+    if (snapshot.phase.kind === 'propelling') {
+      this.drawPropulsionPlume(
+        g,
+        snapshot.robot,
+        snapshot.phase.elapsedMs,
+        snapshot.phase.durationMs,
+        timeMs,
+      );
+    }
 
     for (const proj of snapshot.projectiles) {
       this.drawProjectile(g, proj);
@@ -761,7 +813,7 @@ export class WorldRenderer {
     aimWorld: Vec2,
     phaseKind: WorldSnapshot['phase']['kind'],
   ): void {
-    if (phaseKind === 'dead') {
+    if (phaseKind === 'dead' || phaseKind === 'propelling' || phaseKind === 'cleared') {
       return;
     }
     const dirX = Math.cos(robot.aimAngle);
@@ -1104,34 +1156,135 @@ export class WorldRenderer {
     g.fillCircle(proj.position.x, proj.position.y, proj.radius);
   }
 
-  private drawFinishPortal(
+  private drawFinishLine(
     g: Phaser.GameObjects.Graphics,
-    portal: WorldSnapshot['finishPortal'],
+    finishLineX: number,
     timeMs: number,
   ): void {
-    const t = timeMs * 0.0022;
-    const { x, y, radius } = portal;
+    const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.005);
 
-    g.fillStyle(COLOR_PORTAL_OUTER, 0.1);
-    g.fillCircle(x, y, radius * 1.35);
-    g.fillStyle(COLOR_PORTAL_OUTER, 0.16);
-    g.fillCircle(x, y, radius);
-    g.fillStyle(COLOR_PORTAL_INNER, 0.25);
-    g.fillCircle(x, y, radius * 0.55);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.06 * pulse);
+    g.fillRect(finishLineX - 24, 0, 48, VIEWPORT_HEIGHT);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.14 * pulse);
+    g.fillRect(finishLineX - 9, 0, 18, VIEWPORT_HEIGHT);
+    g.fillStyle(COLOR_PORTAL_INNER, 0.22 * pulse);
+    g.fillRect(finishLineX - 2.5, 0, 5, VIEWPORT_HEIGHT);
+
+    g.lineStyle(2.4, COLOR_PORTAL_INNER, 0.92);
+    g.lineBetween(finishLineX, 0, finishLineX, VIEWPORT_HEIGHT);
+
+    const chevronSpacing = 54;
+    const scrollOffset = positiveMod(timeMs * 0.04, chevronSpacing);
+    const chevronX = finishLineX + 12;
+    for (let y = 70 + scrollOffset; y < VIEWPORT_HEIGHT - 36; y += chevronSpacing) {
+      const wave = 0.55 + 0.45 * Math.sin(timeMs * 0.006 - y * 0.02);
+      g.lineStyle(2.2, COLOR_PORTAL_OUTER, 0.65 * wave);
+      g.lineBetween(chevronX - 6, y - 7, chevronX + 2, y);
+      g.lineBetween(chevronX - 6, y + 7, chevronX + 2, y);
+      g.lineStyle(1.6, COLOR_PORTAL_INNER, 0.55 * wave);
+      g.lineBetween(chevronX + 2, y - 5, chevronX + 8, y);
+      g.lineBetween(chevronX + 2, y + 5, chevronX + 8, y);
+    }
+
+    const beaconYs: readonly number[] = [62, VIEWPORT_HEIGHT - 22];
+    for (const by of beaconYs) {
+      g.fillStyle(COLOR_PORTAL_OUTER, 0.24 * pulse);
+      g.fillCircle(finishLineX, by, 16 + pulse * 3);
+      g.lineStyle(2, COLOR_PORTAL_OUTER, 0.9);
+      g.strokeCircle(finishLineX, by, 10);
+      g.fillStyle(COLOR_PORTAL_INNER, 0.95);
+      g.fillCircle(finishLineX, by, 5);
+      g.fillStyle(0xffffff, 0.95);
+      g.fillCircle(finishLineX, by, 2.2);
+    }
+  }
+
+  private drawPropulsionPlume(
+    g: Phaser.GameObjects.Graphics,
+    robot: RobotSnapshot,
+    elapsedMs: number,
+    durationMs: number,
+    timeMs: number,
+  ): void {
+    const ramp = Phaser.Math.Clamp(elapsedMs / 250, 0.25, 1);
+    const fade =
+      elapsedMs > durationMs - 200
+        ? Phaser.Math.Clamp((durationMs - elapsedMs) / 200, 0.2, 1)
+        : 1;
+    const power = ramp * fade;
+
+    const cosA = Math.cos(robot.aimAngle);
+    const sinA = Math.sin(robot.aimAngle);
+    const perpX = -sinA;
+    const perpY = cosA;
+
+    const muzzleX = robot.position.x + cosA * (CANNON_MUZZLE_OFFSET + 2);
+    const muzzleY = robot.position.y + sinA * (CANNON_MUZZLE_OFFSET + 2);
+    const flicker = 0.88 + 0.12 * Math.sin(timeMs * 0.065) + 0.08 * Math.cos(timeMs * 0.11);
+
+    const outerLen = 132 * power * flicker;
+    const outerHalfW = 19 * power;
+    const outerTipX = muzzleX + cosA * outerLen;
+    const outerTipY = muzzleY + sinA * outerLen;
+    g.fillStyle(0x0ea5e9, 0.32 * power);
+    g.fillTriangle(
+      outerTipX,
+      outerTipY,
+      muzzleX + perpX * outerHalfW,
+      muzzleY + perpY * outerHalfW,
+      muzzleX - perpX * outerHalfW,
+      muzzleY - perpY * outerHalfW,
+    );
+
+    const midLen = 96 * power * flicker;
+    const midHalfW = 12.5 * power;
+    const midTipX = muzzleX + cosA * midLen;
+    const midTipY = muzzleY + sinA * midLen;
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.62 * power);
+    g.fillTriangle(
+      midTipX,
+      midTipY,
+      muzzleX + perpX * midHalfW,
+      muzzleY + perpY * midHalfW,
+      muzzleX - perpX * midHalfW,
+      muzzleY - perpY * midHalfW,
+    );
+
+    const coreLen = 60 * power * flicker;
+    const coreHalfW = 6 * power;
+    const coreTipX = muzzleX + cosA * coreLen;
+    const coreTipY = muzzleY + sinA * coreLen;
+    g.fillStyle(0xf0fdfa, 0.92 * power);
+    g.fillTriangle(
+      coreTipX,
+      coreTipY,
+      muzzleX + perpX * coreHalfW,
+      muzzleY + perpY * coreHalfW,
+      muzzleX - perpX * coreHalfW,
+      muzzleY - perpY * coreHalfW,
+    );
 
     const ringCount = 3;
     for (let i = 0; i < ringCount; i++) {
-      const r = radius * (0.45 + i * 0.27);
-      const dir = i % 2 === 0 ? 1 : -1;
-      const startAngle = t * dir * (1.2 + i * 0.4) + i * 1.1;
-      g.lineStyle(2.6 - i * 0.4, i === 0 ? COLOR_PORTAL_INNER : COLOR_PORTAL_OUTER, 0.9);
-      g.beginPath();
-      g.arc(x, y, r, startAngle, startAngle + Math.PI * 1.25, false);
-      g.strokePath();
+      const t = positiveMod(timeMs * 0.0045 + i / ringCount, 1);
+      const dist = (14 + t * 92) * power;
+      const rx = muzzleX + cosA * dist;
+      const ry = muzzleY + sinA * dist;
+      const halfSpan = (7 + t * 14) * power;
+      const alpha = (1 - t) * 0.85 * power;
+      g.lineStyle(2.4 * (1 - t * 0.45), i % 2 === 0 ? COLOR_PORTAL_INNER : COLOR_PORTAL_OUTER, alpha);
+      g.lineBetween(
+        rx - perpX * halfSpan,
+        ry - perpY * halfSpan,
+        rx + perpX * halfSpan,
+        ry + perpY * halfSpan,
+      );
     }
 
-    g.lineStyle(1.5, 0xffffff, 0.75);
-    g.strokeCircle(x, y, radius * 0.22 + Math.sin(t * 3) * 3);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.45 * power);
+    g.fillCircle(muzzleX, muzzleY, 13 * power);
+    g.fillStyle(0xffffff, 0.95 * power);
+    g.fillCircle(muzzleX, muzzleY, 5.5 * power);
   }
 
   private drawLeftHazardWall(g: Phaser.GameObjects.Graphics, cameraX: number, timeMs: number): void {

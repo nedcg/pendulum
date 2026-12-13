@@ -75,6 +75,10 @@ export const SIGNAL_RECOVER_RATE = 1.6;
 
 export const STAGE_SPAWN_CLEARANCE = 24;
 
+export const PROPULSION_DURATION_MS = 1500;
+export const PROPULSION_THRUST_ACCEL = 1100;
+export const PROPULSION_ROTATE_SPEED = 11;
+
 export const DEFAULT_ASTEROID_DENSITY = 1;
 export const MIN_ASTEROID_DENSITY = 0.25;
 export const MAX_ASTEROID_DENSITY = 2.5;

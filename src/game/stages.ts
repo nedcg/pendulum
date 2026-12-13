@@ -83,7 +83,7 @@ export const STAGES: readonly StageDefinition[] = [
     length: 3600,
     scrollSpeed: 17,
     robotSpawn: { x: 220, y: 360 },
-    finishPortal: { x: 3440, y: 360, radius: 56 },
+    finishLineX: 3420,
     asteroids: [
       anchor('s1-a1', 420, 210, 46),
       anchor('s1-a2', 490, 520, 44),
@@ -116,7 +116,7 @@ export const STAGES: readonly StageDefinition[] = [
     length: 4400,
     scrollSpeed: 22,
     robotSpawn: { x: 220, y: 360 },
-    finishPortal: { x: 4240, y: 360, radius: 56 },
+    finishLineX: 4220,
     asteroids: [
       anchor('s2-a1', 430, 200, 46),
       anchor('s2-a2', 460, 530, 46),
@@ -157,7 +157,7 @@ export const STAGES: readonly StageDefinition[] = [
     length: 5200,
     scrollSpeed: 27,
     robotSpawn: { x: 220, y: 360 },
-    finishPortal: { x: 5030, y: 360, radius: 56 },
+    finishLineX: 5010,
     asteroids: [
       anchor('s3-a1', 450, 200, 44),
       anchor('s3-a2', 780, 520, 44),
@@ -218,17 +218,11 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
   }
 
   const finalCameraX = stage.length - VIEWPORT_WIDTH;
-  const portal = stage.finishPortal;
-  if (portal.radius <= 0) {
-    errors.push('Finish portal radius must be positive');
+  if (stage.finishLineX <= stage.robotSpawn.x + 200) {
+    errors.push('Finish line must be more than 200px past robot spawn');
   }
-  if (
-    portal.x - portal.radius < finalCameraX ||
-    portal.x + portal.radius > stage.length ||
-    portal.y - portal.radius < 0 ||
-    portal.y + portal.radius > VIEWPORT_HEIGHT
-  ) {
-    errors.push('Finish portal must lie inside the final viewport');
+  if (stage.finishLineX < finalCameraX || stage.finishLineX > stage.length) {
+    errors.push('Finish line must lie inside the final viewport');
   }
 
   const seenIds = new Set<string>();
@@ -254,13 +248,6 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
       errors.push(
         `Asteroid ${ast.id} is too close to robot spawn (${distToSpawn.toFixed(1)} < ${minSpawnDist})`,
       );
-    }
-
-    if (ast.kind === 'anchor') {
-      const distToPortal = distance(portal, { x: ast.x, y: ast.y });
-      if (distToPortal < portal.radius + ast.radius) {
-        errors.push(`Anchor asteroid ${ast.id} overlaps finish portal`);
-      }
     }
 
     for (let j = i + 1; j < stage.asteroids.length; j++) {
@@ -425,7 +412,6 @@ export function buildStageWithDevParams(
   const toAdd = targetCount - asteroids.length;
   const maxAttemptsPerAsteroid = 80;
   const asteroidPadding = 14;
-  const portalPadding = 24;
   const spawnPadding = 8;
 
   for (let extraIndex = 1; extraIndex <= toAdd; extraIndex++) {
@@ -438,7 +424,10 @@ export function buildStageWithDevParams(
         stage.robotSpawn.x + ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + 20,
         340,
       );
-      const maxX = Math.max(minX + 1, stage.length - 120);
+      const maxX = Math.max(
+        minX + 1,
+        Math.min(stage.length - 120, stage.finishLineX - radius - 40),
+      );
       const minY = radius + 36;
       const maxY = VIEWPORT_HEIGHT - radius - 36;
 
@@ -448,11 +437,6 @@ export function buildStageWithDevParams(
 
       const minSpawnDist = ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + spawnPadding;
       if (distance(stage.robotSpawn, pos) < minSpawnDist) {
-        continue;
-      }
-
-      const minPortalDist = stage.finishPortal.radius + radius + portalPadding;
-      if (distance(stage.finishPortal, pos) < minPortalDist) {
         continue;
       }
 

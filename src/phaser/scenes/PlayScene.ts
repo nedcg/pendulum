@@ -271,6 +271,10 @@ export class PlayScene extends Phaser.Scene {
       const events = this.world.step(inputFrame, FIXED_DT_MS);
       this.handleWorldEvents(events);
       snapshot = this.world.getSnapshot();
+      if (snapshot.phase.kind === 'propelling') {
+        this.worldRenderer.emitPropulsionExhaust(snapshot.robot, snapshot.phase.elapsedMs);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 1.8);
+      }
       if (snapshot.phase.kind !== 'paused') {
         this.worldRenderer.updateParticles(FIXED_DT_SEC);
       }
@@ -316,6 +320,11 @@ export class PlayScene extends Phaser.Scene {
         this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 7.5));
       } else if (event.kind === 'robotDied') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 8.5));
+      } else if (event.kind === 'propulsionStarted') {
+        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 5.5));
+        this.clearHeldInputs();
+        this.pendingLeftHook = false;
+        this.pendingRightHook = false;
       }
     }
   }
@@ -363,7 +372,8 @@ export class PlayScene extends Phaser.Scene {
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       this.audio.unlock();
       this.pointerScreen = { x: pointer.x, y: pointer.y };
-      if (this.world.getSnapshot().phase.kind === 'paused') {
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (phaseKind === 'paused' || phaseKind === 'propelling') {
         return;
       }
       if (pointer.button === 0) {
@@ -394,7 +404,8 @@ export class PlayScene extends Phaser.Scene {
     const ku = Phaser.Input.Keyboard.Events.KEY_UP;
 
     keyboard.on(`${kd}Q`, (event: KeyboardEvent) => {
-      if (event.repeat || this.world.getSnapshot().phase.kind === 'paused') {
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (event.repeat || phaseKind === 'paused' || phaseKind === 'propelling') {
         return;
       }
       this.audio.unlock();
@@ -407,7 +418,8 @@ export class PlayScene extends Phaser.Scene {
     });
 
     keyboard.on(`${kd}E`, (event: KeyboardEvent) => {
-      if (event.repeat || this.world.getSnapshot().phase.kind === 'paused') {
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (event.repeat || phaseKind === 'paused' || phaseKind === 'propelling') {
         return;
       }
       this.audio.unlock();
@@ -425,7 +437,7 @@ export class PlayScene extends Phaser.Scene {
       }
       this.audio.unlock();
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (phaseKind === 'paused') {
+      if (phaseKind === 'paused' || phaseKind === 'propelling') {
         return;
       }
       if (phaseKind === 'cleared' || phaseKind === 'dead') {
@@ -644,10 +656,12 @@ export class PlayScene extends Phaser.Scene {
       3,
     );
 
-    const portalRatio = Phaser.Math.Clamp(snapshot.finishPortal.x / maxX, 0, 1);
-    const portalX = PROGRESS_BAR_X + portalRatio * PROGRESS_BAR_W;
-    g.fillStyle(0x22d3ee, 1);
-    g.fillCircle(portalX, PROGRESS_BAR_Y + PROGRESS_BAR_H / 2, 4.5);
+    const finishRatio = Phaser.Math.Clamp(snapshot.finishLineX / maxX, 0, 1);
+    const finishX = PROGRESS_BAR_X + finishRatio * PROGRESS_BAR_W;
+    g.fillStyle(0x22d3ee, 0.35);
+    g.fillRect(finishX - 2.5, PROGRESS_BAR_Y + 1, 5, PROGRESS_BAR_H - 2);
+    g.fillStyle(0xa7f3d0, 1);
+    g.fillRect(finishX - 1, PROGRESS_BAR_Y + 1, 2, PROGRESS_BAR_H - 2);
 
     const robotRatio = Phaser.Math.Clamp(snapshot.robot.position.x / maxX, 0, 1);
     const robotX = PROGRESS_BAR_X + robotRatio * PROGRESS_BAR_W;
@@ -704,7 +718,9 @@ export class PlayScene extends Phaser.Scene {
       this.audio.isMuted() ? '#f87171' : '#94a3b8',
     );
 
-    this.hud.hintText.setAlpha(snapshot.phase.kind === 'playing' ? 0.35 : 0.88);
+    this.hud.hintText.setAlpha(
+      snapshot.phase.kind === 'playing' || snapshot.phase.kind === 'propelling' ? 0.35 : 0.88,
+    );
   }
 
   private createOverlay(): void {
@@ -764,7 +780,7 @@ export class PlayScene extends Phaser.Scene {
     }
     this.lastOverlaySignature = signature;
 
-    if (phase.kind === 'playing') {
+    if (phase.kind === 'playing' || phase.kind === 'propelling') {
       this.overlay.container.setVisible(false);
       return;
     }

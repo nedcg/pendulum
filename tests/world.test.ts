@@ -13,6 +13,7 @@ import {
   MAX_ROBOT_SPEED,
   MIN_SCROLL_SPEED_SCALE,
   OOB_MARGIN_LEFT,
+  PROPULSION_DURATION_MS,
   ROBOT_MAX_HP,
   SCORE_BREAKABLE,
   SCORE_ENEMY,
@@ -47,7 +48,7 @@ function makeSandboxStage(overrides: Partial<StageDefinition> = {}): StageDefini
     length: 3000,
     scrollSpeed: 60,
     robotSpawn: { x: 300, y: 360 },
-    finishPortal: { x: 2800, y: 360, radius: 60 },
+    finishLineX: 2800,
     asteroids: [],
     enemies: [],
     ...overrides,
@@ -448,12 +449,12 @@ describe('GameWorld', () => {
     });
   });
 
-  it('clears the stage when the robot overlaps the Finish Portal and supports reset()', () => {
+  it('clears the stage after crossing the finish line propulsion sequence and supports reset()', () => {
     const stage = makeSandboxStage({
       length: 1400,
       scrollSpeed: 1,
       robotSpawn: { x: 900, y: 360 },
-      finishPortal: { x: 1120, y: 360, radius: 60 },
+      finishLineX: 1120,
     });
     const world = new GameWorld([stage, makeSandboxStage({ id: 'stage-2', name: 'Second' })]);
 
@@ -464,13 +465,18 @@ describe('GameWorld', () => {
       fireCannon: true,
     });
 
+    let propulsionEvent: WorldEvent | undefined;
     let clearedEvent: WorldEvent | undefined;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 200; i++) {
       const evs = world.step(idleInput({ x: 0, y: 360 }));
+      if (!propulsionEvent) {
+        propulsionEvent = evs.find((e) => e.kind === 'propulsionStarted');
+      }
       clearedEvent = evs.find((e) => e.kind === 'stageCleared');
       if (clearedEvent) break;
     }
 
+    expect(propulsionEvent).toBeDefined();
     expect(clearedEvent).toBeDefined();
     expect(world.getSnapshot().phase).toEqual({ kind: 'cleared' });
 
@@ -483,6 +489,95 @@ describe('GameWorld', () => {
     world.reset(1);
     expect(world.getSnapshot().stageIndex).toBe(1);
     expect(world.getSnapshot().stageName).toBe('Second');
+  });
+
+  it('enters propelling on finishLineX, stows hooks, rotates cannon backward, thrusts rightward, and ignores OOB/enemy damage', () => {
+    const stage = makeSandboxStage({
+      length: 1400,
+      scrollSpeed: 1,
+      robotSpawn: { x: 920, y: 360 },
+      finishLineX: 1080,
+      asteroids: [
+        { id: createAsteroidId('pull-anchor'), kind: 'anchor', x: 1120, y: 220, radius: 34 },
+      ],
+      enemies: [
+        { id: createEnemyId('exit-turret'), x: 1120, y: 500, radius: 18, hp: 2, fireIntervalMs: 120 },
+      ],
+    });
+    const world = new GameWorld([stage], 0, { oobExtraMargin: 0 });
+
+    world.step({
+      aimWorld: { x: 1120, y: 220 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 1120, y: 220 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    let propulsionEvent: WorldEvent | undefined;
+    for (let i = 0; i < 80; i++) {
+      const evs = world.step({
+        aimWorld: { x: 1500, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      propulsionEvent = evs.find((e) => e.kind === 'propulsionStarted');
+      if (propulsionEvent) break;
+    }
+
+    expect(propulsionEvent).toBeDefined();
+    const startSnap = world.getSnapshot();
+    expect(startSnap.phase).toEqual({
+      kind: 'propelling',
+      elapsedMs: 0,
+      durationMs: PROPULSION_DURATION_MS,
+    });
+    expect(startSnap.robot.hooks.left).toEqual({ kind: 'stowed' });
+    expect(startSnap.robot.hooks.right).toEqual({ kind: 'stowed' });
+    expect(Math.abs(startSnap.robot.aimAngle)).toBeLessThan(0.5);
+
+    const lockedElapsedMs = startSnap.elapsedMs;
+    const hpAtPropulsionStart = startSnap.robot.hp;
+    expect(world.togglePause()).toBe(false);
+    expect(world.getSnapshot().phase.kind).toBe('propelling');
+
+    const propulsionSteps = Math.ceil(PROPULSION_DURATION_MS / FIXED_DT_MS);
+    const halfSteps = Math.floor(propulsionSteps / 2);
+    for (let i = 0; i < halfSteps; i++) {
+      const evs = world.step(idleInput({ x: 1500, y: 360 }));
+      expect(evs.some((e) => e.kind === 'robotDamaged')).toBe(false);
+      expect(evs.some((e) => e.kind === 'robotDied')).toBe(false);
+      expect(evs.some((e) => e.kind === 'stageCleared')).toBe(false);
+    }
+
+    const midSnap = world.getSnapshot();
+    expect(midSnap.phase.kind).toBe('propelling');
+    expect(midSnap.elapsedMs).toBe(lockedElapsedMs);
+    expect(Math.abs(Math.abs(midSnap.robot.aimAngle) - Math.PI)).toBeLessThan(0.05);
+    expect(midSnap.robot.velocity.x).toBeGreaterThan(startSnap.robot.velocity.x + 200);
+    expect(midSnap.robot.hp).toBe(hpAtPropulsionStart);
+    expect(midSnap.signal.strength).toBe(1);
+    expect(midSnap.signal.drainingBoundary).toBeNull();
+
+    let clearedEvent: WorldEvent | undefined;
+    for (let i = 0; i < propulsionSteps; i++) {
+      const evs = world.step(idleInput({ x: 1500, y: 360 }));
+      clearedEvent = evs.find((e) => e.kind === 'stageCleared');
+      if (clearedEvent) break;
+    }
+
+    expect(clearedEvent).toBeDefined();
+    const finalSnap = world.getSnapshot();
+    expect(finalSnap.phase).toEqual({ kind: 'cleared' });
+    expect(finalSnap.elapsedMs).toBe(lockedElapsedMs);
+    expect(finalSnap.robot.velocity.x).toBeGreaterThan(MAX_ROBOT_SPEED);
+    expect(finalSnap.robot.hp).toBe(hpAtPropulsionStart);
   });
 
   it('applies devParams live for oobExtraMargin and scrollSpeedScale and rebuilds on asteroidDensity', () => {
