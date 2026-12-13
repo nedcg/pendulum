@@ -472,7 +472,7 @@ describe('GameWorld', () => {
 
     let propulsionEvent: WorldEvent | undefined;
     let clearedEvent: WorldEvent | undefined;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 320; i++) {
       const evs = world.step(idleInput({ x: 0, y: 360 }));
       if (!propulsionEvent) {
         propulsionEvent = evs.find((e) => e.kind === 'propulsionStarted');
@@ -552,6 +552,7 @@ describe('GameWorld', () => {
     expect(world.togglePause()).toBe(false);
     expect(world.getSnapshot().phase.kind).toBe('propelling');
 
+    const normalMaxCameraX = stage.length - VIEWPORT_WIDTH;
     const propulsionSteps = Math.ceil(PROPULSION_DURATION_MS / FIXED_DT_MS);
     const halfSteps = Math.floor(propulsionSteps / 2);
     for (let i = 0; i < halfSteps; i++) {
@@ -569,10 +570,18 @@ describe('GameWorld', () => {
     expect(midSnap.robot.hp).toBe(hpAtPropulsionStart);
     expect(midSnap.signal.strength).toBe(1);
     expect(midSnap.signal.drainingBoundary).toBeNull();
+    expect(midSnap.cameraX).toBeGreaterThan(normalMaxCameraX);
+    const midScreenX = midSnap.robot.position.x - midSnap.cameraX;
+    expect(midScreenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.35);
+    expect(midScreenX).toBeLessThan(VIEWPORT_WIDTH * 0.85);
 
     let clearedEvent: WorldEvent | undefined;
     for (let i = 0; i < propulsionSteps; i++) {
       const evs = world.step(idleInput({ x: 1500, y: 360 }));
+      const snap = world.getSnapshot();
+      const screenX = snap.robot.position.x - snap.cameraX;
+      expect(screenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.35);
+      expect(screenX).toBeLessThan(VIEWPORT_WIDTH * 0.88);
       clearedEvent = evs.find((e) => e.kind === 'stageCleared');
       if (clearedEvent) break;
     }
@@ -583,6 +592,10 @@ describe('GameWorld', () => {
     expect(finalSnap.elapsedMs).toBe(lockedElapsedMs);
     expect(finalSnap.robot.velocity.x).toBeGreaterThan(MAX_ROBOT_SPEED);
     expect(finalSnap.robot.hp).toBe(hpAtPropulsionStart);
+    expect(finalSnap.cameraX).toBeGreaterThan(normalMaxCameraX + 1000);
+    const finalScreenX = finalSnap.robot.position.x - finalSnap.cameraX;
+    expect(finalScreenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.45);
+    expect(finalScreenX).toBeLessThan(VIEWPORT_WIDTH * 0.88);
   });
 
   it('applies devParams for scrollSpeedScale, asteroidDensity, enemyDensity, hookReelSpeed, and projectileSpeedScale', () => {

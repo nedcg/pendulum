@@ -123,7 +123,7 @@ export class GameAudio {
     }
     try {
       this.ctx = new Ctor();
-      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 1.6);
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 2.6);
       return this.ctx;
     } catch {
       return null;
@@ -575,7 +575,7 @@ export class GameAudio {
 
   private playPropulsionThruster(ctx: AudioContext): void {
     const now = ctx.currentTime;
-    const duration = 1.42;
+    const duration = 2.35;
 
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();

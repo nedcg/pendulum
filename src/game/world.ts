@@ -1674,6 +1674,12 @@ export class GameWorld {
 
     Matter.Engine.update(this.engine, dtMs);
 
+    const targetCameraX = Math.max(
+      this.cameraX,
+      this.robotBody.position.x - VIEWPORT_WIDTH * 0.48,
+    );
+    this.cameraX += (targetCameraX - this.cameraX) * clamp(6 * dtSec, 0, 1);
+
     if (propellingElapsed >= this.phase.durationMs) {
       this.phase = { kind: 'cleared' };
       events.push({

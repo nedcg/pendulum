@@ -26,8 +26,8 @@ const COLOR_RIGHT_HOOK = 0xf59e0b;
 const COLOR_ANCHOR_FILL = 0x1e293b;
 const COLOR_ANCHOR_INNER = 0x334155;
 const COLOR_ANCHOR_RIM = 0x64748b;
-const COLOR_HABITED_FILL = 0x2a1419;
-const COLOR_HABITED_INNER = 0x451a22;
+const COLOR_HABITED_FILL = 0x2c261f;
+const COLOR_HABITED_INNER = 0x3f382c;
 const COLOR_HABITED_RIM = 0xd97706;
 const COLOR_HABITED_GLOW = 0xf97316;
 const COLOR_HABITED_CRIMSON = 0xef4444;
@@ -35,8 +35,8 @@ const COLOR_BREAKABLE_FILL = 0x451a03;
 const COLOR_BREAKABLE_INNER = 0x7c2d12;
 const COLOR_BREAKABLE_RIM = 0xd97706;
 const COLOR_BREAKABLE_CRACK = 0xfbbf24;
-const COLOR_HEAVY_FILL = 0x2e1065;
-const COLOR_HEAVY_INNER = 0x4c1d95;
+const COLOR_HEAVY_FILL = 0x1e0b3b;
+const COLOR_HEAVY_INNER = 0x351468;
 const COLOR_HEAVY_RIM = 0xd946ef;
 const COLOR_HEAVY_SEAM = 0xf0abfc;
 const COLOR_ENEMY_FILL = 0x450a0a;
@@ -57,10 +57,54 @@ interface Star {
   readonly color: number;
 }
 
+interface SpeedStreak {
+  readonly x: number;
+  readonly y: number;
+  readonly length: number;
+  readonly width: number;
+  readonly alpha: number;
+  readonly speedFactor: number;
+  readonly color: number;
+}
+
+interface AsteroidCrater {
+  readonly x: number;
+  readonly y: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly tilt: number;
+}
+
+interface AsteroidFleck {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly bright: boolean;
+}
+
 interface AsteroidShape {
   readonly angles: readonly number[];
   readonly radii: readonly number[];
+  readonly craters: readonly AsteroidCrater[];
+  readonly ridges: readonly (readonly [Vec2, Vec2])[];
+  readonly flecks: readonly AsteroidFleck[];
   readonly cracks: readonly (readonly [Vec2, Vec2])[];
+  readonly crystalFacets: readonly (readonly [Vec2, Vec2, Vec2])[];
+}
+
+interface AsteroidPalette {
+  readonly fill: number;
+  readonly inner: number;
+  readonly highlight: number;
+  readonly shadow: number;
+  readonly rim: number;
+  readonly sunlitRim: number;
+  readonly craterShadow: number;
+  readonly craterFloor: number;
+  readonly craterRim: number;
+  readonly ridge: number;
+  readonly fleckBright: number;
+  readonly fleckDark: number;
 }
 
 interface SparkParticle {
@@ -135,6 +179,7 @@ export class WorldRenderer {
   private readonly worldGraphics: Phaser.GameObjects.Graphics;
   private readonly overlayGraphics: Phaser.GameObjects.Graphics;
   private readonly stars: readonly Star[];
+  private readonly speedStreaks: readonly SpeedStreak[];
   private readonly asteroidShapes = new Map<AsteroidId, AsteroidShape>();
   private particles: Particle[] = [];
 
@@ -143,6 +188,7 @@ export class WorldRenderer {
     this.worldGraphics = scene.add.graphics().setScrollFactor(1).setDepth(10);
     this.overlayGraphics = scene.add.graphics().setScrollFactor(0).setDepth(20);
     this.stars = this.generateStars();
+    this.speedStreaks = this.generateSpeedStreaks();
   }
 
   clearParticles(): void {
@@ -377,7 +423,7 @@ export class WorldRenderer {
   }
 
   render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): void {
-    this.drawBackground(snapshot.cameraX, timeMs);
+    this.drawBackground(snapshot, timeMs);
 
     const g = this.worldGraphics;
     g.clear();
@@ -411,7 +457,13 @@ export class WorldRenderer {
     }
 
     this.drawParticles(g);
-    this.drawLeftHazardWall(g, snapshot.cameraX, timeMs);
+    this.drawLeftHazardWall(
+      g,
+      snapshot.cameraX,
+      timeMs,
+      snapshot.signal.drainingBoundary === 'left',
+      snapshot.signal.strength,
+    );
     this.drawEdgeWarnings(snapshot, timeMs);
   }
 
@@ -449,9 +501,30 @@ export class WorldRenderer {
     return stars;
   }
 
-  private drawBackground(cameraX: number, timeMs: number): void {
+  private generateSpeedStreaks(): SpeedStreak[] {
+    const rng = createRng(0x3c9e2b71);
+    const palette: readonly number[] = [0xbae6fd, 0x38bdf8, 0xe0f2fe, 0x7dd3fc];
+    const streaks: SpeedStreak[] = [];
+    for (let i = 0; i < 24; i++) {
+      const color = palette[Math.floor(rng() * palette.length)] ?? 0xbae6fd;
+      streaks.push({
+        x: rng() * (VIEWPORT_WIDTH + 180),
+        y: 56 + rng() * (VIEWPORT_HEIGHT - 76),
+        length: 48 + rng() * 116,
+        width: 1 + rng() * 0.85,
+        alpha: 0.08 + rng() * 0.16,
+        speedFactor: 0.95 + rng() * 1.45,
+        color,
+      });
+    }
+    return streaks;
+  }
+
+  private drawBackground(snapshot: WorldSnapshot, timeMs: number): void {
     const g = this.bgGraphics;
     g.clear();
+
+    const { cameraX } = snapshot;
 
     g.fillStyle(COLOR_BG, 1);
     g.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
@@ -477,6 +550,49 @@ export class WorldRenderer {
       g.fillStyle(star.color, star.alpha * twinkle);
       g.fillCircle(sx, star.y, star.radius);
     }
+
+    if (snapshot.phase.kind === 'propelling') {
+      const ramp = Phaser.Math.Clamp(snapshot.phase.elapsedMs / 320, 0.15, 1);
+      const fade =
+        snapshot.phase.elapsedMs > snapshot.phase.durationMs - 220
+          ? Phaser.Math.Clamp((snapshot.phase.durationMs - snapshot.phase.elapsedMs) / 220, 0.25, 1)
+          : 1;
+      const intensity = ramp * fade;
+
+      for (const streak of this.speedStreaks) {
+        const span = VIEWPORT_WIDTH + streak.length + 40;
+        const sx = positiveMod(streak.x - cameraX * streak.speedFactor, span) - streak.length;
+        const len = streak.length * (0.65 + 0.55 * ramp);
+        g.lineStyle(streak.width, streak.color, streak.alpha * intensity);
+        g.lineBetween(sx, streak.y, sx + len, streak.y);
+      }
+    }
+  }
+
+  private sampleSilhouetteRadius(
+    angles: readonly number[],
+    radii: readonly number[],
+    targetAngle: number,
+  ): number {
+    const count = angles.length;
+    if (count === 0) {
+      return 1;
+    }
+    const norm = positiveMod(targetAngle, Phaser.Math.TAU);
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < count; i++) {
+      const a = positiveMod(angles[i] ?? 0, Phaser.Math.TAU);
+      let d = Math.abs(a - norm);
+      if (d > Math.PI) {
+        d = Phaser.Math.TAU - d;
+      }
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return radii[bestIdx] ?? 0.9;
   }
 
   private getAsteroidShape(id: AsteroidId): AsteroidShape {
@@ -486,32 +602,196 @@ export class WorldRenderer {
     }
 
     const rng = createRng(hashString(id));
-    const vertexCount = 9 + Math.floor(rng() * 4);
+    const vertexCount = 9 + Math.floor(rng() * 5);
+    const lobe2Phase = rng() * Phaser.Math.TAU;
+    const lobe2Amp = 0.04 + rng() * 0.085;
+    const lobe3Phase = rng() * Phaser.Math.TAU;
+    const lobe3Amp = 0.03 + rng() * 0.075;
     const angles: number[] = [];
     const radii: number[] = [];
 
     for (let i = 0; i < vertexCount; i++) {
       const baseAngle = (i / vertexCount) * Phaser.Math.TAU;
-      const jitter = (rng() - 0.5) * (Phaser.Math.TAU / vertexCount) * 0.28;
-      angles.push(baseAngle + jitter);
-      radii.push(0.84 + rng() * 0.2);
+      const jitter = (rng() - 0.5) * (Phaser.Math.TAU / vertexCount) * 0.34;
+      const a = baseAngle + jitter;
+      const harmonic =
+        lobe2Amp * Math.cos(2 * baseAngle + lobe2Phase) +
+        lobe3Amp * Math.cos(3 * baseAngle + lobe3Phase);
+      const r = Phaser.Math.Clamp(0.94 + harmonic + (rng() - 0.5) * 0.15, 0.78, 1.12);
+      angles.push(a);
+      radii.push(r);
     }
 
-    const cracks: [Vec2, Vec2][] = [];
-    const crackCount = 4;
-    for (let i = 0; i < crackCount; i++) {
+    const craters: AsteroidCrater[] = [];
+    const craterTarget = 3 + Math.floor(rng() * 3);
+    const sectorStart = rng() * Phaser.Math.TAU;
+    for (let slot = 0; slot < craterTarget; slot++) {
+      const sectorAngle = sectorStart + (slot / craterTarget) * Phaser.Math.TAU;
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const angle = sectorAngle + (rng() - 0.5) * (Phaser.Math.TAU / craterTarget) * 0.75;
+        const maxSilR = this.sampleSilhouetteRadius(angles, radii, angle);
+        const rx = 0.11 + rng() * 0.095;
+        const ry = rx * (0.72 + rng() * 0.26);
+        const minDist = 0.38 + rx;
+        const maxDist = maxSilR - rx - 0.09;
+        if (maxDist <= minDist) {
+          continue;
+        }
+        const dist = minDist + rng() * (maxDist - minDist);
+        const cx = Math.cos(angle) * dist;
+        const cy = Math.sin(angle) * dist;
+
+        let overlaps = false;
+        for (const other of craters) {
+          if (Math.hypot(cx - other.x, cy - other.y) < other.rx + rx + 0.045) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (!overlaps) {
+          craters.push({ x: cx, y: cy, rx, ry, tilt: rng() * Phaser.Math.TAU });
+          break;
+        }
+      }
+    }
+
+    const ridges: [Vec2, Vec2][] = [];
+    const ridgeCount = 3 + Math.floor(rng() * 3);
+    for (let i = 0; i < ridgeCount; i++) {
       const a = rng() * Phaser.Math.TAU;
-      const innerR = 0.12 + rng() * 0.2;
-      const outerR = 0.68 + rng() * 0.22;
-      cracks.push([
-        { x: Math.cos(a) * innerR, y: Math.sin(a) * innerR },
-        { x: Math.cos(a + 0.18) * outerR, y: Math.sin(a + 0.18) * outerR },
+      const dist = 0.44 + rng() * 0.28;
+      const span = 0.14 + rng() * 0.14;
+      const dirA = a + Math.PI * 0.5 + (rng() - 0.5) * 0.9;
+      const cx = Math.cos(a) * dist;
+      const cy = Math.sin(a) * dist;
+      ridges.push([
+        { x: cx - Math.cos(dirA) * span * 0.5, y: cy - Math.sin(dirA) * span * 0.5 },
+        { x: cx + Math.cos(dirA) * span * 0.5, y: cy + Math.sin(dirA) * span * 0.5 },
       ]);
     }
 
-    const shape: AsteroidShape = { angles, radii, cracks };
+    const flecks: AsteroidFleck[] = [];
+    const fleckCount = 5 + Math.floor(rng() * 3);
+    for (let i = 0; i < fleckCount; i++) {
+      const a = rng() * Phaser.Math.TAU;
+      const maxSilR = this.sampleSilhouetteRadius(angles, radii, a);
+      const dist = 0.42 + rng() * Math.max(0.08, maxSilR - 0.54);
+      flecks.push({
+        x: Math.cos(a) * dist,
+        y: Math.sin(a) * dist,
+        radius: 0.02 + rng() * 0.022,
+        bright: rng() > 0.45,
+      });
+    }
+
+    const cracks: [Vec2, Vec2][] = [];
+    const crackCount = 4 + Math.floor(rng() * 2);
+    for (let i = 0; i < crackCount; i++) {
+      const a = (i / crackCount) * Phaser.Math.TAU + (rng() - 0.5) * 0.5;
+      const innerR = 0.14 + rng() * 0.18;
+      const outerR = 0.66 + rng() * 0.2;
+      cracks.push([
+        { x: Math.cos(a) * innerR, y: Math.sin(a) * innerR },
+        { x: Math.cos(a + (rng() - 0.5) * 0.34) * outerR, y: Math.sin(a + (rng() - 0.5) * 0.34) * outerR },
+      ]);
+    }
+
+    const crystalFacets: [Vec2, Vec2, Vec2][] = [];
+    const facetCount = 3;
+    for (let i = 0; i < facetCount; i++) {
+      const a = (i / facetCount) * Phaser.Math.TAU + rng() * 0.7;
+      const r0 = 0.4 + rng() * 0.12;
+      const r1 = 0.72 + rng() * 0.14;
+      const spread = 0.22 + rng() * 0.14;
+      crystalFacets.push([
+        { x: Math.cos(a) * r0, y: Math.sin(a) * r0 },
+        { x: Math.cos(a - spread) * r1, y: Math.sin(a - spread) * r1 },
+        { x: Math.cos(a + spread) * r1, y: Math.sin(a + spread) * r1 },
+      ]);
+    }
+
+    const shape: AsteroidShape = {
+      angles,
+      radii,
+      craters,
+      ridges,
+      flecks,
+      cracks,
+      crystalFacets,
+    };
     this.asteroidShapes.set(id, shape);
     return shape;
+  }
+
+  private getAsteroidPalette(asteroid: AsteroidSnapshot): AsteroidPalette {
+    switch (asteroid.kind) {
+      case 'anchor':
+        return {
+          fill: COLOR_ANCHOR_FILL,
+          inner: COLOR_ANCHOR_INNER,
+          highlight: 0x475569,
+          shadow: 0x0f172a,
+          rim: COLOR_ANCHOR_RIM,
+          sunlitRim: 0x94a3b8,
+          craterShadow: 0x0b1120,
+          craterFloor: 0x182234,
+          craterRim: 0x64748b,
+          ridge: 0x475569,
+          fleckBright: 0x94a3b8,
+          fleckDark: 0x0f172a,
+        };
+      case 'habited': {
+        const disturbed = asteroid.disturbed ?? false;
+        return {
+          fill: COLOR_HABITED_FILL,
+          inner: COLOR_HABITED_INNER,
+          highlight: 0x524c3a,
+          shadow: 0x1a1511,
+          rim: disturbed ? COLOR_ANCHOR_RIM : COLOR_HABITED_RIM,
+          sunlitRim: disturbed ? 0x94a3b8 : 0xf59e0b,
+          craterShadow: 0x120f0c,
+          craterFloor: 0x242019,
+          craterRim: 0x786f58,
+          ridge: 0x57503f,
+          fleckBright: 0x8c8267,
+          fleckDark: 0x16120e,
+        };
+      }
+      case 'heavyBreakable':
+        return {
+          fill: COLOR_HEAVY_FILL,
+          inner: COLOR_HEAVY_INNER,
+          highlight: 0x5b21b6,
+          shadow: 0x110524,
+          rim: COLOR_HEAVY_RIM,
+          sunlitRim: COLOR_HEAVY_SEAM,
+          craterShadow: 0x0b0318,
+          craterFloor: 0x190933,
+          craterRim: 0x7e22ce,
+          ridge: 0x6d28d9,
+          fleckBright: 0xc084fc,
+          fleckDark: 0x0b0318,
+        };
+      case 'breakable':
+        return {
+          fill: COLOR_BREAKABLE_FILL,
+          inner: COLOR_BREAKABLE_INNER,
+          highlight: 0x9a3412,
+          shadow: 0x270e02,
+          rim: COLOR_BREAKABLE_RIM,
+          sunlitRim: 0xf59e0b,
+          craterShadow: 0x1c0a01,
+          craterFloor: 0x3b1605,
+          craterRim: 0xb45309,
+          ridge: 0x9a3412,
+          fleckBright: 0xd97706,
+          fleckDark: 0x220c02,
+        };
+      default: {
+        const _exhaustive: never = asteroid.kind;
+        return _exhaustive;
+      }
+    }
   }
 
   private drawAsteroid(
@@ -520,162 +800,240 @@ export class WorldRenderer {
     timeMs: number,
   ): void {
     const shape = this.getAsteroidShape(asteroid.id);
+    const palette = this.getAsteroidPalette(asteroid);
+    const { x: ax, y: ay } = asteroid.position;
+    const rad = asteroid.radius;
+    const cosA = Math.cos(asteroid.angle);
+    const sinA = Math.sin(asteroid.angle);
+
+    const lightLocalX = -Math.SQRT1_2;
+    const lightLocalY = -Math.SQRT1_2;
+    const lightShiftX = (lightLocalX * cosA - lightLocalY * sinA) * rad * 0.08;
+    const lightShiftY = (lightLocalX * sinA + lightLocalY * cosA) * rad * 0.08;
+
     const outerPoints: Phaser.Math.Vector2[] = [];
     const innerPoints: Phaser.Math.Vector2[] = [];
+    const localDots: number[] = [];
 
     for (let i = 0; i < shape.angles.length; i++) {
-      const a = (shape.angles[i] ?? 0) + asteroid.angle;
-      const rScale = shape.radii[i] ?? 1;
-      const r = asteroid.radius * rScale;
+      const localA = shape.angles[i] ?? 0;
+      const worldA = localA + asteroid.angle;
+      const r = rad * (shape.radii[i] ?? 1);
       outerPoints.push(
-        new Phaser.Math.Vector2(
-          asteroid.position.x + Math.cos(a) * r,
-          asteroid.position.y + Math.sin(a) * r,
-        ),
+        new Phaser.Math.Vector2(ax + Math.cos(worldA) * r, ay + Math.sin(worldA) * r),
       );
       innerPoints.push(
         new Phaser.Math.Vector2(
-          asteroid.position.x + Math.cos(a) * r * 0.64,
-          asteroid.position.y + Math.sin(a) * r * 0.64,
+          ax + lightShiftX + Math.cos(worldA) * r * 0.64,
+          ay + lightShiftY + Math.sin(worldA) * r * 0.64,
         ),
       );
+      localDots.push(Math.cos(localA) * lightLocalX + Math.sin(localA) * lightLocalY);
+    }
+
+    g.lineJoin('round');
+
+    g.fillStyle(palette.fill, 1);
+    g.fillPoints(outerPoints, true, true);
+
+    const collectContiguousArc = (predicate: (dot: number) => boolean): Phaser.Math.Vector2[] => {
+      const n = outerPoints.length;
+      let startOutside = 0;
+      for (let i = 0; i < n; i++) {
+        if (!predicate(localDots[i] ?? 0)) {
+          startOutside = i;
+          break;
+        }
+      }
+      const arc: Phaser.Math.Vector2[] = [];
+      for (let k = 0; k < n; k++) {
+        const idx = (startOutside + k) % n;
+        const pt = outerPoints[idx];
+        if (pt && predicate(localDots[idx] ?? 0)) {
+          arc.push(pt);
+        }
+      }
+      return arc;
+    };
+
+    const shadowFacet = collectContiguousArc((dot) => dot <= 0.15);
+    if (shadowFacet.length >= 3) {
+      shadowFacet.push(new Phaser.Math.Vector2(ax - lightShiftX * 0.5, ay - lightShiftY * 0.5));
+      g.fillStyle(palette.shadow, 0.52);
+      g.fillPoints(shadowFacet, true, true);
+    }
+
+    const highlightFacet = collectContiguousArc((dot) => dot >= -0.15);
+    if (highlightFacet.length >= 3) {
+      highlightFacet.push(new Phaser.Math.Vector2(ax + lightShiftX * 0.5, ay + lightShiftY * 0.5));
+      g.fillStyle(palette.highlight, 0.34);
+      g.fillPoints(highlightFacet, true, true);
+    }
+
+    g.fillStyle(palette.inner, 0.62);
+    g.fillPoints(innerPoints, true, true);
+
+    if (asteroid.kind === 'heavyBreakable') {
+      for (const [p0, p1, p2] of shape.crystalFacets) {
+        const tri = [
+          new Phaser.Math.Vector2(
+            ax + (p0.x * cosA - p0.y * sinA) * rad,
+            ay + (p0.x * sinA + p0.y * cosA) * rad,
+          ),
+          new Phaser.Math.Vector2(
+            ax + (p1.x * cosA - p1.y * sinA) * rad,
+            ay + (p1.x * sinA + p1.y * cosA) * rad,
+          ),
+          new Phaser.Math.Vector2(
+            ax + (p2.x * cosA - p2.y * sinA) * rad,
+            ay + (p2.x * sinA + p2.y * cosA) * rad,
+          ),
+        ];
+        g.fillStyle(0x7c3aed, 0.24);
+        g.fillPoints(tri, true, true);
+        g.lineStyle(1, COLOR_HEAVY_SEAM, 0.28);
+        g.strokePoints(tri, true, true);
+      }
+    }
+
+    g.lineStyle(1.1, palette.ridge, 0.34);
+    for (const [p0, p1] of shape.ridges) {
+      const x0 = ax + (p0.x * cosA - p0.y * sinA) * rad;
+      const y0 = ay + (p0.x * sinA + p0.y * cosA) * rad;
+      const x1 = ax + (p1.x * cosA - p1.y * sinA) * rad;
+      const y1 = ay + (p1.x * sinA + p1.y * cosA) * rad;
+      g.lineBetween(x0, y0, x1, y1);
+    }
+
+    for (const crater of shape.craters) {
+      const cx = ax + (crater.x * cosA - crater.y * sinA) * rad;
+      const cy = ay + (crater.x * sinA + crater.y * cosA) * rad;
+      const cw = Math.max(4, crater.rx * rad * 2);
+      const ch = Math.max(3.2, crater.ry * rad * 2);
+
+      const cosT = Math.cos(-crater.tilt);
+      const sinT = Math.sin(-crater.tilt);
+      const oppX = Math.SQRT1_2 * cosT - Math.SQRT1_2 * sinT;
+      const oppY = Math.SQRT1_2 * sinT + Math.SQRT1_2 * cosT;
+      const rimShift = Math.max(0.8, crater.rx * rad * 0.11);
+      const floorShift = Math.max(1.1, crater.rx * rad * 0.18);
+
+      g.save();
+      g.translateCanvas(cx, cy);
+      g.rotateCanvas(asteroid.angle + crater.tilt);
+
+      g.fillStyle(palette.craterRim, 0.36);
+      g.fillEllipse(oppX * rimShift, oppY * rimShift, cw + 1.6, ch + 1.6);
+
+      g.fillStyle(palette.craterShadow, 0.86);
+      g.fillEllipse(0, 0, cw, ch);
+
+      g.fillStyle(palette.craterFloor, 0.88);
+      g.fillEllipse(oppX * floorShift, oppY * floorShift, cw * 0.82, ch * 0.82);
+
+      g.restore();
+    }
+
+    for (const fleck of shape.flecks) {
+      const fx = ax + (fleck.x * cosA - fleck.y * sinA) * rad;
+      const fy = ay + (fleck.x * sinA + fleck.y * cosA) * rad;
+      g.fillStyle(fleck.bright ? palette.fleckBright : palette.fleckDark, fleck.bright ? 0.34 : 0.42);
+      g.fillCircle(fx, fy, Math.max(1.1, fleck.radius * rad));
+    }
+
+    const rimWidth = asteroid.kind === 'heavyBreakable' ? 2.8 : asteroid.kind === 'habited' ? 2.4 : 2.1;
+    g.lineStyle(rimWidth, palette.rim, 0.94);
+    g.strokePoints(outerPoints, true, true);
+
+    g.lineStyle(1.4, palette.sunlitRim, 0.56);
+    for (let i = 0; i < outerPoints.length; i++) {
+      const nextIdx = (i + 1) % outerPoints.length;
+      const p0 = outerPoints[i];
+      const p1 = outerPoints[nextIdx];
+      const avgDot = ((localDots[i] ?? 0) + (localDots[nextIdx] ?? 0)) * 0.5;
+      if (p0 && p1 && avgDot > 0.18) {
+        g.lineBetween(p0.x, p0.y, p1.x, p1.y);
+      }
     }
 
     switch (asteroid.kind) {
       case 'anchor': {
-        g.fillStyle(COLOR_ANCHOR_FILL, 1);
-        g.fillPoints(outerPoints, true, true);
-
-        g.fillStyle(COLOR_ANCHOR_INNER, 0.72);
-        g.fillPoints(innerPoints, true, true);
-
-        g.lineStyle(2.2, COLOR_ANCHOR_RIM, 0.95);
-        g.strokePoints(outerPoints, true, true);
-
-        const coreRadius = Math.max(8, Math.min(20, asteroid.radius * 0.34));
-        g.lineStyle(2.5, COLOR_LEFT_HOOK, 0.55);
-        g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+        const coreRadius = Math.max(8, Math.min(20, rad * 0.34));
+        g.fillStyle(0x0b1120, 0.52);
+        g.fillCircle(ax, ay, coreRadius + 2);
+        g.lineStyle(2.4, COLOR_LEFT_HOOK, 0.62);
+        g.strokeCircle(ax, ay, coreRadius);
         g.lineStyle(1.2, 0xe0f2fe, 0.85);
-        g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.52);
+        g.strokeCircle(ax, ay, coreRadius * 0.52);
         return;
       }
       case 'habited': {
         const disturbed = asteroid.disturbed ?? false;
         const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.007);
-
-        g.fillStyle(COLOR_HABITED_FILL, 1);
-        g.fillPoints(outerPoints, true, true);
-
-        g.fillStyle(COLOR_HABITED_INNER, 0.78);
-        g.fillPoints(innerPoints, true, true);
-
-        g.lineStyle(2.5, disturbed ? COLOR_ANCHOR_RIM : COLOR_HABITED_RIM, 0.95);
-        g.strokePoints(outerPoints, true, true);
-
-        const coreRadius = Math.max(10, Math.min(22, asteroid.radius * 0.36));
+        const coreRadius = Math.max(10, Math.min(22, rad * 0.36));
         if (!disturbed) {
-          g.fillStyle(COLOR_HABITED_CRIMSON, 0.26 * pulse);
-          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius + 4 * pulse);
+          g.fillStyle(COLOR_HABITED_CRIMSON, 0.24 * pulse);
+          g.fillCircle(ax, ay, coreRadius + 4 * pulse);
           g.fillStyle(0x1c0a0e, 0.95);
-          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.85);
+          g.fillCircle(ax, ay, coreRadius * 0.85);
           g.lineStyle(2.4, COLOR_HABITED_GLOW, 0.85 * pulse);
-          g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+          g.strokeCircle(ax, ay, coreRadius);
           g.lineStyle(1.6, COLOR_HABITED_CRIMSON, 0.9);
-          g.lineBetween(
-            asteroid.position.x - coreRadius * 0.65,
-            asteroid.position.y,
-            asteroid.position.x + coreRadius * 0.65,
-            asteroid.position.y,
-          );
-          g.lineBetween(
-            asteroid.position.x,
-            asteroid.position.y - coreRadius * 0.65,
-            asteroid.position.x,
-            asteroid.position.y + coreRadius * 0.65,
-          );
+          g.lineBetween(ax - coreRadius * 0.65, ay, ax + coreRadius * 0.65, ay);
+          g.lineBetween(ax, ay - coreRadius * 0.65, ax, ay + coreRadius * 0.65);
           g.fillStyle(0xfef08a, 0.85 * pulse);
-          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.26);
+          g.fillCircle(ax, ay, coreRadius * 0.26);
         } else {
           g.fillStyle(0x09060a, 0.95);
-          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.9);
+          g.fillCircle(ax, ay, coreRadius * 0.9);
           g.lineStyle(2, 0x7c2d12, 0.8);
-          g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+          g.strokeCircle(ax, ay, coreRadius);
           const emberPulse = 0.4 + 0.35 * Math.sin(timeMs * 0.004);
           g.fillStyle(COLOR_HABITED_GLOW, 0.45 * emberPulse);
-          g.fillCircle(
-            asteroid.position.x - coreRadius * 0.32,
-            asteroid.position.y + coreRadius * 0.18,
-            2.4,
-          );
+          g.fillCircle(ax - coreRadius * 0.32, ay + coreRadius * 0.18, 2.4);
           g.fillStyle(COLOR_HABITED_CRIMSON, 0.4 * emberPulse);
-          g.fillCircle(
-            asteroid.position.x + coreRadius * 0.28,
-            asteroid.position.y - coreRadius * 0.24,
-            2.0,
-          );
+          g.fillCircle(ax + coreRadius * 0.28, ay - coreRadius * 0.24, 2.0);
         }
         return;
       }
       case 'heavyBreakable': {
         const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.006);
-
-        g.fillStyle(COLOR_HEAVY_FILL, 1);
-        g.fillPoints(outerPoints, true, true);
-
-        g.fillStyle(COLOR_HEAVY_INNER, 0.82);
-        g.fillPoints(innerPoints, true, true);
-
-        g.lineStyle(3, COLOR_HEAVY_RIM, 0.95);
-        g.strokePoints(outerPoints, true, true);
-
-        g.lineStyle(2.2, COLOR_HEAVY_SEAM, 0.72 + 0.25 * pulse);
-        const cosA = Math.cos(asteroid.angle);
-        const sinA = Math.sin(asteroid.angle);
+        g.lineStyle(2.1, COLOR_HEAVY_SEAM, 0.68 + 0.28 * pulse);
         for (const [p0, p1] of shape.cracks) {
-          const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
-          const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
-          const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
-          const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
+          const x0 = ax + (p0.x * cosA - p0.y * sinA) * rad;
+          const y0 = ay + (p0.x * sinA + p0.y * cosA) * rad;
+          const x1 = ax + (p1.x * cosA - p1.y * sinA) * rad;
+          const y1 = ay + (p1.x * sinA + p1.y * cosA) * rad;
           g.lineBetween(x0, y0, x1, y1);
         }
 
-        const crestRadius = Math.max(11, asteroid.radius * 0.34);
-        g.lineStyle(2.2, 0xe879f9, 0.65 * pulse);
-        g.strokeCircle(asteroid.position.x, asteroid.position.y, crestRadius + pulse * 2.5);
-        g.lineStyle(1.8, 0x22d3ee, 0.8 * pulse);
-        g.strokeCircle(asteroid.position.x, asteroid.position.y, crestRadius * 0.6);
-        g.fillStyle(0xf0abfc, 0.32 * pulse);
-        g.fillCircle(asteroid.position.x, asteroid.position.y, crestRadius * 0.42);
+        const crestRadius = Math.max(11, rad * 0.34);
+        g.lineStyle(2.1, 0xe879f9, 0.62 * pulse);
+        g.strokeCircle(ax, ay, crestRadius + pulse * 2.2);
+        g.lineStyle(1.6, 0x22d3ee, 0.78 * pulse);
+        g.strokeCircle(ax, ay, crestRadius * 0.58);
+        g.fillStyle(0xf0abfc, 0.3 * pulse);
+        g.fillCircle(ax, ay, crestRadius * 0.4);
         return;
       }
       case 'breakable': {
-        g.fillStyle(COLOR_BREAKABLE_FILL, 1);
-        g.fillPoints(outerPoints, true, true);
+        const damageRatio =
+          asteroid.maxHp > 0 ? Phaser.Math.Clamp(1 - asteroid.hp / asteroid.maxHp, 0, 1) : 0;
+        const crackAlpha = 0.32 + damageRatio * 0.66;
+        const crackWidth = 1.2 + damageRatio * 1.5;
+        g.lineStyle(crackWidth, damageRatio > 0 ? COLOR_BREAKABLE_CRACK : 0xf97316, crackAlpha);
 
-        g.fillStyle(COLOR_BREAKABLE_INNER, 0.78);
-        g.fillPoints(innerPoints, true, true);
-
-        g.lineStyle(2.2, COLOR_BREAKABLE_RIM, 0.95);
-        g.strokePoints(outerPoints, true, true);
-
-        const damaged = asteroid.maxHp > 0 && asteroid.hp < asteroid.maxHp;
-        const crackAlpha = damaged ? 0.95 : 0.32;
-        const crackWidth = damaged ? 2.4 : 1.2;
-        g.lineStyle(crackWidth, damaged ? COLOR_BREAKABLE_CRACK : 0xf97316, crackAlpha);
-
-        const cosA = Math.cos(asteroid.angle);
-        const sinA = Math.sin(asteroid.angle);
         for (const [p0, p1] of shape.cracks) {
-          const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
-          const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
-          const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
-          const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
+          const x0 = ax + (p0.x * cosA - p0.y * sinA) * rad;
+          const y0 = ay + (p0.x * sinA + p0.y * cosA) * rad;
+          const x1 = ax + (p1.x * cosA - p1.y * sinA) * rad;
+          const y1 = ay + (p1.x * sinA + p1.y * cosA) * rad;
           g.lineBetween(x0, y0, x1, y1);
         }
 
-        if (damaged) {
-          g.fillStyle(0xfbbf24, 0.45);
-          g.fillCircle(asteroid.position.x, asteroid.position.y, asteroid.radius * 0.22);
+        if (damageRatio > 0) {
+          g.fillStyle(0xfbbf24, 0.28 + damageRatio * 0.38);
+          g.fillCircle(ax, ay, rad * (0.16 + damageRatio * 0.12));
         }
         return;
       }
@@ -1265,40 +1623,38 @@ export class WorldRenderer {
     finishLineX: number,
     timeMs: number,
   ): void {
-    const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.005);
+    const pulse = 0.78 + 0.22 * Math.sin(timeMs * 0.004);
 
-    g.fillStyle(COLOR_PORTAL_OUTER, 0.06 * pulse);
-    g.fillRect(finishLineX - 24, 0, 48, VIEWPORT_HEIGHT);
-    g.fillStyle(COLOR_PORTAL_OUTER, 0.14 * pulse);
-    g.fillRect(finishLineX - 9, 0, 18, VIEWPORT_HEIGHT);
-    g.fillStyle(COLOR_PORTAL_INNER, 0.22 * pulse);
-    g.fillRect(finishLineX - 2.5, 0, 5, VIEWPORT_HEIGHT);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.025 * pulse);
+    g.fillRect(finishLineX - 14, 48, 28, VIEWPORT_HEIGHT - 48);
+    g.fillStyle(COLOR_PORTAL_OUTER, 0.055 * pulse);
+    g.fillRect(finishLineX - 4, 48, 8, VIEWPORT_HEIGHT - 48);
 
-    g.lineStyle(2.4, COLOR_PORTAL_INNER, 0.92);
-    g.lineBetween(finishLineX, 0, finishLineX, VIEWPORT_HEIGHT);
-
-    const chevronSpacing = 54;
-    const scrollOffset = positiveMod(timeMs * 0.04, chevronSpacing);
-    const chevronX = finishLineX + 12;
-    for (let y = 70 + scrollOffset; y < VIEWPORT_HEIGHT - 36; y += chevronSpacing) {
-      const wave = 0.55 + 0.45 * Math.sin(timeMs * 0.006 - y * 0.02);
-      g.lineStyle(2.2, COLOR_PORTAL_OUTER, 0.65 * wave);
-      g.lineBetween(chevronX - 6, y - 7, chevronX + 2, y);
-      g.lineBetween(chevronX - 6, y + 7, chevronX + 2, y);
-      g.lineStyle(1.6, COLOR_PORTAL_INNER, 0.55 * wave);
-      g.lineBetween(chevronX + 2, y - 5, chevronX + 8, y);
-      g.lineBetween(chevronX + 2, y + 5, chevronX + 8, y);
+    const dashLen = 10;
+    const gapLen = 10;
+    const stride = dashLen + gapLen;
+    g.lineStyle(1.3, COLOR_PORTAL_INNER, 0.36 * pulse);
+    for (let y = 54; y < VIEWPORT_HEIGHT - 16; y += stride) {
+      g.lineBetween(finishLineX, y, finishLineX, Math.min(y + dashLen, VIEWPORT_HEIGHT - 16));
     }
 
-    const beaconYs: readonly number[] = [62, VIEWPORT_HEIGHT - 22];
+    const chevronSpacing = 76;
+    const scrollOffset = positiveMod(timeMs * 0.025, chevronSpacing);
+    const chevronX = finishLineX + 10;
+    for (let y = 82 + scrollOffset; y < VIEWPORT_HEIGHT - 42; y += chevronSpacing) {
+      const wave = 0.55 + 0.45 * Math.sin(timeMs * 0.005 - y * 0.018);
+      g.lineStyle(1.2, COLOR_PORTAL_OUTER, 0.24 * wave);
+      g.lineBetween(chevronX - 4, y - 4.5, chevronX + 1.5, y);
+      g.lineBetween(chevronX - 4, y + 4.5, chevronX + 1.5, y);
+    }
+
+    const beaconYs: readonly number[] = [60, VIEWPORT_HEIGHT - 20];
     for (const by of beaconYs) {
-      g.fillStyle(COLOR_PORTAL_OUTER, 0.24 * pulse);
-      g.fillCircle(finishLineX, by, 16 + pulse * 3);
-      g.lineStyle(2, COLOR_PORTAL_OUTER, 0.9);
-      g.strokeCircle(finishLineX, by, 10);
-      g.fillStyle(COLOR_PORTAL_INNER, 0.95);
-      g.fillCircle(finishLineX, by, 5);
-      g.fillStyle(0xffffff, 0.95);
+      g.fillStyle(COLOR_PORTAL_OUTER, 0.1 * pulse);
+      g.fillCircle(finishLineX, by, 8.5 + pulse * 1.5);
+      g.lineStyle(1.2, COLOR_PORTAL_OUTER, 0.42);
+      g.strokeCircle(finishLineX, by, 5);
+      g.fillStyle(COLOR_PORTAL_INNER, 0.6);
       g.fillCircle(finishLineX, by, 2.2);
     }
   }
@@ -1391,22 +1747,38 @@ export class WorldRenderer {
     g.fillCircle(muzzleX, muzzleY, 5.5 * power);
   }
 
-  private drawLeftHazardWall(g: Phaser.GameObjects.Graphics, cameraX: number, timeMs: number): void {
-    const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.008);
+  private drawLeftHazardWall(
+    g: Phaser.GameObjects.Graphics,
+    cameraX: number,
+    timeMs: number,
+    drainingLeft: boolean,
+    signalStrength: number,
+  ): void {
+    const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.008);
+    const drainUrgency = drainingLeft
+      ? 0.55 + 0.45 * (1 - Phaser.Math.Clamp(signalStrength, 0, 1))
+      : 0;
 
-    g.fillStyle(COLOR_HAZARD, 0.18 * pulse);
-    g.fillRect(cameraX, 0, 14, VIEWPORT_HEIGHT);
-    g.fillStyle(COLOR_HAZARD, 0.08 * pulse);
-    g.fillRect(cameraX + 14, 0, 22, VIEWPORT_HEIGHT);
+    const stripWidth = drainingLeft ? 14 : 8;
+    const washAlpha = drainingLeft ? (0.22 + 0.16 * drainUrgency) * pulse : 0.14 * pulse;
+    g.fillStyle(COLOR_HAZARD, washAlpha);
+    g.fillRect(cameraX, 0, stripWidth, VIEWPORT_HEIGHT);
 
-    g.lineStyle(3, 0xfca5a5, 0.95 * pulse);
-    g.lineBetween(cameraX + 2, 0, cameraX + 2, VIEWPORT_HEIGHT);
+    if (drainingLeft) {
+      g.fillStyle(COLOR_HAZARD, 0.1 * drainUrgency * pulse);
+      g.fillRect(cameraX + stripWidth, 0, 14, VIEWPORT_HEIGHT);
+    }
 
-    const tickSpacing = 36;
-    const offset = positiveMod(timeMs * 0.045, tickSpacing);
-    g.lineStyle(2, COLOR_HAZARD, 0.8);
+    const edgeWidth = drainingLeft ? 2.2 : 1.1;
+    const edgeAlpha = drainingLeft ? (0.72 + 0.23 * drainUrgency) * pulse : 0.3 * pulse;
+    g.lineStyle(edgeWidth, 0xfca5a5, edgeAlpha);
+    g.lineBetween(cameraX + 1, 0, cameraX + 1, VIEWPORT_HEIGHT);
+
+    const tickSpacing = 40;
+    const offset = positiveMod(timeMs * 0.032, tickSpacing);
+    g.lineStyle(drainingLeft ? 1.8 : 1.1, COLOR_HAZARD, drainingLeft ? 0.65 : 0.24);
     for (let y = offset; y < VIEWPORT_HEIGHT; y += tickSpacing) {
-      g.lineBetween(cameraX + 2, y, cameraX + 12, y - 8);
+      g.lineBetween(cameraX + 1, y, cameraX + stripWidth, y - 6);
     }
   }
 
