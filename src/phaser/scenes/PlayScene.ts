@@ -529,7 +529,7 @@ export class PlayScene extends Phaser.Scene {
 
     switch (phase.kind) {
       case 'ready': {
-        this.overlay.title.setText('ASTRO HOOK');
+        this.overlay.title.setText('THE PENDULUM');
         this.overlay.body.setText(
           `Stage ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName}\n` +
             'Aim with mouse · Q/LMB & E/RMB toggle harpoons · SPACE fires cannon recoil',
