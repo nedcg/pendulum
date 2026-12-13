@@ -28,6 +28,28 @@ export interface Vec2 {
   readonly y: number;
 }
 
+export interface DevParams {
+  readonly asteroidDensity: number;
+  readonly oobExtraMargin: number;
+  readonly scrollSpeedScale: number;
+}
+
+export interface OobMargins {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export type CannonChargeTier = 'none' | 'charging' | 'charged' | 'overload';
+
+export interface CannonChargeSnapshot {
+  readonly tier: CannonChargeTier;
+  readonly normalRatio: number;
+  readonly overloadRatio: number;
+  readonly canOverload: boolean;
+}
+
 export type HookHand = 'left' | 'right';
 
 export type HookState =
@@ -45,6 +67,7 @@ export type HookState =
       readonly worldAnchor: Vec2;
       readonly chainLength: number;
       readonly taut: boolean;
+      readonly reeling: boolean;
     }
   | {
       readonly kind: 'retracting';
@@ -66,6 +89,9 @@ export interface InputFrame {
   readonly toggleLeftHook: boolean;
   readonly toggleRightHook: boolean;
   readonly fireCannon: boolean;
+  readonly holdLeftHook?: boolean;
+  readonly holdRightHook?: boolean;
+  readonly holdCannon?: boolean;
 }
 
 export type AsteroidConfig =
@@ -116,6 +142,7 @@ export interface ProjectileSnapshot {
   readonly position: Vec2;
   readonly velocity: Vec2;
   readonly radius: number;
+  readonly chargeTier: CannonChargeTier;
 }
 
 export interface RobotSnapshot {
@@ -125,6 +152,7 @@ export interface RobotSnapshot {
   readonly aimAngle: number;
   readonly cannonCooldownMs: number;
   readonly cannonCooldownMaxMs: number;
+  readonly cannonCharge: CannonChargeSnapshot;
   readonly hooks: {
     readonly left: HookState;
     readonly right: HookState;
@@ -153,6 +181,7 @@ export type WorldEvent =
       readonly kind: 'cannonFired';
       readonly origin: Vec2;
       readonly direction: Vec2;
+      readonly chargeTier: CannonChargeTier;
     }
   | {
       readonly kind: 'asteroidHit';
@@ -187,6 +216,9 @@ export interface WorldSnapshot {
   readonly cameraX: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
+  readonly oobMargins: OobMargins;
+  readonly devParams: DevParams;
+  readonly effectiveScrollSpeed: number;
   readonly robot: RobotSnapshot;
   readonly asteroids: readonly AsteroidSnapshot[];
   readonly projectiles: readonly ProjectileSnapshot[];

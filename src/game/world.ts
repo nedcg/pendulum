@@ -1,22 +1,40 @@
 import Matter from 'matter-js';
 import {
+  ANCHOR_HIT_NUDGE_SPEED,
+  ANCHOR_NUDGE_DAMPING,
   BREAKABLE_AIR_FRICTION,
   BREAKABLE_DENSITY,
   BREAKABLE_HIT_PUSH_SPEED,
   BREAKABLE_REFERENCE_RADIUS,
   BREAKABLE_RESTITUTION,
+  CANNON_CHARGED_MAX_DAMAGE,
+  CANNON_CHARGED_PUSH_MULTIPLIER,
+  CANNON_CHARGED_RECOIL_MULTIPLIER,
   CANNON_COOLDOWN_MS,
+  CANNON_FULL_CHARGE_MS,
   CANNON_MUZZLE_OFFSET,
+  CANNON_OVERLOAD_DAMAGE,
+  CANNON_OVERLOAD_MS,
+  CANNON_OVERLOAD_PUSH_MULTIPLIER,
+  CANNON_OVERLOAD_RECOIL_MULTIPLIER,
   CANNON_RECOIL_SPEED,
+  DEFAULT_DEV_PARAMS,
   FIXED_DT_MS,
   FIXED_DT_SEC,
   HOOK_LAUNCH_SPEED,
   HOOK_MAX_CHAIN_LENGTH,
   HOOK_MIN_CHAIN_LENGTH,
+  HOOK_REEL_SPEED,
   HOOK_RETRACT_SNAP_DISTANCE,
   HOOK_RETRACT_SPEED,
   HOOK_SOLVER_ITERATIONS,
+  MAX_ASTEROID_DENSITY,
+  MAX_OOB_EXTRA_MARGIN,
   MAX_ROBOT_SPEED,
+  MAX_SCROLL_SPEED_SCALE,
+  MIN_ASTEROID_DENSITY,
+  MIN_OOB_EXTRA_MARGIN,
+  MIN_SCROLL_SPEED_SCALE,
   OOB_MARGIN_BOTTOM,
   OOB_MARGIN_LEFT,
   OOB_MARGIN_RIGHT,
@@ -32,6 +50,7 @@ import {
   VIEWPORT_WIDTH,
 } from './config';
 import {
+  applyHookReelPull,
   computeLocalOffset,
   computeShoulderWorldPosition,
   computeWorldAnchor,
@@ -48,16 +67,20 @@ import {
   segmentCircleHit,
   sub,
 } from './math';
-import { STAGES } from './stages';
+import { buildStageWithDevParams, STAGES } from './stages';
 import {
   createProjectileId,
   type AsteroidId,
   type AsteroidKind,
   type AsteroidSnapshot,
+  type CannonChargeSnapshot,
+  type CannonChargeTier,
   type DeathBoundary,
+  type DevParams,
   type HookHand,
   type HookState,
   type InputFrame,
+  type OobMargins,
   type ProjectileId,
   type ProjectileSnapshot,
   type RunPhase,
@@ -67,6 +90,72 @@ import {
   type WorldSnapshot,
 } from './types';
 
+type CannonChargeState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'charging'; readonly elapsedMs: number };
+
+export interface CannonShotProfile {
+  readonly tier: CannonChargeTier;
+  readonly damage: number;
+  readonly recoilSpeed: number;
+  readonly projectileRadius: number;
+  readonly pushMultiplier: number;
+}
+
+export function computeCannonShotProfile(
+  chargeMs: number,
+  canOverload: boolean,
+): CannonShotProfile {
+  const clampedMs = Math.max(0, chargeMs);
+  const normalRatio = clamp(clampedMs / CANNON_FULL_CHARGE_MS, 0, 1);
+  const isOverload = canOverload && clampedMs >= CANNON_OVERLOAD_MS;
+
+  if (isOverload) {
+    return {
+      tier: 'overload',
+      damage: CANNON_OVERLOAD_DAMAGE,
+      recoilSpeed: CANNON_RECOIL_SPEED * CANNON_OVERLOAD_RECOIL_MULTIPLIER,
+      projectileRadius: 15,
+      pushMultiplier: CANNON_OVERLOAD_PUSH_MULTIPLIER,
+    };
+  }
+
+  const tier: CannonChargeTier =
+    normalRatio >= 1 ? 'charged' : clampedMs > 0 ? 'charging' : 'none';
+
+  return {
+    tier,
+    damage: 1 + Math.round(normalRatio * (CANNON_CHARGED_MAX_DAMAGE - 1)),
+    recoilSpeed:
+      CANNON_RECOIL_SPEED * (1 + normalRatio * (CANNON_CHARGED_RECOIL_MULTIPLIER - 1)),
+    projectileRadius: PROJECTILE_RADIUS + normalRatio * 4,
+    pushMultiplier: 1 + normalRatio * (CANNON_CHARGED_PUSH_MULTIPLIER - 1),
+  };
+}
+
+function normalizeDevParams(
+  patch?: Partial<DevParams>,
+  base: DevParams = DEFAULT_DEV_PARAMS,
+): DevParams {
+  return {
+    asteroidDensity: clamp(
+      patch?.asteroidDensity ?? base.asteroidDensity,
+      MIN_ASTEROID_DENSITY,
+      MAX_ASTEROID_DENSITY,
+    ),
+    oobExtraMargin: clamp(
+      patch?.oobExtraMargin ?? base.oobExtraMargin,
+      MIN_OOB_EXTRA_MARGIN,
+      MAX_OOB_EXTRA_MARGIN,
+    ),
+    scrollSpeedScale: clamp(
+      patch?.scrollSpeedScale ?? base.scrollSpeedScale,
+      MIN_SCROLL_SPEED_SCALE,
+      MAX_SCROLL_SPEED_SCALE,
+    ),
+  };
+}
+
 interface AsteroidEntity {
   readonly id: AsteroidId;
   readonly kind: AsteroidKind;
@@ -74,6 +163,7 @@ interface AsteroidEntity {
   readonly maxHp: number;
   hp: number;
   readonly body: Matter.Body;
+  nudgeVelocity: Vec2;
 }
 
 interface ProjectileEntity {
@@ -81,6 +171,9 @@ interface ProjectileEntity {
   position: Vec2;
   readonly velocity: Vec2;
   readonly radius: number;
+  readonly damage: number;
+  readonly pushMultiplier: number;
+  readonly chargeTier: CannonChargeTier;
   remainingMs: number;
 }
 
@@ -94,6 +187,8 @@ export class GameWorld {
   private robotBody!: Matter.Body;
   private aimAngle = 0;
   private cannonCooldownMs = 0;
+  private cannonCharge: CannonChargeState = { kind: 'idle' };
+  private devParams: DevParams;
   private hooks: Record<HookHand, HookState> = {
     left: { kind: 'stowed' },
     right: { kind: 'stowed' },
@@ -105,13 +200,33 @@ export class GameWorld {
   private elapsedMs = 0;
   private cameraX = 0;
 
-  constructor(stages: readonly StageDefinition[] = STAGES, initialStageIndex = 0) {
+  constructor(
+    stages: readonly StageDefinition[] = STAGES,
+    initialStageIndex = 0,
+    devParams?: Partial<DevParams>,
+  ) {
     if (stages.length === 0) {
       throw new Error('GameWorld requires at least one stage definition');
     }
     this.stages = stages;
     this.stageIndex = clamp(Math.floor(initialStageIndex), 0, stages.length - 1);
+    this.devParams = normalizeDevParams(devParams);
     this.buildStage(this.stageIndex);
+  }
+
+  getDevParams(): DevParams {
+    return this.devParams;
+  }
+
+  setDevParams(patch: Partial<DevParams>): void {
+    const next = normalizeDevParams(patch, this.devParams);
+    const densityChanged =
+      Math.abs(next.asteroidDensity - this.devParams.asteroidDensity) > 1e-6;
+    this.devParams = next;
+    if (densityChanged) {
+      this.destroy();
+      this.buildStage(this.stageIndex);
+    }
   }
 
   start(): void {
@@ -146,8 +261,19 @@ export class GameWorld {
 
     this.updateAimAngle(input.aimWorld);
 
+    const holdCannon = input.holdCannon ?? false;
+    const holdHooks: Record<HookHand, boolean> = {
+      left: input.holdLeftHook ?? false,
+      right: input.holdRightHook ?? false,
+    };
+
     if (this.phase.kind === 'ready') {
-      if (input.toggleLeftHook || input.toggleRightHook || input.fireCannon) {
+      if (
+        input.toggleLeftHook ||
+        input.toggleRightHook ||
+        input.fireCannon ||
+        holdCannon
+      ) {
         this.phase = { kind: 'playing' };
       } else {
         return events;
@@ -164,21 +290,23 @@ export class GameWorld {
     if (input.toggleRightHook) {
       this.handleHookToggle('right', input.aimWorld, events);
     }
-    if (input.fireCannon && this.cannonCooldownMs <= 0) {
-      this.fireCannon(events);
-    }
+
+    this.stepCannonInput(holdCannon, input.fireCannon, dtMs, events);
 
     Matter.Engine.update(this.engine, dtMs);
+    this.stepAnchorNudges(dtSec);
     this.clampRobotSpeed();
 
-    this.stepHooks(dtSec, events);
+    this.stepHooks(dtSec, holdHooks, events);
     this.solveTautHooks(dtSec);
     this.clampRobotSpeed();
 
     this.stepProjectiles(dtMs, dtSec, events);
+    this.clampCannonChargeForHooks();
 
     const maxCameraX = Math.max(0, this.stage.length - VIEWPORT_WIDTH);
-    this.cameraX = Math.min(this.cameraX + this.stage.scrollSpeed * dtSec, maxCameraX);
+    const effectiveScrollSpeed = this.getEffectiveScrollSpeed();
+    this.cameraX = Math.min(this.cameraX + effectiveScrollSpeed * dtSec, maxCameraX);
 
     if (this.checkStageClear(events)) {
       return events;
@@ -207,6 +335,7 @@ export class GameWorld {
       position: proj.position,
       velocity: proj.velocity,
       radius: proj.radius,
+      chargeTier: proj.chargeTier,
     }));
 
     return {
@@ -219,6 +348,9 @@ export class GameWorld {
       cameraX: this.cameraX,
       viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT,
+      oobMargins: this.getOobMargins(),
+      devParams: this.devParams,
+      effectiveScrollSpeed: this.getEffectiveScrollSpeed(),
       robot: {
         position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
         velocity: {
@@ -229,6 +361,7 @@ export class GameWorld {
         aimAngle: this.aimAngle,
         cannonCooldownMs: this.cannonCooldownMs,
         cannonCooldownMaxMs: CANNON_COOLDOWN_MS,
+        cannonCharge: this.getCannonChargeSnapshot(),
         hooks: {
           left: this.hooks.left,
           right: this.hooks.right,
@@ -241,10 +374,11 @@ export class GameWorld {
   }
 
   private buildStage(index: number): void {
-    const stage = this.stages[index];
-    if (!stage) {
+    const baseStage = this.stages[index];
+    if (!baseStage) {
       throw new Error(`Invalid stage index: ${index}`);
     }
+    const stage = buildStageWithDevParams(baseStage, this.devParams);
     this.stage = stage;
     this.engine = Matter.Engine.create({
       gravity: { x: 0, y: 0, scale: 0 },
@@ -283,11 +417,13 @@ export class GameWorld {
         maxHp,
         hp: maxHp,
         body,
+        nudgeVelocity: { x: 0, y: 0 },
       });
     }
 
     this.aimAngle = 0;
     this.cannonCooldownMs = 0;
+    this.cannonCharge = { kind: 'idle' };
     this.hooks = {
       left: { kind: 'stowed' },
       right: { kind: 'stowed' },
@@ -367,12 +503,96 @@ export class GameWorld {
     }
   }
 
-  private fireCannon(events: WorldEvent[]): void {
+  private canOverloadCannon(): boolean {
+    return this.hooks.left.kind === 'anchored' && this.hooks.right.kind === 'anchored';
+  }
+
+  private clampCannonChargeForHooks(): void {
+    if (this.cannonCharge.kind !== 'charging') {
+      return;
+    }
+    if (!this.canOverloadCannon() && this.cannonCharge.elapsedMs > CANNON_FULL_CHARGE_MS) {
+      this.cannonCharge = { kind: 'charging', elapsedMs: CANNON_FULL_CHARGE_MS };
+    }
+  }
+
+  private getCannonChargeSnapshot(): CannonChargeSnapshot {
+    const canOverload = this.canOverloadCannon();
+    if (this.cannonCharge.kind === 'idle') {
+      return {
+        tier: 'none',
+        normalRatio: 0,
+        overloadRatio: 0,
+        canOverload,
+      };
+    }
+
+    const maxChargeMs = canOverload ? CANNON_OVERLOAD_MS : CANNON_FULL_CHARGE_MS;
+    const elapsedMs = Math.min(this.cannonCharge.elapsedMs, maxChargeMs);
+    const normalRatio = clamp(elapsedMs / CANNON_FULL_CHARGE_MS, 0, 1);
+    const overloadRatio = canOverload
+      ? clamp(
+          (elapsedMs - CANNON_FULL_CHARGE_MS) /
+            (CANNON_OVERLOAD_MS - CANNON_FULL_CHARGE_MS),
+          0,
+          1,
+        )
+      : 0;
+    const tier: CannonChargeTier =
+      canOverload && elapsedMs >= CANNON_OVERLOAD_MS
+        ? 'overload'
+        : normalRatio >= 1
+          ? 'charged'
+          : 'charging';
+
+    return {
+      tier,
+      normalRatio,
+      overloadRatio,
+      canOverload,
+    };
+  }
+
+  private stepCannonInput(
+    holdCannon: boolean,
+    fireCannon: boolean,
+    dtMs: number,
+    events: WorldEvent[],
+  ): void {
+    const canOverload = this.canOverloadCannon();
+    const maxChargeMs = canOverload ? CANNON_OVERLOAD_MS : CANNON_FULL_CHARGE_MS;
+
+    if (holdCannon) {
+      if (this.cannonCharge.kind === 'charging') {
+        this.cannonCharge = {
+          kind: 'charging',
+          elapsedMs: Math.min(this.cannonCharge.elapsedMs + dtMs, maxChargeMs),
+        };
+      } else if (this.cannonCooldownMs <= 0) {
+        this.cannonCharge = { kind: 'charging', elapsedMs: 0 };
+      }
+      return;
+    }
+
+    if (this.cannonCharge.kind === 'charging') {
+      const chargeMs = Math.min(this.cannonCharge.elapsedMs, maxChargeMs);
+      this.cannonCharge = { kind: 'idle' };
+      this.fireCannon(chargeMs, canOverload, events);
+      return;
+    }
+
+    if (fireCannon && this.cannonCooldownMs <= 0) {
+      this.fireCannon(0, canOverload, events);
+    }
+  }
+
+  private fireCannon(chargeMs: number, canOverload: boolean, events: WorldEvent[]): void {
+    const profile = computeCannonShotProfile(chargeMs, canOverload);
     const direction: Vec2 = {
       x: Math.cos(this.aimAngle),
       y: Math.sin(this.aimAngle),
     };
-    const recoilMatter = CANNON_RECOIL_SPEED * FIXED_DT_SEC;
+    const recoilMatter = profile.recoilSpeed * FIXED_DT_SEC;
     Matter.Body.setVelocity(this.robotBody, {
       x: this.robotBody.velocity.x - direction.x * recoilMatter,
       y: this.robotBody.velocity.y - direction.y * recoilMatter,
@@ -385,7 +605,10 @@ export class GameWorld {
       id,
       position: origin,
       velocity: scale(direction, PROJECTILE_SPEED),
-      radius: PROJECTILE_RADIUS,
+      radius: profile.projectileRadius,
+      damage: profile.damage,
+      pushMultiplier: profile.pushMultiplier,
+      chargeTier: profile.tier,
       remainingMs: PROJECTILE_LIFETIME_MS,
     });
 
@@ -394,7 +617,24 @@ export class GameWorld {
       kind: 'cannonFired',
       origin,
       direction,
+      chargeTier: profile.tier,
     });
+  }
+
+  private stepAnchorNudges(dtSec: number): void {
+    const decay = Math.exp(-ANCHOR_NUDGE_DAMPING * dtSec);
+    for (const ast of this.asteroids.values()) {
+      if (ast.kind !== 'anchor') {
+        continue;
+      }
+      if (lengthSq(ast.nudgeVelocity) <= 1e-4) {
+        ast.nudgeVelocity = { x: 0, y: 0 };
+        continue;
+      }
+      const nextPos = add(ast.body.position, scale(ast.nudgeVelocity, dtSec));
+      Matter.Body.setPosition(ast.body, nextPos);
+      ast.nudgeVelocity = scale(ast.nudgeVelocity, decay);
+    }
   }
 
   private clampRobotSpeed(): void {
@@ -411,7 +651,11 @@ export class GameWorld {
     }
   }
 
-  private stepHooks(dtSec: number, events: WorldEvent[]): void {
+  private stepHooks(
+    dtSec: number,
+    holdHooks: Record<HookHand, boolean>,
+    events: WorldEvent[],
+  ): void {
     for (const hand of HANDS) {
       const hook = this.hooks[hand];
       switch (hook.kind) {
@@ -439,6 +683,7 @@ export class GameWorld {
               worldAnchor: hit.point,
               chainLength,
               taut: false,
+              reeling: false,
             };
             events.push({
               kind: 'hookAnchored',
@@ -514,9 +759,20 @@ export class GameWorld {
               ast.body.angle,
               hook.localOffset,
             );
+            const reeling = holdHooks[hand];
+            let chainLength = hook.chainLength;
+            if (reeling) {
+              chainLength = Math.max(
+                HOOK_MIN_CHAIN_LENGTH,
+                hook.chainLength - HOOK_REEL_SPEED * dtSec,
+              );
+              applyHookReelPull(this.robotBody, ast.body, worldAnchor, dtSec);
+            }
             this.hooks[hand] = {
               ...hook,
               worldAnchor,
+              chainLength,
+              reeling,
             };
           }
           break;
@@ -592,20 +848,21 @@ export class GameWorld {
       const hit = this.findEarliestAsteroidHit(start, end, proj.radius);
       if (hit) {
         const ast = hit.asteroid;
+        const dir = normalize(proj.velocity);
         if (ast.kind === 'breakable') {
-          const dir = normalize(proj.velocity);
           const massScale = clamp(
             (BREAKABLE_REFERENCE_RADIUS / ast.radius) ** 2,
             0.4,
             2.0,
           );
-          const pushMatter = BREAKABLE_HIT_PUSH_SPEED * massScale * FIXED_DT_SEC;
+          const pushMatter =
+            BREAKABLE_HIT_PUSH_SPEED * massScale * proj.pushMultiplier * FIXED_DT_SEC;
           Matter.Body.setVelocity(ast.body, {
             x: ast.body.velocity.x + dir.x * pushMatter,
             y: ast.body.velocity.y + dir.y * pushMatter,
           });
 
-          ast.hp -= 1;
+          ast.hp -= proj.damage;
           const remainingHp = Math.max(0, ast.hp);
           events.push({
             kind: 'asteroidHit',
@@ -618,6 +875,8 @@ export class GameWorld {
             this.shatterAsteroid(ast, events);
           }
         } else {
+          const nudgeSpeed = ANCHOR_HIT_NUDGE_SPEED * proj.pushMultiplier;
+          ast.nudgeVelocity = add(ast.nudgeVelocity, scale(dir, nudgeSpeed));
           events.push({
             kind: 'asteroidHit',
             asteroidId: ast.id,
@@ -696,17 +955,32 @@ export class GameWorld {
     return false;
   }
 
+  private getOobMargins(): OobMargins {
+    const extra = this.devParams.oobExtraMargin;
+    return {
+      left: OOB_MARGIN_LEFT + extra,
+      right: OOB_MARGIN_RIGHT + extra,
+      top: OOB_MARGIN_TOP + extra,
+      bottom: OOB_MARGIN_BOTTOM + extra,
+    };
+  }
+
+  private getEffectiveScrollSpeed(): number {
+    return this.stage.scrollSpeed * this.devParams.scrollSpeedScale;
+  }
+
   private checkOutOfBounds(events: WorldEvent[]): void {
     const pos = this.robotBody.position;
+    const margins = this.getOobMargins();
     let boundary: DeathBoundary | null = null;
 
-    if (pos.x < this.cameraX - OOB_MARGIN_LEFT) {
+    if (pos.x < this.cameraX - margins.left) {
       boundary = 'left';
-    } else if (pos.x > this.cameraX + VIEWPORT_WIDTH + OOB_MARGIN_RIGHT) {
+    } else if (pos.x > this.cameraX + VIEWPORT_WIDTH + margins.right) {
       boundary = 'right';
-    } else if (pos.y < -OOB_MARGIN_TOP) {
+    } else if (pos.y < -margins.top) {
       boundary = 'top';
-    } else if (pos.y > VIEWPORT_HEIGHT + OOB_MARGIN_BOTTOM) {
+    } else if (pos.y > VIEWPORT_HEIGHT + margins.bottom) {
       boundary = 'bottom';
     }
 

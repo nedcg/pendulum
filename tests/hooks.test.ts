@@ -2,6 +2,7 @@ import Matter from 'matter-js';
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT_SEC, SHOULDER_OFFSET } from '../src/game/config';
 import {
+  applyHookReelPull,
   computeLocalOffset,
   computeShoulderWorldPosition,
   computeWorldAnchor,
@@ -80,5 +81,33 @@ describe('resolveTautConstraint', () => {
     const robotDelta = 220 - robot.position.x;
     const rockDelta = rock.position.x - 100;
     expect(robotDelta / rockDelta).toBeCloseTo(rock.mass / robot.mass, 3);
+  });
+});
+
+describe('applyHookReelPull', () => {
+  it('pulls the robot toward a static anchor without moving the anchor', () => {
+    const robot = Matter.Bodies.circle(260, 200, 20);
+    const anchor = Matter.Bodies.circle(100, 200, 40, { isStatic: true });
+    Matter.Body.setVelocity(robot, { x: 0, y: 0 });
+
+    applyHookReelPull(robot, anchor, { x: 100, y: 200 }, FIXED_DT_SEC);
+
+    expect(robot.velocity.x).toBeLessThan(0);
+    expect(robot.velocity.y).toBeCloseTo(0, 6);
+    expect(anchor.velocity.x).toBeCloseTo(0, 6);
+  });
+
+  it('pulls robot and dynamic asteroid toward each other while conserving momentum', () => {
+    const robot = Matter.Bodies.circle(260, 200, 20, { density: 0.001 });
+    const rock = Matter.Bodies.circle(100, 200, 40, { density: 0.001 });
+    Matter.Body.setVelocity(robot, { x: 0, y: 0 });
+    Matter.Body.setVelocity(rock, { x: 0, y: 0 });
+
+    applyHookReelPull(robot, rock, { x: 100, y: 200 }, FIXED_DT_SEC);
+
+    expect(robot.velocity.x).toBeLessThan(0);
+    expect(rock.velocity.x).toBeGreaterThan(0);
+    const totalMomentum = robot.mass * robot.velocity.x + rock.mass * rock.velocity.x;
+    expect(totalMomentum).toBeCloseTo(0, 5);
   });
 });

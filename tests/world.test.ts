@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   CANNON_COOLDOWN_MS,
+  CANNON_FULL_CHARGE_MS,
+  CANNON_OVERLOAD_DAMAGE,
+  CANNON_OVERLOAD_MS,
   FIXED_DT_MS,
   HOOK_MAX_CHAIN_LENGTH,
+  MAX_ASTEROID_DENSITY,
   MAX_ROBOT_SPEED,
+  MIN_SCROLL_SPEED_SCALE,
+  OOB_MARGIN_LEFT,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../src/game/config';
 import { distance } from '../src/game/math';
+import { STAGES } from '../src/game/stages';
 import {
   createAsteroidId,
   type InputFrame,
@@ -455,5 +462,401 @@ describe('GameWorld', () => {
     world.reset(1);
     expect(world.getSnapshot().stageIndex).toBe(1);
     expect(world.getSnapshot().stageName).toBe('Second');
+  });
+
+  it('applies devParams live for oobExtraMargin and scrollSpeedScale and rebuilds on asteroidDensity', () => {
+    const stage = makeSandboxStage({ scrollSpeed: 100, robotSpawn: { x: 100, y: 360 } });
+    const tightWorld = new GameWorld([stage], 0, { oobExtraMargin: 0, scrollSpeedScale: 1 });
+    const looseWorld = new GameWorld([stage], 0, { oobExtraMargin: 200, scrollSpeedScale: 1 });
+
+    tightWorld.start();
+    looseWorld.start();
+
+    let tightSteps = 0;
+    for (let i = 0; i < 300; i++) {
+      tightWorld.step(idleInput());
+      tightSteps++;
+      if (tightWorld.getSnapshot().phase.kind === 'dead') break;
+    }
+
+    let looseSteps = 0;
+    for (let i = 0; i < 300; i++) {
+      looseWorld.step(idleInput());
+      looseSteps++;
+      if (looseWorld.getSnapshot().phase.kind === 'dead') break;
+    }
+
+    expect(tightWorld.getSnapshot().phase).toEqual({ kind: 'dead', boundary: 'left' });
+    expect(looseWorld.getSnapshot().phase).toEqual({ kind: 'dead', boundary: 'left' });
+    expect(looseSteps).toBeGreaterThan(tightSteps + 60);
+    expect(looseWorld.getSnapshot().oobMargins.left).toBe(OOB_MARGIN_LEFT + 200);
+
+    const liveWorld = new GameWorld(STAGES, 0);
+    liveWorld.start();
+    for (let i = 0; i < 30; i++) {
+      liveWorld.step(idleInput());
+    }
+    const camBefore = liveWorld.getSnapshot().cameraX;
+    const elapsedBefore = liveWorld.getSnapshot().elapsedMs;
+
+    liveWorld.setDevParams({ scrollSpeedScale: 2, oobExtraMargin: 180 });
+    expect(liveWorld.getSnapshot().elapsedMs).toBe(elapsedBefore);
+    expect(liveWorld.getSnapshot().effectiveScrollSpeed).toBeCloseTo(
+      STAGES[0]!.scrollSpeed * 2,
+      4,
+    );
+
+    liveWorld.step(idleInput());
+    const deltaCam = liveWorld.getSnapshot().cameraX - camBefore;
+    expect(deltaCam).toBeCloseTo((STAGES[0]!.scrollSpeed * 2) / 60, 3);
+
+    const baseAsteroidCount = liveWorld.getSnapshot().asteroids.length;
+    liveWorld.setDevParams({ asteroidDensity: 2.0 });
+    const denseSnap = liveWorld.getSnapshot();
+    expect(denseSnap.phase).toEqual({ kind: 'ready' });
+    expect(denseSnap.asteroids.length).toBeGreaterThan(baseAsteroidCount);
+
+    liveWorld.setDevParams({ asteroidDensity: 99, scrollSpeedScale: 0.01 });
+    expect(liveWorld.getDevParams().asteroidDensity).toBe(MAX_ASTEROID_DENSITY);
+    expect(liveWorld.getDevParams().scrollSpeedScale).toBe(MIN_SCROLL_SPEED_SCALE);
+  });
+
+  it('reels the robot toward an anchored asteroid and shortens chainLength while hook is held', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('reel-anchor'), kind: 'anchor', x: 560, y: 360, radius: 40 },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    world.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 560, y: 360 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+
+    const initialHook = world.getSnapshot().robot.hooks.left;
+    expect(initialHook.kind).toBe('anchored');
+    if (initialHook.kind !== 'anchored') return;
+    const initialChain = initialHook.chainLength;
+    const initialDist = distance(world.getSnapshot().robot.position, initialHook.worldAnchor);
+
+    for (let i = 0; i < 25; i++) {
+      world.step({
+        aimWorld: { x: 560, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+    }
+
+    const afterReel = world.getSnapshot();
+    expect(afterReel.robot.hooks.left.kind).toBe('anchored');
+    if (afterReel.robot.hooks.left.kind !== 'anchored') return;
+
+    expect(afterReel.robot.hooks.left.reeling).toBe(true);
+    expect(afterReel.robot.hooks.left.chainLength).toBeLessThan(initialChain - 50);
+    const afterDist = distance(afterReel.robot.position, afterReel.robot.hooks.left.worldAnchor);
+    expect(afterDist).toBeLessThan(initialDist - 20);
+  });
+
+  it('charges cannon on hold for stronger recoil and damage, and reaches overload with both hooks anchored', () => {
+    const targetId = createAsteroidId('heavy-rock');
+    const makeChargeStage = (): StageDefinition =>
+      makeSandboxStage({
+        scrollSpeed: 1,
+        robotSpawn: { x: 450, y: 360 },
+        asteroids: [
+          { id: createAsteroidId('top-a'), kind: 'anchor', x: 450, y: 170, radius: 40 },
+          { id: createAsteroidId('bot-a'), kind: 'anchor', x: 450, y: 550, radius: 40 },
+          { id: targetId, kind: 'breakable', x: 760, y: 360, radius: 36, hp: 10 },
+        ],
+      });
+
+    const baseWorld = new GameWorld([makeChargeStage()]);
+    baseWorld.step({
+      aimWorld: { x: 760, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    const baseRecoil = Math.abs(baseWorld.getSnapshot().robot.velocity.x);
+    for (let i = 0; i < 30; i++) {
+      baseWorld.step(idleInput({ x: 760, y: 360 }));
+    }
+    const baseHpAfter = baseWorld
+      .getSnapshot()
+      .asteroids.find((a) => a.id === targetId)?.hp;
+    expect(baseHpAfter).toBe(9);
+
+    const chargedWorld = new GameWorld([makeChargeStage()]);
+    const chargeSteps = Math.ceil(CANNON_FULL_CHARGE_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < chargeSteps; i++) {
+      chargedWorld.step({
+        aimWorld: { x: 760, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    const preFireSnap = chargedWorld.getSnapshot();
+    expect(preFireSnap.phase).toEqual({ kind: 'playing' });
+    expect(preFireSnap.robot.cannonCharge.tier).toBe('charged');
+    expect(preFireSnap.robot.cannonCharge.canOverload).toBe(false);
+
+    const chargedFireEvents = chargedWorld.step(idleInput({ x: 760, y: 360 }));
+    expect(
+      chargedFireEvents.some((e) => e.kind === 'cannonFired' && e.chargeTier === 'charged'),
+    ).toBe(true);
+    const chargedRecoil = Math.abs(chargedWorld.getSnapshot().robot.velocity.x);
+    expect(chargedRecoil).toBeGreaterThan(baseRecoil * 1.5);
+
+    for (let i = 0; i < 30; i++) {
+      chargedWorld.step(idleInput({ x: 760, y: 360 }));
+    }
+    const chargedHpAfter = chargedWorld
+      .getSnapshot()
+      .asteroids.find((a) => a.id === targetId)?.hp;
+    expect(chargedHpAfter).toBe(7);
+
+    const overloadWorld = new GameWorld([makeChargeStage()]);
+    overloadWorld.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 450, y: 170 }));
+      if (overloadWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    overloadWorld.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 450, y: 550 }));
+      if (overloadWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      overloadWorld.step({
+        aimWorld: { x: 760, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    expect(overloadWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+    expect(overloadWorld.getSnapshot().robot.cannonCharge.canOverload).toBe(true);
+
+    const overloadEvents = overloadWorld.step(idleInput({ x: 760, y: 360 }));
+    expect(
+      overloadEvents.some((e) => e.kind === 'cannonFired' && e.chargeTier === 'overload'),
+    ).toBe(true);
+    for (let i = 0; i < 30; i++) {
+      overloadWorld.step(idleInput({ x: 760, y: 360 }));
+    }
+    const overloadHpAfter = overloadWorld
+      .getSnapshot()
+      .asteroids.find((a) => a.id === targetId)?.hp;
+    expect(overloadHpAfter).toBe(10 - CANNON_OVERLOAD_DAMAGE);
+
+    // Detaching one hook while at overload clamps charge back to 'charged'
+    const detachWorld = new GameWorld([makeChargeStage()]);
+    detachWorld.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      detachWorld.step(idleInput({ x: 450, y: 170 }));
+      if (detachWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    detachWorld.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      detachWorld.step(idleInput({ x: 450, y: 550 }));
+      if (detachWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+    for (let i = 0; i < overloadSteps; i++) {
+      detachWorld.step({
+        aimWorld: { x: 760, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    expect(detachWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+
+    detachWorld.step({
+      aimWorld: { x: 760, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdCannon: true,
+    });
+    const clampedCharge = detachWorld.getSnapshot().robot.cannonCharge;
+    expect(clampedCharge.canOverload).toBe(false);
+    expect(clampedCharge.tier).toBe('charged');
+    expect(clampedCharge.overloadRatio).toBe(0);
+  });
+
+  it('nudges static anchor asteroids on hit and moves both anchor and breakable asteroids further on overload', () => {
+    const anchorTargetId = createAsteroidId('target-anchor');
+    const makeAnchorHitStage = (): StageDefinition =>
+      makeSandboxStage({
+        scrollSpeed: 1,
+        robotSpawn: { x: 450, y: 360 },
+        asteroids: [
+          { id: createAsteroidId('brace-top'), kind: 'anchor', x: 450, y: 170, radius: 40 },
+          { id: createAsteroidId('brace-bot'), kind: 'anchor', x: 450, y: 550, radius: 40 },
+          { id: anchorTargetId, kind: 'anchor', x: 700, y: 360, radius: 42 },
+        ],
+      });
+
+    const baseAnchorWorld = new GameWorld([makeAnchorHitStage()]);
+    baseAnchorWorld.step({
+      aimWorld: { x: 700, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 45; i++) {
+      baseAnchorWorld.step(idleInput({ x: 700, y: 360 }));
+    }
+    const baseAnchorX = baseAnchorWorld
+      .getSnapshot()
+      .asteroids.find((a) => a.id === anchorTargetId)!.position.x;
+    const baseNudge = baseAnchorX - 700;
+    expect(baseNudge).toBeGreaterThan(2);
+    expect(baseNudge).toBeLessThan(15);
+
+    const overloadAnchorWorld = new GameWorld([makeAnchorHitStage()]);
+    overloadAnchorWorld.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadAnchorWorld.step(idleInput({ x: 450, y: 170 }));
+      if (overloadAnchorWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    overloadAnchorWorld.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadAnchorWorld.step(idleInput({ x: 450, y: 550 }));
+      if (overloadAnchorWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      overloadAnchorWorld.step({
+        aimWorld: { x: 700, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    overloadAnchorWorld.step(idleInput({ x: 700, y: 360 }));
+    for (let i = 0; i < 45; i++) {
+      overloadAnchorWorld.step(idleInput({ x: 700, y: 360 }));
+    }
+    const overloadAnchorX = overloadAnchorWorld
+      .getSnapshot()
+      .asteroids.find((a) => a.id === anchorTargetId)!.position.x;
+    const overloadNudge = overloadAnchorX - 700;
+    expect(overloadNudge).toBeGreaterThan(baseNudge * 1.8);
+
+    // Breakable asteroid also moves further on overload than on a normal shot
+    const breakId = createAsteroidId('heavy-breakable');
+    const makeBreakStage = (): StageDefinition =>
+      makeSandboxStage({
+        scrollSpeed: 1,
+        robotSpawn: { x: 450, y: 360 },
+        asteroids: [
+          { id: createAsteroidId('b-top'), kind: 'anchor', x: 450, y: 170, radius: 40 },
+          { id: createAsteroidId('b-bot'), kind: 'anchor', x: 450, y: 550, radius: 40 },
+          { id: breakId, kind: 'breakable', x: 700, y: 360, radius: 36, hp: 12 },
+        ],
+      });
+
+    const baseBreakWorld = new GameWorld([makeBreakStage()]);
+    baseBreakWorld.step({
+      aimWorld: { x: 700, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 45; i++) {
+      baseBreakWorld.step(idleInput({ x: 700, y: 360 }));
+    }
+    const baseBreakDx =
+      baseBreakWorld.getSnapshot().asteroids.find((a) => a.id === breakId)!.position.x - 700;
+
+    const overloadBreakWorld = new GameWorld([makeBreakStage()]);
+    overloadBreakWorld.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadBreakWorld.step(idleInput({ x: 450, y: 170 }));
+      if (overloadBreakWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    overloadBreakWorld.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadBreakWorld.step(idleInput({ x: 450, y: 550 }));
+      if (overloadBreakWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+    for (let i = 0; i < overloadSteps; i++) {
+      overloadBreakWorld.step({
+        aimWorld: { x: 700, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    overloadBreakWorld.step(idleInput({ x: 700, y: 360 }));
+    for (let i = 0; i < 45; i++) {
+      overloadBreakWorld.step(idleInput({ x: 700, y: 360 }));
+    }
+    const overloadBreakDx =
+      overloadBreakWorld.getSnapshot().asteroids.find((a) => a.id === breakId)!.position.x - 700;
+
+    expect(baseBreakDx).toBeGreaterThan(5);
+    expect(overloadBreakDx).toBeGreaterThan(baseBreakDx * 1.8);
   });
 });

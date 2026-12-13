@@ -8,6 +8,7 @@ import { distance } from './math';
 import {
   createAsteroidId,
   type AsteroidConfig,
+  type DevParams,
   type StageDefinition,
 } from './types';
 
@@ -43,7 +44,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-1-drift-yard',
     name: 'Drift Yard',
     length: 3600,
-    scrollSpeed: 65,
+    scrollSpeed: 34,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 3440, y: 360, radius: 56 },
     asteroids: [
@@ -70,7 +71,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-2-debris-chokepoint',
     name: 'Debris Chokepoint',
     length: 4400,
-    scrollSpeed: 80,
+    scrollSpeed: 44,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 4240, y: 360, radius: 56 },
     asteroids: [
@@ -103,7 +104,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-3-slingshot-run',
     name: 'Slingshot Run',
     length: 5200,
-    scrollSpeed: 98,
+    scrollSpeed: 54,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 5030, y: 360, radius: 56 },
     asteroids: [
@@ -213,4 +214,168 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
   }
 
   return errors;
+}
+
+function hashSeed(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function createPrng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickEvenly<T>(items: readonly T[], count: number): T[] {
+  if (count <= 0 || items.length === 0) {
+    return [];
+  }
+  if (count >= items.length) {
+    return [...items];
+  }
+  if (count === 1) {
+    const mid = items[Math.floor((items.length - 1) / 2)];
+    return mid !== undefined ? [mid] : [];
+  }
+  const pickedIndices = new Set<number>();
+  const result: T[] = [];
+  for (let i = 0; i < count; i++) {
+    const idx = Math.round((i * (items.length - 1)) / (count - 1));
+    if (!pickedIndices.has(idx)) {
+      pickedIndices.add(idx);
+      const item = items[idx];
+      if (item !== undefined) {
+        result.push(item);
+      }
+    }
+  }
+  return result;
+}
+
+export function buildStageWithDevParams(
+  stage: StageDefinition,
+  params: DevParams,
+): StageDefinition {
+  if (Math.abs(params.asteroidDensity - 1) < 1e-6) {
+    return stage;
+  }
+
+  if (params.asteroidDensity < 1) {
+    const targetCount = Math.max(
+      2,
+      Math.round(stage.asteroids.length * params.asteroidDensity),
+    );
+    if (stage.asteroids.length <= targetCount) {
+      return stage;
+    }
+
+    const anchors = stage.asteroids
+      .filter((a) => a.kind === 'anchor')
+      .sort((a, b) => a.x - b.x);
+    const breakables = stage.asteroids
+      .filter((a) => a.kind === 'breakable')
+      .sort((a, b) => a.x - b.x);
+
+    const anchorShare =
+      stage.asteroids.length > 0 ? anchors.length / stage.asteroids.length : 1;
+    let targetAnchors = Math.min(
+      anchors.length,
+      Math.max(
+        Math.min(2, anchors.length),
+        Math.round(targetCount * Math.max(anchorShare, 0.7)),
+      ),
+    );
+    let targetBreakables = Math.min(breakables.length, targetCount - targetAnchors);
+    if (targetAnchors + targetBreakables < targetCount) {
+      targetAnchors = Math.min(anchors.length, targetCount - targetBreakables);
+    }
+
+    const selectedIds = new Set<string>([
+      ...pickEvenly(anchors, targetAnchors).map((a) => a.id),
+      ...pickEvenly(breakables, targetBreakables).map((a) => a.id),
+    ]);
+
+    return {
+      ...stage,
+      asteroids: stage.asteroids.filter((a) => selectedIds.has(a.id)),
+    };
+  }
+
+  const targetCount = Math.round(stage.asteroids.length * params.asteroidDensity);
+  if (targetCount <= stage.asteroids.length) {
+    return stage;
+  }
+
+  const asteroids: AsteroidConfig[] = [...stage.asteroids];
+  const rand = createPrng(hashSeed(stage.id));
+  const toAdd = targetCount - asteroids.length;
+  const maxAttemptsPerAsteroid = 80;
+  const asteroidPadding = 14;
+  const portalPadding = 24;
+  const spawnPadding = 8;
+
+  for (let extraIndex = 1; extraIndex <= toAdd; extraIndex++) {
+    for (let attempt = 0; attempt < maxAttemptsPerAsteroid; attempt++) {
+      const isAnchor = rand() < 0.55;
+      const radius = isAnchor
+        ? Math.round(36 + rand() * 12)
+        : Math.round(26 + rand() * 10);
+      const minX = Math.max(
+        stage.robotSpawn.x + ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + 20,
+        340,
+      );
+      const maxX = Math.max(minX + 1, stage.length - 120);
+      const minY = radius + 36;
+      const maxY = VIEWPORT_HEIGHT - radius - 36;
+
+      const x = Math.round(minX + rand() * (maxX - minX));
+      const y = Math.round(minY + rand() * (maxY - minY));
+      const pos = { x, y };
+
+      const minSpawnDist = ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + spawnPadding;
+      if (distance(stage.robotSpawn, pos) < minSpawnDist) {
+        continue;
+      }
+
+      const minPortalDist = stage.finishPortal.radius + radius + portalPadding;
+      if (distance(stage.finishPortal, pos) < minPortalDist) {
+        continue;
+      }
+
+      let overlaps = false;
+      for (const existing of asteroids) {
+        const minDist = radius + existing.radius + asteroidPadding;
+        if (distance(pos, { x: existing.x, y: existing.y }) < minDist) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) {
+        continue;
+      }
+
+      const id = createAsteroidId(`${stage.id}-dev-${extraIndex}`);
+      if (isAnchor) {
+        asteroids.push({ id, kind: 'anchor', x, y, radius });
+      } else {
+        const hp = rand() < 0.55 ? 1 : 2;
+        asteroids.push({ id, kind: 'breakable', x, y, radius, hp });
+      }
+      break;
+    }
+  }
+
+  return {
+    ...stage,
+    asteroids,
+  };
 }

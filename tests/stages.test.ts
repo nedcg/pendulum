@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { STAGES, validateStageDefinition } from '../src/game/stages';
+import { DEFAULT_DEV_PARAMS } from '../src/game/config';
+import {
+  buildStageWithDevParams,
+  STAGES,
+  validateStageDefinition,
+} from '../src/game/stages';
 import { createAsteroidId, type StageDefinition } from '../src/game/types';
 
 describe('STAGES', () => {
@@ -30,5 +35,46 @@ describe('STAGES', () => {
     expect(errors.some((e) => e.includes('Finish portal'))).toBe(true);
     expect(errors.some((e) => e.includes('too close to robot spawn'))).toBe(true);
     expect(errors.some((e) => e.includes('overlap'))).toBe(true);
+  });
+
+  it('uses slower default scroll speeds across all 3 stages', () => {
+    expect(STAGES.map((s) => s.scrollSpeed)).toEqual([34, 44, 54]);
+  });
+
+  it('scales asteroid density deterministically up and down while preserving stage validity', () => {
+    const densities = [0.25, 0.5, 1, 1.5, 2.5];
+
+    for (const stage of STAGES) {
+      const same = buildStageWithDevParams(stage, {
+        ...DEFAULT_DEV_PARAMS,
+        asteroidDensity: 1,
+      });
+      expect(same).toBe(stage);
+
+      for (const density of densities) {
+        const builtA = buildStageWithDevParams(stage, {
+          ...DEFAULT_DEV_PARAMS,
+          asteroidDensity: density,
+        });
+        const builtB = buildStageWithDevParams(stage, {
+          ...DEFAULT_DEV_PARAMS,
+          asteroidDensity: density,
+        });
+
+        expect(builtA.asteroids).toEqual(builtB.asteroids);
+        const errors = validateStageDefinition(builtA);
+        expect(
+          errors,
+          `Stage ${stage.id} at density ${density} failed: ${errors.join('; ')}`,
+        ).toEqual([]);
+
+        if (density < 1) {
+          expect(builtA.asteroids.length).toBeLessThan(stage.asteroids.length);
+          expect(builtA.asteroids.length).toBeGreaterThanOrEqual(2);
+        } else if (density > 1) {
+          expect(builtA.asteroids.length).toBeGreaterThan(stage.asteroids.length);
+        }
+      }
+    }
   });
 });

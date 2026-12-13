@@ -1,3 +1,5 @@
+import type { DevParams } from './types';
+
 export const VIEWPORT_WIDTH = 1280;
 export const VIEWPORT_HEIGHT = 720;
 
@@ -19,10 +21,22 @@ export const HOOK_MAX_CHAIN_LENGTH = 430;
 export const HOOK_SOLVER_ITERATIONS = 6;
 export const HOOK_BAUMGARTE = 0.28;
 export const HOOK_RETRACT_SNAP_DISTANCE = 22;
+export const HOOK_REEL_SPEED = 240;
+export const HOOK_REEL_PULL_ACCEL = 680;
 
 export const CANNON_RECOIL_SPEED = 260;
 export const CANNON_COOLDOWN_MS = 260;
 export const CANNON_MUZZLE_OFFSET = ROBOT_RADIUS + 8;
+export const CANNON_FULL_CHARGE_MS = 650;
+export const CANNON_OVERLOAD_MS = 1250;
+export const CANNON_CHARGED_MAX_DAMAGE = 3;
+export const CANNON_OVERLOAD_DAMAGE = 8;
+export const CANNON_CHARGED_RECOIL_MULTIPLIER = 1.85;
+export const CANNON_OVERLOAD_RECOIL_MULTIPLIER = 2.35;
+export const CANNON_CHARGED_PUSH_MULTIPLIER = 1.6;
+export const CANNON_OVERLOAD_PUSH_MULTIPLIER = 2.6;
+export const ANCHOR_HIT_NUDGE_SPEED = 90;
+export const ANCHOR_NUDGE_DAMPING = 14;
 
 export const PROJECTILE_SPEED = 980;
 export const PROJECTILE_RADIUS = 6;
@@ -40,3 +54,21 @@ export const OOB_MARGIN_TOP = 90;
 export const OOB_MARGIN_BOTTOM = 90;
 
 export const STAGE_SPAWN_CLEARANCE = 24;
+
+export const DEFAULT_ASTEROID_DENSITY = 1;
+export const MIN_ASTEROID_DENSITY = 0.25;
+export const MAX_ASTEROID_DENSITY = 2.5;
+
+export const DEFAULT_OOB_EXTRA_MARGIN = 120;
+export const MIN_OOB_EXTRA_MARGIN = 0;
+export const MAX_OOB_EXTRA_MARGIN = 360;
+
+export const DEFAULT_SCROLL_SPEED_SCALE = 1;
+export const MIN_SCROLL_SPEED_SCALE = 0.2;
+export const MAX_SCROLL_SPEED_SCALE = 3.0;
+
+export const DEFAULT_DEV_PARAMS: DevParams = {
+  asteroidDensity: DEFAULT_ASTEROID_DENSITY,
+  oobExtraMargin: DEFAULT_OOB_EXTRA_MARGIN,
+  scrollSpeedScale: DEFAULT_SCROLL_SPEED_SCALE,
+};
