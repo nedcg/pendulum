@@ -573,8 +573,8 @@ export class PlayScene extends Phaser.Scene {
     this.overlay.title.setColor(titleColor);
     this.overlay.prompt.setColor(promptColor);
 
-    const cardW = 660;
-    const cardH = 200;
+    const cardW = 740;
+    const cardH = 204;
     const panel = this.overlay.panel;
     panel.clear();
     panel.fillStyle(0x09101f, 0.9);

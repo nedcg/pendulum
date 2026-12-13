@@ -56,7 +56,6 @@ describe('GameWorld', () => {
   it('maintains zero-gravity drift with no downward acceleration', () => {
     const world = new GameWorld([makeSandboxStage({ scrollSpeed: 10 })]);
 
-    // Aim left so recoil propels the robot straight right
     world.step({
       aimWorld: { x: 0, y: 360 },
       toggleLeftHook: false,
@@ -91,7 +90,6 @@ describe('GameWorld', () => {
     expect(snap1.projectiles).toHaveLength(1);
     expect(snap1.projectiles[0]?.velocity.x).toBeGreaterThan(900);
 
-    // Immediate second fire should be blocked by cooldown
     const blockedEvents = world.step({
       aimWorld: { x: 900, y: 360 },
       toggleLeftHook: false,
@@ -101,7 +99,6 @@ describe('GameWorld', () => {
     expect(blockedEvents.some((e) => e.kind === 'cannonFired')).toBe(false);
     expect(world.getSnapshot().projectiles).toHaveLength(1);
 
-    // Wait out cooldown and fire multiple times to test max speed clamp
     const stepsForCooldown = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 1;
     for (let volley = 0; volley < 5; volley++) {
       for (let i = 0; i < stepsForCooldown; i++) {
@@ -128,7 +125,6 @@ describe('GameWorld', () => {
     });
     const world = new GameWorld([stage]);
 
-    // Launch left hook toward rock-1
     const launchEvents = world.step({
       aimWorld: { x: 520, y: 360 },
       toggleLeftHook: true,
@@ -137,7 +133,6 @@ describe('GameWorld', () => {
     });
     expect(launchEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(true);
 
-    // Step until anchored
     let anchored = false;
     for (let i = 0; i < 30; i++) {
       const evs = world.step(idleInput({ x: 520, y: 360 }));
@@ -149,7 +144,6 @@ describe('GameWorld', () => {
     expect(anchored).toBe(true);
     expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
 
-    // Toggle left hook again to release -> retracting -> stowed
     const releaseEvents = world.step({
       aimWorld: { x: 520, y: 360 },
       toggleLeftHook: true,
@@ -164,7 +158,6 @@ describe('GameWorld', () => {
     }
     expect(world.getSnapshot().robot.hooks.left.kind).toBe('stowed');
 
-    // Launch right hook into empty space (straight up) -> auto-retract at max chain length
     world.step({
       aimWorld: { x: 300, y: -500 },
       toggleLeftHook: false,
@@ -199,7 +192,6 @@ describe('GameWorld', () => {
     });
     const world = new GameWorld([stage]);
 
-    // Anchor left hook straight up onto pivot
     world.step({
       aimWorld: { x: 400, y: 200 },
       toggleLeftHook: true,
@@ -217,7 +209,6 @@ describe('GameWorld', () => {
     const chainLength = anchoredHook.chainLength;
     expect(chainLength).toBeLessThanOrEqual(HOOK_MAX_CHAIN_LENGTH);
 
-    // Fire cannon to the left so recoil propels the robot tangentially to the right
     world.step({
       aimWorld: { x: 0, y: 400 },
       toggleLeftHook: false,
@@ -241,7 +232,6 @@ describe('GameWorld', () => {
       maxX = Math.max(maxX, snap.robot.position.x);
     }
 
-    // Robot swung right and upward along the circular arc, staying bounded by chainLength
     expect(maxX).toBeGreaterThan(480);
     expect(minY).toBeLessThan(350);
     expect(maxDist).toBeLessThan(chainLength + 12);
@@ -258,7 +248,6 @@ describe('GameWorld', () => {
     });
 
     const bracedWorld = new GameWorld([stage]);
-    // Anchor left hook to top-anchor
     bracedWorld.step({
       aimWorld: { x: 450, y: 170 },
       toggleLeftHook: true,
@@ -269,7 +258,6 @@ describe('GameWorld', () => {
       bracedWorld.step(idleInput({ x: 450, y: 170 }));
       if (bracedWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
     }
-    // Anchor right hook to bot-anchor
     bracedWorld.step({
       aimWorld: { x: 450, y: 550 },
       toggleLeftHook: false,
@@ -285,7 +273,6 @@ describe('GameWorld', () => {
 
     const freeWorld = new GameWorld([stage]);
 
-    // Fire cannon straight right on both worlds
     const fireRight: InputFrame = {
       aimWorld: { x: 900, y: 360 },
       toggleLeftHook: false,
@@ -314,7 +301,6 @@ describe('GameWorld', () => {
     });
     const world = new GameWorld([stage]);
 
-    // Anchor left hook to breakable asteroid
     world.step({
       aimWorld: { x: 520, y: 360 },
       toggleLeftHook: true,
@@ -327,7 +313,6 @@ describe('GameWorld', () => {
     }
     expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
 
-    // First cannon shot hits breakable asteroid -> hp drops from 2 to 1 and asteroid moves right
     const initialAstX = world.getSnapshot().asteroids[0]!.position.x;
     world.step({
       aimWorld: { x: 520, y: 360 },
@@ -351,7 +336,6 @@ describe('GameWorld', () => {
     expect(afterFirstHit?.hp).toBe(1);
     expect(afterFirstHit!.position.x).toBeGreaterThan(initialAstX);
 
-    // Wait out cooldown and fire second shot toward the asteroid's current position
     const targetPos = afterFirstHit!.position;
     world.step({
       aimWorld: targetPos,
@@ -377,7 +361,6 @@ describe('GameWorld', () => {
   });
 
   it('kills the robot with exact boundary when drifting out of left, right, top, or bottom bounds', () => {
-    // Left boundary via auto-scroll
     const leftWorld = new GameWorld([
       makeSandboxStage({ scrollSpeed: 200, robotSpawn: { x: 100, y: 360 } }),
     ]);
@@ -391,7 +374,6 @@ describe('GameWorld', () => {
     expect(diedEvent).toBeDefined();
     expect(leftWorld.getSnapshot().phase).toEqual({ kind: 'dead', boundary: 'left' });
 
-    // Top boundary via downward cannon recoil
     const topWorld = new GameWorld([
       makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: 400, y: 80 } }),
     ]);
@@ -407,7 +389,6 @@ describe('GameWorld', () => {
     }
     expect(topWorld.getSnapshot().phase).toEqual({ kind: 'dead', boundary: 'top' });
 
-    // Bottom boundary via upward cannon recoil
     const botWorld = new GameWorld([
       makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: 400, y: VIEWPORT_HEIGHT - 80 } }),
     ]);
@@ -423,7 +404,6 @@ describe('GameWorld', () => {
     }
     expect(botWorld.getSnapshot().phase).toEqual({ kind: 'dead', boundary: 'bottom' });
 
-    // Right boundary via leftward cannon recoil
     const rightWorld = new GameWorld([
       makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 40, y: 360 } }),
     ]);
@@ -449,7 +429,6 @@ describe('GameWorld', () => {
     });
     const world = new GameWorld([stage, makeSandboxStage({ id: 'stage-2', name: 'Second' })]);
 
-    // Aim left to recoil right into the portal
     world.step({
       aimWorld: { x: 0, y: 360 },
       toggleLeftHook: false,
@@ -467,14 +446,12 @@ describe('GameWorld', () => {
     expect(clearedEvent).toBeDefined();
     expect(world.getSnapshot().phase).toEqual({ kind: 'cleared' });
 
-    // Reset current stage
     world.reset();
     const afterReset = world.getSnapshot();
     expect(afterReset.phase).toEqual({ kind: 'ready' });
     expect(afterReset.cameraX).toBe(0);
     expect(afterReset.robot.position).toEqual(stage.robotSpawn);
 
-    // Switch to stage index 1
     world.reset(1);
     expect(world.getSnapshot().stageIndex).toBe(1);
     expect(world.getSnapshot().stageName).toBe('Second');
