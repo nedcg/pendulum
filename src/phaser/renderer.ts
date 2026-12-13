@@ -9,6 +9,7 @@ import type {
   AsteroidId,
   AsteroidSnapshot,
   CannonChargeTier,
+  DeathBoundary,
   HookHand,
   HookState,
   ProjectileSnapshot,
@@ -924,26 +925,25 @@ export class WorldRenderer {
     const g = this.overlayGraphics;
     g.clear();
 
-    if (snapshot.phase.kind !== 'playing') {
+    if (snapshot.phase.kind !== 'playing' && snapshot.phase.kind !== 'paused') {
       return;
     }
 
     const screenX = snapshot.robot.position.x - snapshot.cameraX;
     const screenY = snapshot.robot.position.y;
     const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.015);
-    const { left, right, top, bottom } = snapshot.oobMargins;
+    const { strength, drainingBoundary } = snapshot.signal;
 
-    const distLeft = screenX + left;
-    const distRight = VIEWPORT_WIDTH + right - screenX;
-    const distTop = screenY + top;
-    const distBottom = VIEWPORT_HEIGHT + bottom - screenY;
+    if (drainingBoundary !== null) {
+      this.drawSignalEdgeGlow(g, drainingBoundary, strength, pulse);
+    }
 
-    if (distLeft < EDGE_WARNING_DISTANCE + left) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distLeft - left) / EDGE_WARNING_DISTANCE));
+    if (screenX < EDGE_WARNING_DISTANCE) {
+      const urgency = Phaser.Math.Clamp(1 - screenX / EDGE_WARNING_DISTANCE, 0, 1);
       this.drawChevron(g, 28, Phaser.Math.Clamp(screenY, 72, VIEWPORT_HEIGHT - 72), Math.PI, urgency * pulse);
     }
-    if (distRight < EDGE_WARNING_DISTANCE + right) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distRight - right) / EDGE_WARNING_DISTANCE));
+    if (VIEWPORT_WIDTH - screenX < EDGE_WARNING_DISTANCE) {
+      const urgency = Phaser.Math.Clamp(1 - (VIEWPORT_WIDTH - screenX) / EDGE_WARNING_DISTANCE, 0, 1);
       this.drawChevron(
         g,
         VIEWPORT_WIDTH - 28,
@@ -952,8 +952,8 @@ export class WorldRenderer {
         urgency * pulse,
       );
     }
-    if (distTop < EDGE_WARNING_DISTANCE + top) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distTop - top) / EDGE_WARNING_DISTANCE));
+    if (screenY < EDGE_WARNING_DISTANCE) {
+      const urgency = Phaser.Math.Clamp(1 - screenY / EDGE_WARNING_DISTANCE, 0, 1);
       this.drawChevron(
         g,
         Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
@@ -962,8 +962,8 @@ export class WorldRenderer {
         urgency * pulse,
       );
     }
-    if (distBottom < EDGE_WARNING_DISTANCE + bottom) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distBottom - bottom) / EDGE_WARNING_DISTANCE));
+    if (VIEWPORT_HEIGHT - screenY < EDGE_WARNING_DISTANCE) {
+      const urgency = Phaser.Math.Clamp(1 - (VIEWPORT_HEIGHT - screenY) / EDGE_WARNING_DISTANCE, 0, 1);
       this.drawChevron(
         g,
         Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
@@ -971,6 +971,79 @@ export class WorldRenderer {
         Math.PI / 2,
         urgency * pulse,
       );
+    }
+
+    if (strength < 1 || drainingBoundary !== null) {
+      this.drawSignalBar(g, strength, drainingBoundary !== null, timeMs);
+    }
+  }
+
+  private drawSignalEdgeGlow(
+    g: Phaser.GameObjects.Graphics,
+    boundary: DeathBoundary,
+    strength: number,
+    pulse: number,
+  ): void {
+    const intensity = (0.35 + 0.65 * (1 - Phaser.Math.Clamp(strength, 0, 1))) * (0.75 + 0.25 * pulse);
+    const layers: readonly { readonly thickness: number; readonly alpha: number }[] = [
+      { thickness: 48, alpha: 0.14 * intensity },
+      { thickness: 22, alpha: 0.24 * intensity },
+      { thickness: 8, alpha: 0.45 * intensity },
+    ];
+
+    for (const layer of layers) {
+      g.fillStyle(COLOR_HAZARD, layer.alpha);
+      switch (boundary) {
+        case 'left':
+          g.fillRect(0, 48, layer.thickness, VIEWPORT_HEIGHT - 48);
+          break;
+        case 'right':
+          g.fillRect(VIEWPORT_WIDTH - layer.thickness, 48, layer.thickness, VIEWPORT_HEIGHT - 48);
+          break;
+        case 'top':
+          g.fillRect(0, 48, VIEWPORT_WIDTH, layer.thickness);
+          break;
+        case 'bottom':
+          g.fillRect(0, VIEWPORT_HEIGHT - layer.thickness, VIEWPORT_WIDTH, layer.thickness);
+          break;
+        default: {
+          const _exhaustive: never = boundary;
+          void _exhaustive;
+        }
+      }
+    }
+  }
+
+  private drawSignalBar(
+    g: Phaser.GameObjects.Graphics,
+    strength: number,
+    draining: boolean,
+    timeMs: number,
+  ): void {
+    const clamped = Phaser.Math.Clamp(strength, 0, 1);
+    const barW = 240;
+    const barH = 10;
+    const x = (VIEWPORT_WIDTH - barW) / 2;
+    const y = 58;
+    const padX = 10;
+    const padY = 6;
+
+    const pulse = draining ? 0.72 + 0.28 * Math.sin(timeMs * 0.022) : 1;
+    const fillColor =
+      clamped <= 0.35 ? COLOR_HAZARD : clamped <= 0.65 ? 0xf59e0b : 0x38bdf8;
+    const borderColor = draining ? COLOR_HAZARD : 0x38bdf8;
+
+    g.fillStyle(0x09101f, 0.88);
+    g.fillRoundedRect(x - padX, y - padY, barW + padX * 2, barH + padY * 2, 6);
+    g.lineStyle(1.4, borderColor, 0.85 * pulse);
+    g.strokeRoundedRect(x - padX, y - padY, barW + padX * 2, barH + padY * 2, 6);
+
+    g.fillStyle(0x1e293b, 1);
+    g.fillRoundedRect(x, y, barW, barH, 4);
+
+    if (clamped > 0.005) {
+      g.fillStyle(fillColor, 0.95 * pulse);
+      g.fillRoundedRect(x, y, Math.max(4, barW * clamped), barH, 4);
     }
   }
 

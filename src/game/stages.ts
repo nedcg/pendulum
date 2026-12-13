@@ -44,7 +44,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-1-drift-yard',
     name: 'Drift Yard',
     length: 3600,
-    scrollSpeed: 34,
+    scrollSpeed: 17,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 3440, y: 360, radius: 56 },
     asteroids: [
@@ -71,7 +71,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-2-debris-chokepoint',
     name: 'Debris Chokepoint',
     length: 4400,
-    scrollSpeed: 44,
+    scrollSpeed: 22,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 4240, y: 360, radius: 56 },
     asteroids: [
@@ -104,7 +104,7 @@ export const STAGES: readonly StageDefinition[] = [
     id: 'stage-3-slingshot-run',
     name: 'Slingshot Run',
     length: 5200,
-    scrollSpeed: 54,
+    scrollSpeed: 27,
     robotSpawn: { x: 220, y: 360 },
     finishPortal: { x: 5030, y: 360, radius: 56 },
     asteroids: [

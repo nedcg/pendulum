@@ -53,6 +53,10 @@ export const OOB_MARGIN_RIGHT = 120;
 export const OOB_MARGIN_TOP = 90;
 export const OOB_MARGIN_BOTTOM = 90;
 
+export const SIGNAL_GRACE_LEFT_MS = 1400;
+export const SIGNAL_GRACE_OTHER_MS = 3200;
+export const SIGNAL_RECOVER_RATE = 1.6;
+
 export const STAGE_SPAWN_CLEARANCE = 24;
 
 export const DEFAULT_ASTEROID_DENSITY = 1;

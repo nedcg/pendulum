@@ -81,8 +81,14 @@ export type DeathBoundary = 'left' | 'right' | 'top' | 'bottom';
 export type RunPhase =
   | { readonly kind: 'ready' }
   | { readonly kind: 'playing' }
+  | { readonly kind: 'paused' }
   | { readonly kind: 'dead'; readonly boundary: DeathBoundary }
   | { readonly kind: 'cleared' };
+
+export interface SignalState {
+  readonly strength: number;
+  readonly drainingBoundary: DeathBoundary | null;
+}
 
 export interface InputFrame {
   readonly aimWorld: Vec2;
@@ -217,6 +223,7 @@ export interface WorldSnapshot {
   readonly viewportWidth: number;
   readonly viewportHeight: number;
   readonly oobMargins: OobMargins;
+  readonly signal: SignalState;
   readonly devParams: DevParams;
   readonly effectiveScrollSpeed: number;
   readonly robot: RobotSnapshot;

@@ -38,7 +38,7 @@ describe('STAGES', () => {
   });
 
   it('uses slower default scroll speeds across all 3 stages', () => {
-    expect(STAGES.map((s) => s.scrollSpeed)).toEqual([34, 44, 54]);
+    expect(STAGES.map((s) => s.scrollSpeed)).toEqual([17, 22, 27]);
   });
 
   it('scales asteroid density deterministically up and down while preserving stage validity', () => {

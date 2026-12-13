@@ -373,7 +373,7 @@ describe('GameWorld', () => {
     ]);
     leftWorld.start();
     let diedEvent: WorldEvent | undefined;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 400; i++) {
       const evs = leftWorld.step(idleInput());
       diedEvent = evs.find((e) => e.kind === 'robotDied');
       if (diedEvent) break;
@@ -390,7 +390,7 @@ describe('GameWorld', () => {
       toggleRightHook: false,
       fireCannon: true,
     });
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 400; i++) {
       topWorld.step(idleInput({ x: 400, y: 600 }));
       if (topWorld.getSnapshot().phase.kind === 'dead') break;
     }
@@ -405,7 +405,7 @@ describe('GameWorld', () => {
       toggleRightHook: false,
       fireCannon: true,
     });
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 400; i++) {
       botWorld.step(idleInput({ x: 400, y: 0 }));
       if (botWorld.getSnapshot().phase.kind === 'dead') break;
     }
@@ -420,7 +420,7 @@ describe('GameWorld', () => {
       toggleRightHook: false,
       fireCannon: true,
     });
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 400; i++) {
       rightWorld.step(idleInput({ x: 0, y: 360 }));
       if (rightWorld.getSnapshot().phase.kind === 'dead') break;
     }
@@ -858,5 +858,231 @@ describe('GameWorld', () => {
 
     expect(baseBreakDx).toBeGreaterThan(5);
     expect(overloadBreakDx).toBeGreaterThan(baseBreakDx * 1.8);
+  });
+
+  it('does not pull the robot toward the remaining hook when releasing one of two tensioned hooks', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 450, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('left-a'), kind: 'anchor', x: 250, y: 360, radius: 40 },
+        { id: createAsteroidId('right-a'), kind: 'anchor', x: 650, y: 360, radius: 40 },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    world.step({
+      aimWorld: { x: 250, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 250, y: 360 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+
+    world.step({
+      aimWorld: { x: 650, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 650, y: 360 }));
+      if (world.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+    expect(world.getSnapshot().robot.hooks.right.kind).toBe('anchored');
+
+    for (let i = 0; i < 30; i++) {
+      world.step({
+        aimWorld: { x: 650, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+        holdRightHook: true,
+      });
+    }
+
+    // Stop reeling for one frame so sibling hook is settled, then release left hook
+    world.step(idleInput({ x: 650, y: 360 }));
+    const posBeforeRelease = world.getSnapshot().robot.position;
+    const rightHookBefore = world.getSnapshot().robot.hooks.right;
+    expect(rightHookBefore.kind).toBe('anchored');
+    if (rightHookBefore.kind !== 'anchored') return;
+    const distToRightBefore = distance(posBeforeRelease, rightHookBefore.worldAnchor);
+
+    world.step({
+      aimWorld: { x: 650, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 650, y: 360 }));
+    }
+
+    const posAfterRelease = world.getSnapshot().robot.position;
+    const rightHookAfter = world.getSnapshot().robot.hooks.right;
+    expect(rightHookAfter.kind).toBe('anchored');
+    if (rightHookAfter.kind !== 'anchored') return;
+    const distToRightAfter = distance(posAfterRelease, rightHookAfter.worldAnchor);
+
+    expect(Math.abs(distToRightAfter - distToRightBefore)).toBeLessThan(6);
+  });
+
+  it('drains signal grace on brief viewport exit without instant death and recovers on return', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 400, y: 30 },
+    });
+    const world = new GameWorld([stage], 0, { oobExtraMargin: 0 });
+
+    // Fire downward to recoil upward out of the top edge
+    world.step({
+      aimWorld: { x: 400, y: 600 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let sawDrain = false;
+    for (let i = 0; i < 30; i++) {
+      world.step(idleInput({ x: 400, y: 600 }));
+      const snap = world.getSnapshot();
+      if (snap.signal.drainingBoundary === 'top') {
+        sawDrain = true;
+        break;
+      }
+    }
+
+    expect(sawDrain).toBe(true);
+    const drainingSnap = world.getSnapshot();
+    expect(drainingSnap.phase).toEqual({ kind: 'playing' });
+    expect(drainingSnap.signal.strength).toBeLessThan(1);
+    expect(drainingSnap.signal.strength).toBeGreaterThan(0);
+
+    // Wait for cannon cooldown, then fire upward to recoil back into viewport
+    const cooldownSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < cooldownSteps; i++) {
+      world.step(idleInput({ x: 400, y: -600 }));
+    }
+    world.step({
+      aimWorld: { x: 400, y: -600 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < cooldownSteps; i++) {
+      world.step(idleInput({ x: 400, y: -600 }));
+    }
+    world.step({
+      aimWorld: { x: 400, y: -600 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    for (let i = 0; i < 90; i++) {
+      world.step(idleInput({ x: 400, y: 360 }));
+    }
+
+    const recoveredSnap = world.getSnapshot();
+    expect(recoveredSnap.phase).toEqual({ kind: 'playing' });
+    expect(recoveredSnap.signal.drainingBoundary).toBeNull();
+    expect(recoveredSnap.signal.strength).toBe(1);
+  });
+
+  it('drains signal faster on the left boundary than on right, top, or bottom boundaries', () => {
+    const leftWorld = new GameWorld(
+      [makeSandboxStage({ scrollSpeed: 600, robotSpawn: { x: 10, y: 360 } })],
+      0,
+      { oobExtraMargin: 0 },
+    );
+    const rightWorld = new GameWorld(
+      [makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 } })],
+      0,
+      { oobExtraMargin: 0 },
+    );
+
+    leftWorld.start();
+    rightWorld.step({
+      aimWorld: { x: 0, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    // Advance each until its signal begins draining
+    for (let i = 0; i < 30; i++) {
+      if (leftWorld.getSnapshot().signal.drainingBoundary === 'left') break;
+      leftWorld.step(idleInput());
+    }
+    for (let i = 0; i < 30; i++) {
+      if (rightWorld.getSnapshot().signal.drainingBoundary === 'right') break;
+      rightWorld.step(idleInput({ x: 0, y: 360 }));
+    }
+
+    const leftStart = leftWorld.getSnapshot().signal.strength;
+    const rightStart = rightWorld.getSnapshot().signal.strength;
+    expect(leftWorld.getSnapshot().signal.drainingBoundary).toBe('left');
+    expect(rightWorld.getSnapshot().signal.drainingBoundary).toBe('right');
+
+    for (let i = 0; i < 30; i++) {
+      leftWorld.step(idleInput());
+      rightWorld.step(idleInput({ x: 0, y: 360 }));
+    }
+
+    const leftDrop = leftStart - leftWorld.getSnapshot().signal.strength;
+    const rightDrop = rightStart - rightWorld.getSnapshot().signal.strength;
+    expect(leftDrop).toBeGreaterThan(rightDrop * 1.8);
+  });
+
+  it('pauses and resumes cleanly without advancing time, camera, or robot position', () => {
+    const world = new GameWorld([makeSandboxStage({ scrollSpeed: 60 })]);
+    expect(world.togglePause()).toBe(false);
+    expect(world.getSnapshot().phase).toEqual({ kind: 'ready' });
+
+    world.step({
+      aimWorld: { x: 0, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 10; i++) {
+      world.step(idleInput({ x: 0, y: 360 }));
+    }
+
+    expect(world.togglePause()).toBe(true);
+    const pausedSnap = world.getSnapshot();
+    expect(pausedSnap.phase).toEqual({ kind: 'paused' });
+
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step({
+        aimWorld: { x: 900, y: 100 },
+        toggleLeftHook: true,
+        toggleRightHook: true,
+        fireCannon: true,
+      });
+      expect(evs).toEqual([]);
+    }
+
+    const stillPaused = world.getSnapshot();
+    expect(stillPaused.phase).toEqual({ kind: 'paused' });
+    expect(stillPaused.elapsedMs).toBe(pausedSnap.elapsedMs);
+    expect(stillPaused.cameraX).toBe(pausedSnap.cameraX);
+    expect(stillPaused.robot.position).toEqual(pausedSnap.robot.position);
+
+    expect(world.togglePause()).toBe(false);
+    expect(world.getSnapshot().phase).toEqual({ kind: 'playing' });
+
+    world.step(idleInput({ x: 0, y: 360 }));
+    const resumed = world.getSnapshot();
+    expect(resumed.elapsedMs).toBeGreaterThan(pausedSnap.elapsedMs);
+    expect(resumed.cameraX).toBeGreaterThan(pausedSnap.cameraX);
+    expect(resumed.robot.position.x).toBeGreaterThan(pausedSnap.robot.position.x);
   });
 });

@@ -249,9 +249,10 @@ export class PlayScene extends Phaser.Scene {
 
       const events = this.world.step(inputFrame, FIXED_DT_MS);
       this.handleWorldEvents(events);
-      this.worldRenderer.updateParticles(FIXED_DT_SEC);
-
       snapshot = this.world.getSnapshot();
+      if (snapshot.phase.kind !== 'paused') {
+        this.worldRenderer.updateParticles(FIXED_DT_SEC);
+      }
       aimWorld = this.getAimWorldPoint(snapshot.cameraX);
     }
 
@@ -337,6 +338,9 @@ export class PlayScene extends Phaser.Scene {
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       this.audio.unlock();
       this.pointerScreen = { x: pointer.x, y: pointer.y };
+      if (this.world.getSnapshot().phase.kind === 'paused') {
+        return;
+      }
       if (pointer.button === 0) {
         this.pendingLeftHook = true;
         this.leftHookHeld = true;
@@ -365,7 +369,7 @@ export class PlayScene extends Phaser.Scene {
     const ku = Phaser.Input.Keyboard.Events.KEY_UP;
 
     keyboard.on(`${kd}Q`, (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.repeat || this.world.getSnapshot().phase.kind === 'paused') {
         return;
       }
       this.audio.unlock();
@@ -378,7 +382,7 @@ export class PlayScene extends Phaser.Scene {
     });
 
     keyboard.on(`${kd}E`, (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.repeat || this.world.getSnapshot().phase.kind === 'paused') {
         return;
       }
       this.audio.unlock();
@@ -396,6 +400,9 @@ export class PlayScene extends Phaser.Scene {
       }
       this.audio.unlock();
       const phaseKind = this.world.getSnapshot().phase.kind;
+      if (phaseKind === 'paused') {
+        return;
+      }
       if (phaseKind === 'cleared' || phaseKind === 'dead') {
         this.advanceOrRetryOnConfirm(false);
         return;
@@ -407,6 +414,21 @@ export class PlayScene extends Phaser.Scene {
     keyboard.on(`${ku}SPACE`, () => {
       this.cannonHeld = false;
     });
+
+    const handlePauseToggle = (event: KeyboardEvent): void => {
+      if (event.repeat) {
+        return;
+      }
+      const paused = this.world.togglePause();
+      if (paused) {
+        this.clearHeldInputs();
+        this.pendingLeftHook = false;
+        this.pendingRightHook = false;
+      }
+    };
+
+    keyboard.on(`${kd}P`, handlePauseToggle);
+    keyboard.on(`${kd}ESC`, handlePauseToggle);
 
     keyboard.on(`${kd}BACKTICK`, (event: KeyboardEvent) => {
       if (event.repeat) {
@@ -528,7 +550,7 @@ export class PlayScene extends Phaser.Scene {
       .text(
         VIEWPORT_WIDTH / 2,
         VIEWPORT_HEIGHT - 16,
-        'MOUSE Aim  |  LMB/Q & RMB/E Hooks (Hold Reel)  |  SPACE Cannon (Hold Charge / Dual-Hook Overload)  |  R Restart  |  1-3 Stage  |  M Mute  |  `/F2 Dev',
+        'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge/Overload) | P/ESC Pause | R Restart | 1-3 Stage | M Mute | `/F2 Dev',
         {
           fontFamily: FONT_FAMILY,
           fontSize: '12px',
@@ -696,6 +718,15 @@ export class PlayScene extends Phaser.Scene {
             'SPACE fires cannon (hold to charge · dual-hook overload)',
         );
         this.overlay.prompt.setText('Fire cannon or launch either hook to begin');
+        break;
+      }
+      case 'paused': {
+        borderColor = 0x94a3b8;
+        titleColor = '#f8fafc';
+        promptColor = '#38bdf8';
+        this.overlay.title.setText('PAUSED');
+        this.overlay.body.setText('Simulation paused');
+        this.overlay.prompt.setText('Press P or ESC to Resume · R Restart');
         break;
       }
       case 'dead': {

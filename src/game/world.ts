@@ -46,6 +46,9 @@ import {
   ROBOT_DENSITY,
   ROBOT_RADIUS,
   ROBOT_RESTITUTION,
+  SIGNAL_GRACE_LEFT_MS,
+  SIGNAL_GRACE_OTHER_MS,
+  SIGNAL_RECOVER_RATE,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from './config';
@@ -199,6 +202,8 @@ export class GameWorld {
   private phase: RunPhase = { kind: 'ready' };
   private elapsedMs = 0;
   private cameraX = 0;
+  private signalStrength = 1;
+  private signalDrainingBoundary: DeathBoundary | null = null;
 
   constructor(
     stages: readonly StageDefinition[] = STAGES,
@@ -235,6 +240,18 @@ export class GameWorld {
     }
   }
 
+  togglePause(): boolean {
+    if (this.phase.kind === 'playing') {
+      this.phase = { kind: 'paused' };
+      return true;
+    }
+    if (this.phase.kind === 'paused') {
+      this.phase = { kind: 'playing' };
+      return false;
+    }
+    return false;
+  }
+
   reset(stageIndex?: number): void {
     if (stageIndex !== undefined) {
       this.stageIndex = clamp(Math.floor(stageIndex), 0, this.stages.length - 1);
@@ -255,7 +272,11 @@ export class GameWorld {
   step(input: InputFrame, dtMs: number = FIXED_DT_MS): readonly WorldEvent[] {
     const events: WorldEvent[] = [];
 
-    if (this.phase.kind === 'dead' || this.phase.kind === 'cleared') {
+    if (
+      this.phase.kind === 'dead' ||
+      this.phase.kind === 'cleared' ||
+      this.phase.kind === 'paused'
+    ) {
       return events;
     }
 
@@ -312,7 +333,7 @@ export class GameWorld {
       return events;
     }
 
-    this.checkOutOfBounds(events);
+    this.checkOutOfBounds(dtMs, dtSec, events);
     return events;
   }
 
@@ -349,6 +370,10 @@ export class GameWorld {
       viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT,
       oobMargins: this.getOobMargins(),
+      signal: {
+        strength: this.signalStrength,
+        drainingBoundary: this.signalDrainingBoundary,
+      },
       devParams: this.devParams,
       effectiveScrollSpeed: this.getEffectiveScrollSpeed(),
       robot: {
@@ -433,6 +458,8 @@ export class GameWorld {
     this.phase = { kind: 'ready' };
     this.elapsedMs = 0;
     this.cameraX = 0;
+    this.signalStrength = 1;
+    this.signalDrainingBoundary = null;
   }
 
   private updateAimAngle(aimWorld: Vec2): void {
@@ -489,6 +516,7 @@ export class GameWorld {
           kind: 'retracting',
           position: hook.worldAnchor,
         };
+        this.relaxSiblingHookAfterRelease(hand);
         events.push({
           kind: 'hookReleased',
           hand,
@@ -762,9 +790,11 @@ export class GameWorld {
             const reeling = holdHooks[hand];
             let chainLength = hook.chainLength;
             if (reeling) {
-              chainLength = Math.max(
+              const dist = distance(this.robotBody.position, worldAnchor);
+              chainLength = clamp(
+                dist - HOOK_REEL_SPEED * dtSec,
                 HOOK_MIN_CHAIN_LENGTH,
-                hook.chainLength - HOOK_REEL_SPEED * dtSec,
+                hook.chainLength,
               );
               applyHookReelPull(this.robotBody, ast.body, worldAnchor, dtSec);
             }
@@ -914,12 +944,40 @@ export class GameWorld {
           kind: 'retracting',
           position: hook.worldAnchor,
         };
+        this.relaxSiblingHookAfterRelease(hand);
         events.push({
           kind: 'hookReleased',
           hand,
           point: hook.worldAnchor,
         });
       }
+    }
+  }
+
+  private relaxSiblingHookAfterRelease(releasedHand: HookHand): void {
+    const siblingHand: HookHand = releasedHand === 'left' ? 'right' : 'left';
+    const siblingHook = this.hooks[siblingHand];
+    if (siblingHook.kind !== 'anchored' || siblingHook.reeling) {
+      return;
+    }
+
+    const siblingAst = this.asteroids.get(siblingHook.asteroidId);
+    const siblingWorldAnchor = siblingAst
+      ? computeWorldAnchor(
+          siblingAst.body.position,
+          siblingAst.body.angle,
+          siblingHook.localOffset,
+        )
+      : siblingHook.worldAnchor;
+    const siblingDist = distance(this.robotBody.position, siblingWorldAnchor);
+
+    if (siblingDist > siblingHook.chainLength) {
+      this.hooks[siblingHand] = {
+        ...siblingHook,
+        worldAnchor: siblingWorldAnchor,
+        chainLength: clamp(siblingDist, HOOK_MIN_CHAIN_LENGTH, HOOK_MAX_CHAIN_LENGTH),
+        taut: false,
+      };
     }
   }
 
@@ -969,28 +1027,39 @@ export class GameWorld {
     return this.stage.scrollSpeed * this.devParams.scrollSpeedScale;
   }
 
-  private checkOutOfBounds(events: WorldEvent[]): void {
+  private checkOutOfBounds(dtMs: number, dtSec: number, events: WorldEvent[]): void {
     const pos = this.robotBody.position;
-    const margins = this.getOobMargins();
     let boundary: DeathBoundary | null = null;
 
-    if (pos.x < this.cameraX - margins.left) {
+    if (pos.x < this.cameraX) {
       boundary = 'left';
-    } else if (pos.x > this.cameraX + VIEWPORT_WIDTH + margins.right) {
+    } else if (pos.x > this.cameraX + VIEWPORT_WIDTH) {
       boundary = 'right';
-    } else if (pos.y < -margins.top) {
+    } else if (pos.y < 0) {
       boundary = 'top';
-    } else if (pos.y > VIEWPORT_HEIGHT + margins.bottom) {
+    } else if (pos.y > VIEWPORT_HEIGHT) {
       boundary = 'bottom';
     }
 
     if (boundary !== null) {
-      this.phase = { kind: 'dead', boundary };
-      events.push({
-        kind: 'robotDied',
-        boundary,
-        position: { x: pos.x, y: pos.y },
-      });
+      this.signalDrainingBoundary = boundary;
+      const baseGraceMs = boundary === 'left' ? SIGNAL_GRACE_LEFT_MS : SIGNAL_GRACE_OTHER_MS;
+      const graceScale = 1 + this.devParams.oobExtraMargin / 240;
+      const graceDurationMs = baseGraceMs * graceScale;
+      this.signalStrength = Math.max(0, this.signalStrength - dtMs / graceDurationMs);
+
+      if (this.signalStrength <= 0) {
+        this.phase = { kind: 'dead', boundary };
+        events.push({
+          kind: 'robotDied',
+          boundary,
+          position: { x: pos.x, y: pos.y },
+        });
+      }
+      return;
     }
+
+    this.signalDrainingBoundary = null;
+    this.signalStrength = Math.min(1, this.signalStrength + SIGNAL_RECOVER_RATE * dtSec);
   }
 }
