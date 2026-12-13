@@ -9,7 +9,10 @@ export function createGame(parent: string | HTMLElement): Phaser.Game {
     width: VIEWPORT_WIDTH,
     height: VIEWPORT_HEIGHT,
     backgroundColor: '#070b14',
-    antialias: true,
+    render: {
+      antialias: true,
+      roundPixels: true,
+    },
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,

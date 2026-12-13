@@ -1,10 +1,6 @@
 import * as Phaser from 'phaser';
 import {
   CANNON_MUZZLE_OFFSET,
-  OOB_MARGIN_BOTTOM,
-  OOB_MARGIN_LEFT,
-  OOB_MARGIN_RIGHT,
-  OOB_MARGIN_TOP,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../game/config';
@@ -12,6 +8,7 @@ import { computeShoulderWorldPosition } from '../game/hooks';
 import type {
   AsteroidId,
   AsteroidSnapshot,
+  CannonChargeTier,
   HookHand,
   HookState,
   ProjectileSnapshot,
@@ -160,7 +157,7 @@ export class WorldRenderer {
           this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 4, 80, 0.16);
           break;
         case 'cannonFired':
-          this.spawnCannonBurst(event.origin, event.direction);
+          this.spawnCannonBurst(event.origin, event.direction, event.chargeTier);
           break;
         case 'asteroidHit':
           this.spawnRadialSparks(event.point, 0xfbbf24, 9, 190, 0.25);
@@ -241,8 +238,8 @@ export class WorldRenderer {
       this.drawAsteroid(g, asteroid);
     }
 
-    this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left);
-    this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right);
+    this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left, timeMs);
+    this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right, timeMs);
     this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
     this.drawRobot(g, snapshot.robot, timeMs);
 
@@ -429,6 +426,7 @@ export class WorldRenderer {
     robot: RobotSnapshot,
     hand: HookHand,
     hook: HookState,
+    timeMs: number,
   ): void {
     if (hook.kind === 'stowed') {
       return;
@@ -447,6 +445,7 @@ export class WorldRenderer {
 
     const isAnchored = hook.kind === 'anchored';
     const isTaut = isAnchored && hook.taut;
+    const isReeling = isAnchored && hook.reeling;
     const slack = isAnchored && !isTaut ? Math.max(0, hook.chainLength - dist) : 0;
 
     const midX = (shoulder.x + tip.x) * 0.5;
@@ -461,7 +460,15 @@ export class WorldRenderer {
     const linkSpacing = 12;
     const steps = Math.max(2, Math.ceil(dist / linkSpacing));
 
-    if (isTaut) {
+    if (isReeling) {
+      const reelPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.025);
+      g.lineStyle(10, 0x22d3ee, 0.24 * reelPulse);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+      g.lineStyle(4.5, accent, 0.52 * reelPulse);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+      g.lineStyle(2.4, 0xf8fafc, 0.95);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+    } else if (isTaut) {
       g.lineStyle(6, accent, 0.24);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
       g.lineStyle(2.4, 0xf8fafc, 0.9);
@@ -473,15 +480,22 @@ export class WorldRenderer {
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       const inv = 1 - t;
-      const px = isTaut
+      const straight = isTaut || isReeling;
+      const px = straight
         ? shoulder.x + dx * t
         : inv * inv * shoulder.x + 2 * inv * t * ctrlX + t * t * tip.x;
-      const py = isTaut
+      const py = straight
         ? shoulder.y + dy * t
         : inv * inv * shoulder.y + 2 * inv * t * ctrlY + t * t * tip.y;
 
-      const linkColor = i % 2 === 0 ? accent : 0xcbd5e1;
-      g.lineStyle(isTaut ? 2.6 : 2.0, linkColor, isTaut ? 1 : 0.85);
+      const linkColor = isReeling
+        ? i % 2 === 0
+          ? 0x22d3ee
+          : 0xf8fafc
+        : i % 2 === 0
+          ? accent
+          : 0xcbd5e1;
+      g.lineStyle(straight ? 2.6 : 2.0, linkColor, straight ? 1 : 0.85);
       g.lineBetween(prevX, prevY, px, py);
 
       if (i < steps) {
@@ -495,10 +509,10 @@ export class WorldRenderer {
       prevY = py;
     }
 
-    const tangentX = isTaut ? dx : tip.x - ctrlX;
-    const tangentY = isTaut ? dy : tip.y - ctrlY;
+    const tangentX = isTaut || isReeling ? dx : tip.x - ctrlX;
+    const tangentY = isTaut || isReeling ? dy : tip.y - ctrlY;
     const headAngle = Math.atan2(tangentY, tangentX);
-    this.drawHarpoonHead(g, tip, headAngle, accent, isTaut);
+    this.drawHarpoonHead(g, tip, headAngle, accent, isTaut, isReeling, timeMs);
   }
 
   private drawHarpoonHead(
@@ -507,6 +521,8 @@ export class WorldRenderer {
     angle: number,
     color: number,
     isTaut: boolean,
+    isReeling: boolean,
+    timeMs: number,
   ): void {
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
@@ -517,12 +533,20 @@ export class WorldRenderer {
     const rightX = tip.x - cosA * 8 + sinA * 5.5;
     const rightY = tip.y - sinA * 8 - cosA * 5.5;
 
-    g.fillStyle(color, 1);
+    if (isReeling) {
+      const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.028);
+      g.fillStyle(0x22d3ee, 0.28 * pulse);
+      g.fillCircle(tip.x, tip.y, 13 + pulse * 3);
+      g.lineStyle(2.4, 0x22d3ee, 0.9 * pulse);
+      g.strokeCircle(tip.x, tip.y, 10 + pulse * 2);
+    }
+
+    g.fillStyle(isReeling ? 0xe0f2fe : color, 1);
     g.fillTriangle(tipX, tipY, leftX, leftY, rightX, rightY);
     g.lineStyle(1.2, 0xf8fafc, 0.9);
     g.strokeTriangle(tipX, tipY, leftX, leftY, rightX, rightY);
 
-    if (isTaut) {
+    if (isTaut && !isReeling) {
       g.lineStyle(2, color, 0.75);
       g.strokeCircle(tip.x, tip.y, 9);
     }
@@ -677,25 +701,165 @@ export class WorldRenderer {
     g.lineStyle(1.4, 0xe2e8f0, 0.95);
     g.strokePoints([p0, p1, p2, p3], true, true);
 
-    if (readyRatio >= 1) {
+    const muzzleX = x + cosA * barrelEnd;
+    const muzzleY = y + sinA * barrelEnd;
+
+    if (readyRatio >= 1 && robot.cannonCharge.tier === 'none') {
       g.fillStyle(0xfef08a, 0.85);
-      g.fillCircle(x + cosA * barrelEnd, y + sinA * barrelEnd, 2.4);
+      g.fillCircle(muzzleX, muzzleY, 2.4);
+    }
+
+    const charge = robot.cannonCharge;
+    if (charge.tier !== 'none') {
+      const chargePulse = 0.75 + 0.25 * Math.sin(timeMs * 0.03);
+      const normalColor = charge.normalRatio >= 1 ? 0xfef08a : 0xf59e0b;
+      const chargeRingR = r + 9;
+
+      g.lineStyle(2.6, normalColor, 0.9 * chargePulse);
+      g.beginPath();
+      g.arc(
+        x,
+        y,
+        chargeRingR,
+        -Math.PI / 2,
+        -Math.PI / 2 + charge.normalRatio * Phaser.Math.TAU,
+        false,
+      );
+      g.strokePath();
+
+      const orbRadius = 3 + charge.normalRatio * 5.5 + charge.overloadRatio * 4.5;
+      g.fillStyle(normalColor, 0.35 * chargePulse);
+      g.fillCircle(muzzleX, muzzleY, orbRadius * 1.9);
+      g.fillStyle(0xffffff, 0.92);
+      g.fillCircle(muzzleX, muzzleY, orbRadius * 0.72);
+
+      if (charge.canOverload && charge.overloadRatio > 0) {
+        const overloadPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.045);
+        const isFullOverload = charge.tier === 'overload';
+        const overloadRingR = r + 13.5 + (isFullOverload ? overloadPulse * 2.5 : 0);
+
+        g.lineStyle(isFullOverload ? 3.2 : 2.4, 0x22d3ee, 0.92 * overloadPulse);
+        g.beginPath();
+        g.arc(
+          x,
+          y,
+          overloadRingR,
+          -Math.PI / 2,
+          -Math.PI / 2 + charge.overloadRatio * Phaser.Math.TAU,
+          false,
+        );
+        g.strokePath();
+
+        if (isFullOverload) {
+          g.lineStyle(2.2, 0xe879f9, 0.85 * overloadPulse);
+          g.strokeCircle(x, y, overloadRingR + 3.5);
+          g.fillStyle(0x22d3ee, 0.35 * overloadPulse);
+          g.fillCircle(muzzleX, muzzleY, orbRadius * 2.5);
+          g.lineStyle(2, 0xe879f9, 0.9 * overloadPulse);
+          g.strokeCircle(muzzleX, muzzleY, orbRadius * 1.65);
+        }
+
+        const shoulders: readonly Vec2[] = [leftShoulder, rightShoulder];
+        for (let s = 0; s < shoulders.length; s++) {
+          const sh = shoulders[s];
+          if (!sh) {
+            continue;
+          }
+          const midArcX = (sh.x + muzzleX) * 0.5 + perpX * (s === 0 ? -1 : 1) * (8 + Math.sin(timeMs * 0.05 + s * 2.1) * 5);
+          const midArcY = (sh.y + muzzleY) * 0.5 + perpY * (s === 0 ? -1 : 1) * (8 + Math.cos(timeMs * 0.05 + s * 2.1) * 5);
+          g.lineStyle(isFullOverload ? 2.6 : 1.8, s === 0 ? 0x22d3ee : 0xe879f9, 0.85 * overloadPulse);
+          g.lineBetween(sh.x, sh.y, midArcX, midArcY);
+          g.lineBetween(midArcX, midArcY, muzzleX, muzzleY);
+        }
+      }
     }
   }
 
   private drawProjectile(g: Phaser.GameObjects.Graphics, proj: ProjectileSnapshot): void {
     const speed = Math.hypot(proj.velocity.x, proj.velocity.y);
+    const tier = proj.chargeTier;
+
+    if (tier === 'overload') {
+      if (speed > 1) {
+        const ux = proj.velocity.x / speed;
+        const uy = proj.velocity.y / speed;
+        g.lineStyle(proj.radius * 2.1, 0xe879f9, 0.34);
+        g.lineBetween(
+          proj.position.x - ux * 54,
+          proj.position.y - uy * 54,
+          proj.position.x,
+          proj.position.y,
+        );
+        g.lineStyle(proj.radius * 1.25, 0x22d3ee, 0.72);
+        g.lineBetween(
+          proj.position.x - ux * 36,
+          proj.position.y - uy * 36,
+          proj.position.x,
+          proj.position.y,
+        );
+        g.lineStyle(proj.radius * 0.55, 0xffffff, 0.95);
+        g.lineBetween(
+          proj.position.x - ux * 18,
+          proj.position.y - uy * 18,
+          proj.position.x,
+          proj.position.y,
+        );
+      }
+
+      g.fillStyle(0xe879f9, 0.24);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 2.2);
+      g.fillStyle(0x22d3ee, 0.48);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 1.45);
+      g.lineStyle(2.2, 0xe879f9, 0.85);
+      g.strokeCircle(proj.position.x, proj.position.y, proj.radius * 1.65);
+      g.lineStyle(1.8, 0x22d3ee, 0.92);
+      g.strokeCircle(proj.position.x, proj.position.y, proj.radius * 1.15);
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 0.78);
+      return;
+    }
+
+    if (tier === 'charged') {
+      if (speed > 1) {
+        const ux = proj.velocity.x / speed;
+        const uy = proj.velocity.y / speed;
+        g.lineStyle(proj.radius * 1.8, 0xf59e0b, 0.42);
+        g.lineBetween(
+          proj.position.x - ux * 38,
+          proj.position.y - uy * 38,
+          proj.position.x,
+          proj.position.y,
+        );
+        g.lineStyle(proj.radius * 0.95, 0xfef08a, 0.92);
+        g.lineBetween(
+          proj.position.x - ux * 20,
+          proj.position.y - uy * 20,
+          proj.position.x,
+          proj.position.y,
+        );
+      }
+
+      g.fillStyle(0xf59e0b, 0.36);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 2.0);
+      g.fillStyle(0xfef08a, 0.95);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 1.15);
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 0.62);
+      return;
+    }
+
     if (speed > 1) {
       const ux = proj.velocity.x / speed;
       const uy = proj.velocity.y / speed;
-      const tailX = proj.position.x - ux * 24;
-      const tailY = proj.position.y - uy * 24;
+      const tailLen = tier === 'charging' ? 30 : 24;
+      const tailX = proj.position.x - ux * tailLen;
+      const tailY = proj.position.y - uy * tailLen;
       g.lineStyle(proj.radius * 1.4, 0xf97316, 0.38);
       g.lineBetween(tailX, tailY, proj.position.x, proj.position.y);
       g.lineStyle(proj.radius * 0.75, 0xfef08a, 0.85);
       g.lineBetween(
-        proj.position.x - ux * 12,
-        proj.position.y - uy * 12,
+        proj.position.x - ux * (tailLen * 0.5),
+        proj.position.y - uy * (tailLen * 0.5),
         proj.position.x,
         proj.position.y,
       );
@@ -767,18 +931,19 @@ export class WorldRenderer {
     const screenX = snapshot.robot.position.x - snapshot.cameraX;
     const screenY = snapshot.robot.position.y;
     const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.015);
+    const { left, right, top, bottom } = snapshot.oobMargins;
 
-    const distLeft = screenX + OOB_MARGIN_LEFT;
-    const distRight = VIEWPORT_WIDTH + OOB_MARGIN_RIGHT - screenX;
-    const distTop = screenY + OOB_MARGIN_TOP;
-    const distBottom = VIEWPORT_HEIGHT + OOB_MARGIN_BOTTOM - screenY;
+    const distLeft = screenX + left;
+    const distRight = VIEWPORT_WIDTH + right - screenX;
+    const distTop = screenY + top;
+    const distBottom = VIEWPORT_HEIGHT + bottom - screenY;
 
-    if (distLeft < EDGE_WARNING_DISTANCE + OOB_MARGIN_LEFT) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distLeft - OOB_MARGIN_LEFT) / EDGE_WARNING_DISTANCE));
+    if (distLeft < EDGE_WARNING_DISTANCE + left) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distLeft - left) / EDGE_WARNING_DISTANCE));
       this.drawChevron(g, 28, Phaser.Math.Clamp(screenY, 72, VIEWPORT_HEIGHT - 72), Math.PI, urgency * pulse);
     }
-    if (distRight < EDGE_WARNING_DISTANCE + OOB_MARGIN_RIGHT) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distRight - OOB_MARGIN_RIGHT) / EDGE_WARNING_DISTANCE));
+    if (distRight < EDGE_WARNING_DISTANCE + right) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distRight - right) / EDGE_WARNING_DISTANCE));
       this.drawChevron(
         g,
         VIEWPORT_WIDTH - 28,
@@ -787,8 +952,8 @@ export class WorldRenderer {
         urgency * pulse,
       );
     }
-    if (distTop < EDGE_WARNING_DISTANCE + OOB_MARGIN_TOP) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distTop - OOB_MARGIN_TOP) / EDGE_WARNING_DISTANCE));
+    if (distTop < EDGE_WARNING_DISTANCE + top) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distTop - top) / EDGE_WARNING_DISTANCE));
       this.drawChevron(
         g,
         Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
@@ -797,8 +962,8 @@ export class WorldRenderer {
         urgency * pulse,
       );
     }
-    if (distBottom < EDGE_WARNING_DISTANCE + OOB_MARGIN_BOTTOM) {
-      const urgency = Math.max(0, Math.min(1, 1 - (distBottom - OOB_MARGIN_BOTTOM) / EDGE_WARNING_DISTANCE));
+    if (distBottom < EDGE_WARNING_DISTANCE + bottom) {
+      const urgency = Math.max(0, Math.min(1, 1 - (distBottom - bottom) / EDGE_WARNING_DISTANCE));
       this.drawChevron(
         g,
         Phaser.Math.Clamp(screenX, 72, VIEWPORT_WIDTH - 72),
@@ -930,26 +1095,65 @@ export class WorldRenderer {
     }
   }
 
-  private spawnCannonBurst(origin: Vec2, direction: Vec2): void {
+  private spawnCannonBurst(origin: Vec2, direction: Vec2, chargeTier: CannonChargeTier): void {
+    const opposite: Vec2 = { x: -direction.x, y: -direction.y };
+
+    if (chargeTier === 'overload') {
+      this.particles.push({
+        kind: 'ring',
+        x: origin.x,
+        y: origin.y,
+        startRadius: 6,
+        endRadius: 56,
+        color: 0x22d3ee,
+        age: 0,
+        maxAge: 0.26,
+      });
+      this.particles.push({
+        kind: 'ring',
+        x: origin.x,
+        y: origin.y,
+        startRadius: 4,
+        endRadius: 40,
+        color: 0xe879f9,
+        age: 0,
+        maxAge: 0.2,
+      });
+      this.spawnSparks(origin, direction, 0x22d3ee, 16, 360, 0.34);
+      this.spawnSparks(origin, direction, 0xe879f9, 10, 300, 0.3);
+      this.spawnSparks(origin, opposite, 0xffffff, 10, 220, 0.28);
+      return;
+    }
+
+    if (chargeTier === 'charged') {
+      this.particles.push({
+        kind: 'ring',
+        x: origin.x,
+        y: origin.y,
+        startRadius: 4,
+        endRadius: 34,
+        color: 0xfef08a,
+        age: 0,
+        maxAge: 0.2,
+      });
+      this.spawnSparks(origin, direction, 0xfef08a, 14, 290, 0.28);
+      this.spawnSparks(origin, opposite, 0x38bdf8, 8, 180, 0.26);
+      return;
+    }
+
+    const scale = chargeTier === 'charging' ? 1.25 : 1;
     this.particles.push({
       kind: 'ring',
       x: origin.x,
       y: origin.y,
       startRadius: 3,
-      endRadius: 20,
+      endRadius: 20 * scale,
       color: 0xfef08a,
       age: 0,
-      maxAge: 0.14,
+      maxAge: 0.14 * scale,
     });
-    this.spawnSparks(origin, direction, 0xfef08a, 8, 220, 0.22);
-    this.spawnSparks(
-      origin,
-      { x: -direction.x, y: -direction.y },
-      0x38bdf8,
-      5,
-      140,
-      0.24,
-    );
+    this.spawnSparks(origin, direction, 0xfef08a, Math.round(8 * scale), 220 * scale, 0.22);
+    this.spawnSparks(origin, opposite, 0x38bdf8, Math.round(5 * scale), 140 * scale, 0.24);
   }
 
   private spawnShatterShards(origin: Vec2, radius: number): void {

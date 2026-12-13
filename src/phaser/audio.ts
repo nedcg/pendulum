@@ -1,4 +1,4 @@
-import type { WorldEvent } from '../game/types';
+import type { CannonChargeTier, WorldEvent } from '../game/types';
 
 function resolveAudioContextCtor(): typeof AudioContext | null {
   if (typeof globalThis === 'undefined') {
@@ -52,7 +52,7 @@ export class GameAudio {
           this.playHookReleased(ctx);
           break;
         case 'cannonFired':
-          this.playCannonFired(ctx);
+          this.playCannonFired(ctx, event.chargeTier);
           break;
         case 'asteroidHit':
           this.playAsteroidHit(ctx);
@@ -184,31 +184,76 @@ export class GameAudio {
     osc.stop(now + 0.065);
   }
 
-  private playCannonFired(ctx: AudioContext): void {
+  private playCannonFired(ctx: AudioContext, chargeTier: CannonChargeTier): void {
     const now = ctx.currentTime;
+
+    const isOverload = chargeTier === 'overload';
+    const isCharged = chargeTier === 'charged';
+    const isCharging = chargeTier === 'charging';
+
+    const bassStartFreq = isOverload ? 135 : isCharged ? 155 : isCharging ? 165 : 175;
+    const bassEndFreq = isOverload ? 28 : isCharged ? 36 : 44;
+    const bassDuration = isOverload ? 0.34 : isCharged ? 0.23 : 0.17;
+    const bassPeak = isOverload ? 0.34 : isCharged ? 0.29 : isCharging ? 0.26 : 0.24;
 
     const bass = ctx.createOscillator();
     const bassGain = ctx.createGain();
     bass.type = 'sine';
-    bass.frequency.setValueAtTime(175, now);
-    bass.frequency.exponentialRampToValueAtTime(44, now + 0.17);
+    bass.frequency.setValueAtTime(bassStartFreq, now);
+    bass.frequency.exponentialRampToValueAtTime(bassEndFreq, now + bassDuration);
 
-    bassGain.gain.setValueAtTime(0.24, now);
-    bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    bassGain.gain.setValueAtTime(bassPeak, now);
+    bassGain.gain.exponentialRampToValueAtTime(0.001, now + bassDuration + 0.015);
 
     bass.connect(bassGain);
     bassGain.connect(ctx.destination);
     bass.start(now);
-    bass.stop(now + 0.19);
+    bass.stop(now + bassDuration + 0.025);
 
     this.playNoiseBurst(ctx, {
       startTime: now,
-      durationSec: 0.15,
-      peakGain: 0.18,
+      durationSec: isOverload ? 0.26 : isCharged ? 0.19 : 0.15,
+      peakGain: isOverload ? 0.25 : isCharged ? 0.22 : 0.18,
       filterType: 'lowpass',
-      startFreq: 1100,
-      endFreq: 180,
+      startFreq: isOverload ? 1800 : isCharged ? 1400 : 1100,
+      endFreq: isOverload ? 140 : 180,
     });
+
+    if (isCharged || isOverload) {
+      const sweep = ctx.createOscillator();
+      const sweepGain = ctx.createGain();
+      sweep.type = isOverload ? 'sawtooth' : 'triangle';
+      sweep.frequency.setValueAtTime(isOverload ? 1480 : 880, now);
+      sweep.frequency.exponentialRampToValueAtTime(
+        isOverload ? 190 : 260,
+        now + (isOverload ? 0.28 : 0.16),
+      );
+
+      sweepGain.gain.setValueAtTime(isOverload ? 0.14 : 0.09, now);
+      sweepGain.gain.exponentialRampToValueAtTime(0.001, now + (isOverload ? 0.3 : 0.17));
+
+      sweep.connect(sweepGain);
+      sweepGain.connect(ctx.destination);
+      sweep.start(now);
+      sweep.stop(now + (isOverload ? 0.31 : 0.18));
+    }
+
+    if (isOverload) {
+      const shimmer = ctx.createOscillator();
+      const shimmerGain = ctx.createGain();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(620, now);
+      shimmer.frequency.exponentialRampToValueAtTime(1960, now + 0.12);
+      shimmer.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+
+      shimmerGain.gain.setValueAtTime(0.11, now);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+
+      shimmer.connect(shimmerGain);
+      shimmerGain.connect(ctx.destination);
+      shimmer.start(now);
+      shimmer.stop(now + 0.34);
+    }
   }
 
   private playAsteroidHit(ctx: AudioContext): void {
