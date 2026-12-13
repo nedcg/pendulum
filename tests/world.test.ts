@@ -1398,7 +1398,7 @@ describe('GameWorld', () => {
         { id: heavyId, kind: 'heavyBreakable', x: 640, y: 360, radius: 48, hp: 6 },
       ],
       enemies: [
-        { id: createEnemyId('e-dmg'), x: 540, y: 240, radius: 18, hp: 2, fireIntervalMs: 300 },
+        { id: createEnemyId('e-dmg'), x: 540, y: 240, radius: 18, hp: 2, fireIntervalMs: 450 },
       ],
     });
     const world = new GameWorld([stage]);
@@ -1432,7 +1432,7 @@ describe('GameWorld', () => {
     expect(hpAfterDamage).toBe(ROBOT_MAX_HP - hitsTaken * ENEMY_PROJECTILE_DAMAGE);
 
     // Destroy the enemy first so it stops interfering
-    for (let shot = 0; shot < 3; shot++) {
+    for (let shot = 0; shot < 8; shot++) {
       const eSnap = world.getSnapshot().enemies[0];
       if (!eSnap) break;
       world.step({
@@ -1556,11 +1556,16 @@ describe('GameWorld', () => {
     expect(diedEvent?.reason).toEqual({ kind: 'hullDestroyed' });
 
     // 2. Player shoots enemy to destroy it and earn SCORE_ENEMY
-    const killWorld = new GameWorld([stage]);
+    const killStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 360 },
+      enemies: [{ id: enemyId, x: 560, y: 360, radius: 18, hp: 2, fireIntervalMs: 1200 }],
+    });
+    const killWorld = new GameWorld([killStage]);
     let enemyHitCount = 0;
     let destroyedEvent: Extract<WorldEvent, { kind: 'enemyDestroyed' }> | undefined;
 
-    for (let shot = 0; shot < 3; shot++) {
+    for (let shot = 0; shot < 8; shot++) {
       const eSnap = killWorld.getSnapshot().enemies[0];
       if (!eSnap) break;
       killWorld.step({
@@ -1652,5 +1657,299 @@ describe('GameWorld', () => {
     expect(afterChainDiff).toBeLessThan(initialChainDiff * 0.25);
     expect(afterDistToMid).toBeLessThan(initialDistToMid - 25);
     expect(after.robot.position.x).toBeGreaterThan(before.robot.position.x + 25);
+  });
+
+  it('pierces breakable, heavyBreakable, and enemy in a line on overload and stops at a solid anchor behind them', () => {
+    const breakId = createAsteroidId('pierce-b');
+    const heavyId = createAsteroidId('pierce-h');
+    const enemyId = createEnemyId('pierce-e');
+    const anchorId = createAsteroidId('pierce-stop');
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('a-top'), kind: 'anchor', x: 300, y: 180, radius: 36 },
+        { id: createAsteroidId('a-bot'), kind: 'anchor', x: 300, y: 540, radius: 36 },
+        { id: breakId, kind: 'breakable', x: 460, y: 360, radius: 26, hp: 2 },
+        { id: heavyId, kind: 'heavyBreakable', x: 580, y: 360, radius: 36, hp: CANNON_OVERLOAD_DAMAGE },
+        { id: anchorId, kind: 'anchor', x: 820, y: 360, radius: 44 },
+      ],
+      enemies: [{ id: enemyId, x: 700, y: 360, radius: 18, hp: 2, fireIntervalMs: 5000 }],
+    });
+    const world = new GameWorld([stage]);
+
+    world.step({
+      aimWorld: { x: 300, y: 180 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    world.step({
+      aimWorld: { x: 300, y: 540 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 820, y: 360 }));
+      const hooks = world.getSnapshot().robot.hooks;
+      if (hooks.left.kind === 'anchored' && hooks.right.kind === 'anchored') break;
+    }
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      world.step({
+        aimWorld: { x: 820, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+
+    const anchorStartX =
+      world.getSnapshot().asteroids.find((a) => a.id === anchorId)?.position.x ?? 820;
+
+    const collectedEvents: WorldEvent[] = [];
+    collectedEvents.push(...world.step(idleInput({ x: 820, y: 360 })));
+    for (let i = 0; i < 45; i++) {
+      collectedEvents.push(...world.step(idleInput({ x: 820, y: 360 })));
+      if (world.getSnapshot().projectiles.length === 0) break;
+    }
+    world.step(idleInput({ x: 820, y: 360 }));
+
+    const snap = world.getSnapshot();
+    expect(snap.asteroids.some((a) => a.id === breakId)).toBe(false);
+    expect(snap.asteroids.some((a) => a.id === heavyId)).toBe(false);
+    expect(snap.enemies.some((e) => e.id === enemyId)).toBe(false);
+    expect(snap.asteroids.some((a) => a.id === anchorId)).toBe(true);
+    expect(snap.projectiles).toHaveLength(0);
+
+    const anchorEndX = snap.asteroids.find((a) => a.id === anchorId)?.position.x ?? 820;
+    expect(anchorEndX).toBeGreaterThan(anchorStartX);
+    expect(
+      collectedEvents.some((e) => e.kind === 'asteroidHit' && e.asteroidId === anchorId),
+    ).toBe(true);
+  });
+
+  it('cancels opposing player and enemy projectiles mid-air and emits projectilesCancelled', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      enemies: [{ id: createEnemyId('duel-e'), x: 660, y: 360, radius: 18, hp: 3, fireIntervalMs: 500 }],
+    });
+    const world = new GameWorld([stage]);
+    world.start();
+
+    let enemyFired = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = world.step(idleInput({ x: 660, y: 360 }));
+      if (evs.some((e) => e.kind === 'enemyFired')) {
+        enemyFired = true;
+        break;
+      }
+    }
+    expect(enemyFired).toBe(true);
+    expect(world.getSnapshot().projectiles.some((p) => p.owner === 'enemy')).toBe(true);
+
+    const allEvents: WorldEvent[] = [];
+    allEvents.push(
+      ...world.step({
+        aimWorld: { x: 660, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      }),
+    );
+
+    let cancelEvent: Extract<WorldEvent, { kind: 'projectilesCancelled' }> | undefined;
+    for (let i = 0; i < 20; i++) {
+      const evs = world.step(idleInput({ x: 660, y: 360 }));
+      allEvents.push(...evs);
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'projectilesCancelled' }> =>
+          e.kind === 'projectilesCancelled',
+      );
+      if (found) {
+        cancelEvent = found;
+        break;
+      }
+    }
+
+    expect(cancelEvent).toBeDefined();
+    expect(cancelEvent?.position.x).toBeGreaterThan(300);
+    expect(cancelEvent?.position.x).toBeLessThan(660);
+    expect(allEvents.some((e) => e.kind === 'robotDamaged')).toBe(false);
+    expect(allEvents.some((e) => e.kind === 'enemyHit')).toBe(false);
+    expect(world.getSnapshot().projectiles).toHaveLength(0);
+  });
+
+  it('allows enemy shots to sever hook chains while player shots never sever hook chains', () => {
+    const enemyStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 360 },
+      asteroids: [{ id: createAsteroidId('ur-anchor'), kind: 'anchor', x: 520, y: 200, radius: 36 }],
+      enemies: [{ id: createEnemyId('cutter'), x: 360, y: 150, radius: 18, hp: 2, fireIntervalMs: 500 }],
+    });
+    const enemyWorld = new GameWorld([enemyStage]);
+    enemyWorld.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      enemyWorld.step(idleInput({ x: 520, y: 200 }));
+      if (enemyWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(enemyWorld.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    // Wait for enemy at (360, 150) to fire downward along x=360, then recoil robot left-down along the pendulum arc
+    let enemyFired = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = enemyWorld.step(idleInput({ x: 520, y: 200 }));
+      if (evs.some((e) => e.kind === 'enemyFired')) {
+        enemyFired = true;
+        break;
+      }
+    }
+    expect(enemyFired).toBe(true);
+
+    enemyWorld.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let severedEvent: Extract<WorldEvent, { kind: 'hookSevered' }> | undefined;
+    let damagedRobot = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = enemyWorld.step(idleInput({ x: 560, y: 360 }));
+      for (const e of evs) {
+        if (e.kind === 'hookSevered' && e.hand === 'left') severedEvent = e;
+        if (e.kind === 'robotDamaged') damagedRobot = true;
+      }
+      if (severedEvent) break;
+    }
+    expect(severedEvent).toBeDefined();
+    expect(damagedRobot).toBe(false);
+    expect(enemyWorld.getSnapshot().robot.hooks.left.kind).toBe('retracting');
+    expect(enemyWorld.getSnapshot().projectiles.filter((p) => p.owner === 'enemy')).toHaveLength(0);
+
+    const playerStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 420 },
+      asteroids: [{ id: createAsteroidId('top-a'), kind: 'anchor', x: 360, y: 200, radius: 36 }],
+    });
+    const playerWorld = new GameWorld([playerStage]);
+    playerWorld.step({
+      aimWorld: { x: 360, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      playerWorld.step(idleInput({ x: 360, y: 200 }));
+      if (playerWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(playerWorld.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    const playerEvents: WorldEvent[] = [];
+    playerEvents.push(
+      ...playerWorld.step({
+        aimWorld: { x: 360, y: 200 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      }),
+    );
+    for (let i = 0; i < 20; i++) {
+      playerEvents.push(...playerWorld.step(idleInput({ x: 360, y: 200 })));
+    }
+    expect(playerEvents.some((e) => e.kind === 'hookSevered')).toBe(false);
+    expect(playerWorld.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+  });
+
+  it('disturbs a habited asteroid once on player hit, spawns a defender enemy, and never destroys the asteroid', () => {
+    const habId = createAsteroidId('hive-1');
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        {
+          id: habId,
+          kind: 'habited',
+          x: 560,
+          y: 360,
+          radius: 44,
+          defenderHp: 2,
+          defenderFireIntervalMs: 2000,
+        },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    const initialHab = world.getSnapshot().asteroids.find((a) => a.id === habId);
+    expect(initialHab?.kind).toBe('habited');
+    expect(initialHab?.disturbed).toBe(false);
+    expect(world.getSnapshot().enemies).toHaveLength(0);
+
+    world.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let disturbedEvent: Extract<WorldEvent, { kind: 'asteroidDisturbed' }> | undefined;
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step(idleInput({ x: 560, y: 360 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'asteroidDisturbed' }> =>
+          e.kind === 'asteroidDisturbed',
+      );
+      if (found) {
+        disturbedEvent = found;
+        break;
+      }
+    }
+
+    expect(disturbedEvent).toBeDefined();
+    expect(disturbedEvent?.asteroidId).toBe(habId);
+    expect(disturbedEvent?.enemyId).toBe(createEnemyId(`${habId}-defender`));
+
+    const afterFirst = world.getSnapshot();
+    const habAfterFirst = afterFirst.asteroids.find((a) => a.id === habId);
+    expect(habAfterFirst).toBeDefined();
+    expect(habAfterFirst?.disturbed).toBe(true);
+    expect(afterFirst.enemies).toHaveLength(1);
+    expect(afterFirst.enemies[0]?.id).toBe(createEnemyId(`${habId}-defender`));
+
+    const cooldownSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < cooldownSteps; i++) {
+      world.step(idleInput({ x: 560, y: 325 }));
+    }
+
+    let secondDisturbCount = 0;
+    let secondHitHab = false;
+    world.step({
+      aimWorld: { x: 560, y: 325 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step(idleInput({ x: 560, y: 325 }));
+      for (const e of evs) {
+        if (e.kind === 'asteroidDisturbed') secondDisturbCount++;
+        if (e.kind === 'asteroidHit' && e.asteroidId === habId) secondHitHab = true;
+      }
+    }
+
+    expect(secondHitHab).toBe(true);
+    expect(secondDisturbCount).toBe(0);
+    expect(world.getSnapshot().asteroids.some((a) => a.id === habId)).toBe(true);
+    expect(world.getSnapshot().enemies.length).toBeLessThanOrEqual(1);
   });
 });

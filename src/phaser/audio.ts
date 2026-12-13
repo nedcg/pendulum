@@ -51,6 +51,15 @@ export class GameAudio {
         case 'hookReleased':
           this.playHookReleased(ctx);
           break;
+        case 'hookSevered':
+          this.playHookSevered(ctx);
+          break;
+        case 'projectilesCancelled':
+          this.playProjectilesCancelled(ctx);
+          break;
+        case 'asteroidDisturbed':
+          this.playAsteroidDisturbed(ctx);
+          break;
         case 'cannonFired':
           this.playCannonFired(ctx, event.chargeTier);
           break;
@@ -204,6 +213,102 @@ export class GameAudio {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.065);
+  }
+
+  private playHookSevered(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1420, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.14);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1800, now);
+    filter.Q.setValueAtTime(3.2, now);
+
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.07,
+      peakGain: 0.15,
+      filterType: 'highpass',
+      startFreq: 2600,
+      endFreq: 1200,
+    });
+  }
+
+  private playProjectilesCancelled(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.075);
+
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.065,
+      peakGain: 0.11,
+      filterType: 'bandpass',
+      startFreq: 2200,
+      endFreq: 850,
+    });
+  }
+
+  private playAsteroidDisturbed(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const tones: readonly [number, number][] = [
+      [340, 440],
+      [480, 660],
+    ];
+    for (let i = 0; i < tones.length; i++) {
+      const tone = tones[i];
+      if (!tone) {
+        continue;
+      }
+      const [startFreq, endFreq] = tone;
+      const start = now + i * 0.095;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(startFreq, start);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, start + 0.085);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1100, start);
+      filter.Q.setValueAtTime(2.0, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.13, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.09);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.095);
+    }
   }
 
   private playCannonFired(ctx: AudioContext, chargeTier: CannonChargeTier): void {

@@ -26,6 +26,11 @@ const COLOR_RIGHT_HOOK = 0xf59e0b;
 const COLOR_ANCHOR_FILL = 0x1e293b;
 const COLOR_ANCHOR_INNER = 0x334155;
 const COLOR_ANCHOR_RIM = 0x64748b;
+const COLOR_HABITED_FILL = 0x2a1419;
+const COLOR_HABITED_INNER = 0x451a22;
+const COLOR_HABITED_RIM = 0xd97706;
+const COLOR_HABITED_GLOW = 0xf97316;
+const COLOR_HABITED_CRIMSON = 0xef4444;
 const COLOR_BREAKABLE_FILL = 0x451a03;
 const COLOR_BREAKABLE_INNER = 0x7c2d12;
 const COLOR_BREAKABLE_RIM = 0xd97706;
@@ -165,6 +170,48 @@ export class WorldRenderer {
           break;
         case 'hookReleased':
           this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 4, 80, 0.16);
+          break;
+        case 'hookSevered':
+          this.spawnRadialSparks(event.point, 0xfef08a, 12, 230, 0.28);
+          this.spawnRadialSparks(event.point, 0x22d3ee, 8, 180, 0.24);
+          this.particles.push({
+            kind: 'ring',
+            x: event.point.x,
+            y: event.point.y,
+            startRadius: 3,
+            endRadius: 30,
+            color: 0xfef08a,
+            age: 0,
+            maxAge: 0.22,
+          });
+          break;
+        case 'projectilesCancelled':
+          this.spawnRadialSparks(event.position, 0x22d3ee, 10, 210, 0.25);
+          this.spawnRadialSparks(event.position, COLOR_HABITED_CRIMSON, 10, 210, 0.25);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 4,
+            endRadius: 28,
+            color: 0xfef08a,
+            age: 0,
+            maxAge: 0.2,
+          });
+          break;
+        case 'asteroidDisturbed':
+          this.spawnRadialSparks(event.position, COLOR_HABITED_CRIMSON, 12, 210, 0.34);
+          this.spawnRadialSparks(event.position, COLOR_HABITED_GLOW, 10, 170, 0.32);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 6,
+            endRadius: 44,
+            color: COLOR_HABITED_CRIMSON,
+            age: 0,
+            maxAge: 0.32,
+          });
           break;
         case 'cannonFired':
           this.spawnCannonBurst(event.origin, event.direction, event.chargeTier);
@@ -510,6 +557,63 @@ export class WorldRenderer {
         g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
         g.lineStyle(1.2, 0xe0f2fe, 0.85);
         g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.52);
+        return;
+      }
+      case 'habited': {
+        const disturbed = asteroid.disturbed ?? false;
+        const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.007);
+
+        g.fillStyle(COLOR_HABITED_FILL, 1);
+        g.fillPoints(outerPoints, true, true);
+
+        g.fillStyle(COLOR_HABITED_INNER, 0.78);
+        g.fillPoints(innerPoints, true, true);
+
+        g.lineStyle(2.5, disturbed ? COLOR_ANCHOR_RIM : COLOR_HABITED_RIM, 0.95);
+        g.strokePoints(outerPoints, true, true);
+
+        const coreRadius = Math.max(10, Math.min(22, asteroid.radius * 0.36));
+        if (!disturbed) {
+          g.fillStyle(COLOR_HABITED_CRIMSON, 0.26 * pulse);
+          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius + 4 * pulse);
+          g.fillStyle(0x1c0a0e, 0.95);
+          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.85);
+          g.lineStyle(2.4, COLOR_HABITED_GLOW, 0.85 * pulse);
+          g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+          g.lineStyle(1.6, COLOR_HABITED_CRIMSON, 0.9);
+          g.lineBetween(
+            asteroid.position.x - coreRadius * 0.65,
+            asteroid.position.y,
+            asteroid.position.x + coreRadius * 0.65,
+            asteroid.position.y,
+          );
+          g.lineBetween(
+            asteroid.position.x,
+            asteroid.position.y - coreRadius * 0.65,
+            asteroid.position.x,
+            asteroid.position.y + coreRadius * 0.65,
+          );
+          g.fillStyle(0xfef08a, 0.85 * pulse);
+          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.26);
+        } else {
+          g.fillStyle(0x09060a, 0.95);
+          g.fillCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.9);
+          g.lineStyle(2, 0x7c2d12, 0.8);
+          g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+          const emberPulse = 0.4 + 0.35 * Math.sin(timeMs * 0.004);
+          g.fillStyle(COLOR_HABITED_GLOW, 0.45 * emberPulse);
+          g.fillCircle(
+            asteroid.position.x - coreRadius * 0.32,
+            asteroid.position.y + coreRadius * 0.18,
+            2.4,
+          );
+          g.fillStyle(COLOR_HABITED_CRIMSON, 0.4 * emberPulse);
+          g.fillCircle(
+            asteroid.position.x + coreRadius * 0.28,
+            asteroid.position.y - coreRadius * 0.24,
+            2.0,
+          );
+        }
         return;
       }
       case 'heavyBreakable': {

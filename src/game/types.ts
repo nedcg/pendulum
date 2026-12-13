@@ -81,7 +81,7 @@ export type HookState =
       readonly position: Vec2;
     };
 
-export type AsteroidKind = 'anchor' | 'breakable' | 'heavyBreakable';
+export type AsteroidKind = 'anchor' | 'habited' | 'breakable' | 'heavyBreakable';
 
 export type DeathBoundary = 'left' | 'right' | 'top' | 'bottom';
 
@@ -119,6 +119,15 @@ export type AsteroidConfig =
       readonly x: number;
       readonly y: number;
       readonly radius: number;
+    }
+  | {
+      readonly id: AsteroidId;
+      readonly kind: 'habited';
+      readonly x: number;
+      readonly y: number;
+      readonly radius: number;
+      readonly defenderHp: number;
+      readonly defenderFireIntervalMs: number;
     }
   | {
       readonly id: AsteroidId;
@@ -175,6 +184,7 @@ export interface AsteroidSnapshot {
   readonly radius: number;
   readonly hp: number;
   readonly maxHp: number;
+  readonly disturbed?: boolean;
 }
 
 export type ProjectileOwner = 'player' | 'enemy';
@@ -221,6 +231,21 @@ export type WorldEvent =
       readonly kind: 'hookReleased';
       readonly hand: HookHand;
       readonly point: Vec2;
+    }
+  | {
+      readonly kind: 'hookSevered';
+      readonly hand: HookHand;
+      readonly point: Vec2;
+    }
+  | {
+      readonly kind: 'projectilesCancelled';
+      readonly position: Vec2;
+    }
+  | {
+      readonly kind: 'asteroidDisturbed';
+      readonly asteroidId: AsteroidId;
+      readonly enemyId: EnemyId;
+      readonly position: Vec2;
     }
   | {
       readonly kind: 'cannonFired';

@@ -24,6 +24,25 @@ function anchor(id: string, x: number, y: number, radius: number): AsteroidConfi
   };
 }
 
+function habited(
+  id: string,
+  x: number,
+  y: number,
+  radius: number,
+  defenderHp = 2,
+  defenderFireIntervalMs = 2200,
+): AsteroidConfig {
+  return {
+    id: createAsteroidId(id),
+    kind: 'habited',
+    x,
+    y,
+    radius,
+    defenderHp,
+    defenderFireIntervalMs,
+  };
+}
+
 function breakable(
   id: string,
   x: number,
@@ -91,12 +110,12 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s1-a3', 820, 190, 48),
       anchor('s1-a4', 1020, 510, 46),
       breakable('s1-b2', 1180, 310, 28, 1),
-      anchor('s1-a5', 1340, 220, 50),
+      habited('s1-a5', 1340, 220, 50, 2, 2200),
       heavyBreakable('s1-h1', 1450, 355, 48, 6),
       anchor('s1-a6', 1560, 500, 44),
       breakable('s1-b3', 1730, 360, 32, 1),
       anchor('s1-a7', 1900, 200, 46),
-      anchor('s1-a8', 2140, 520, 48),
+      habited('s1-a8', 2140, 520, 48, 2, 2200),
       breakable('s1-b4', 2290, 340, 30, 1),
       anchor('s1-a9', 2460, 210, 46),
       heavyBreakable('s1-h2', 2580, 355, 50, 6),
@@ -126,7 +145,7 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s2-a4', 960, 540, 48),
       heavyBreakable('s2-h1', 1050, 355, 48, 6),
       breakable('s2-b3', 1200, 360, 36, 2),
-      anchor('s2-a5', 1420, 220, 48),
+      habited('s2-a5', 1420, 220, 48, 2, 2100),
       anchor('s2-a6', 1480, 510, 46),
       breakable('s2-b4', 1710, 290, 32, 1),
       breakable('s2-b5', 1740, 430, 34, 2),
@@ -135,7 +154,7 @@ export const STAGES: readonly StageDefinition[] = [
       heavyBreakable('s2-h2', 2140, 355, 52, 6),
       breakable('s2-b6', 2300, 355, 38, 2),
       anchor('s2-a9', 2540, 210, 50),
-      anchor('s2-a10', 2620, 515, 46),
+      habited('s2-a10', 2620, 515, 46, 2, 2100),
       breakable('s2-b7', 2860, 300, 32, 2),
       breakable('s2-b8', 2890, 425, 30, 1),
       anchor('s2-a11', 3140, 200, 46),
@@ -164,7 +183,7 @@ export const STAGES: readonly StageDefinition[] = [
       breakable('s3-b1', 980, 340, 32, 1),
       anchor('s3-a3', 1140, 185, 46),
       breakable('s3-b2', 1360, 390, 34, 2),
-      anchor('s3-a4', 1520, 530, 46),
+      habited('s3-a4', 1520, 530, 46, 2, 2000),
       heavyBreakable('s3-h1', 1690, 360, 50, 6),
       anchor('s3-a5', 1880, 195, 44),
       breakable('s3-b3', 2090, 350, 34, 2),
@@ -174,7 +193,7 @@ export const STAGES: readonly StageDefinition[] = [
       heavyBreakable('s3-h2', 2810, 360, 52, 6),
       anchor('s3-a8', 2980, 525, 48),
       breakable('s3-b5', 3200, 360, 36, 2),
-      anchor('s3-a9', 3380, 195, 44),
+      habited('s3-a9', 3380, 195, 44, 2, 2000),
       anchor('s3-a10', 3720, 515, 46),
       breakable('s3-b6', 3940, 310, 32, 1),
       breakable('s3-b7', 3960, 430, 32, 2),
@@ -240,6 +259,14 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
     }
     if ((ast.kind === 'breakable' || ast.kind === 'heavyBreakable') && ast.hp <= 0) {
       errors.push(`Breakable asteroid ${ast.id} must have positive hp`);
+    }
+    if (ast.kind === 'habited') {
+      if (ast.defenderHp <= 0) {
+        errors.push(`Habited asteroid ${ast.id} must have positive defenderHp`);
+      }
+      if (ast.defenderFireIntervalMs <= 0) {
+        errors.push(`Habited asteroid ${ast.id} must have positive defenderFireIntervalMs`);
+      }
     }
 
     const distToSpawn = distance(stage.robotSpawn, { x: ast.x, y: ast.y });
@@ -368,7 +395,7 @@ function scaleAsteroids(
     }
 
     const anchors = stage.asteroids
-      .filter((a) => a.kind === 'anchor')
+      .filter((a) => a.kind === 'anchor' || a.kind === 'habited')
       .sort((a, b) => a.x - b.x);
     const breakables = stage.asteroids
       .filter((a) => a.kind === 'breakable' || a.kind === 'heavyBreakable')

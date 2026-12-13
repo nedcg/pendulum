@@ -87,10 +87,12 @@ import {
   normalize,
   scale,
   segmentCircleHit,
+  segmentSegmentHit,
   sub,
 } from './math';
 import { buildStageWithDevParams, STAGES } from './stages';
 import {
+  createEnemyId,
   createProjectileId,
   type AsteroidId,
   type AsteroidKind,
@@ -199,6 +201,9 @@ interface AsteroidEntity {
   hp: number;
   readonly body: Matter.Body;
   nudgeVelocity: Vec2;
+  disturbed: boolean;
+  readonly defenderHp: number;
+  readonly defenderFireIntervalMs: number;
 }
 
 interface EnemyEntity {
@@ -225,6 +230,7 @@ interface ProjectileEntity {
   readonly pushMultiplier: number;
   readonly chargeTier: CannonChargeTier;
   remainingMs: number;
+  readonly hitIds: Set<string>;
 }
 
 const HANDS: readonly HookHand[] = ['left', 'right'];
@@ -414,7 +420,7 @@ export class GameWorld {
   getSnapshot(): WorldSnapshot {
     const asteroidSnapshots: AsteroidSnapshot[] = [];
     for (const ast of this.asteroids.values()) {
-      asteroidSnapshots.push({
+      const baseSnapshot: AsteroidSnapshot = {
         id: ast.id,
         kind: ast.kind,
         position: { x: ast.body.position.x, y: ast.body.position.y },
@@ -422,7 +428,12 @@ export class GameWorld {
         radius: ast.radius,
         hp: ast.hp,
         maxHp: ast.maxHp,
-      });
+      };
+      asteroidSnapshots.push(
+        ast.kind === 'habited'
+          ? { ...baseSnapshot, disturbed: ast.disturbed }
+          : baseSnapshot,
+      );
     }
 
     const enemySnapshots: EnemySnapshot[] = [];
@@ -516,7 +527,7 @@ export class GameWorld {
 
     this.asteroids = new Map();
     for (const cfg of stage.asteroids) {
-      const isStatic = cfg.kind === 'anchor';
+      const isStatic = cfg.kind === 'anchor' || cfg.kind === 'habited';
       const density =
         cfg.kind === 'heavyBreakable' ? BREAKABLE_DENSITY * 2.2 : BREAKABLE_DENSITY;
       const body = Matter.Bodies.circle(cfg.x, cfg.y, cfg.radius, {
@@ -527,7 +538,7 @@ export class GameWorld {
         density,
       });
       Matter.Composite.add(this.engine.world, body);
-      const maxHp = cfg.kind === 'anchor' ? 0 : cfg.hp;
+      const maxHp = cfg.kind === 'anchor' || cfg.kind === 'habited' ? 0 : cfg.hp;
       this.asteroids.set(cfg.id, {
         id: cfg.id,
         kind: cfg.kind,
@@ -536,6 +547,9 @@ export class GameWorld {
         hp: maxHp,
         body,
         nudgeVelocity: { x: 0, y: 0 },
+        disturbed: false,
+        defenderHp: cfg.kind === 'habited' ? cfg.defenderHp : 0,
+        defenderFireIntervalMs: cfg.kind === 'habited' ? cfg.defenderFireIntervalMs : 0,
       });
     }
 
@@ -753,6 +767,7 @@ export class GameWorld {
       pushMultiplier: profile.pushMultiplier,
       chargeTier: profile.tier,
       remainingMs: PROJECTILE_LIFETIME_MS,
+      hitIds: new Set<string>(),
     });
 
     this.cannonCooldownMs = CANNON_COOLDOWN_MS;
@@ -767,7 +782,7 @@ export class GameWorld {
   private stepAnchorNudges(dtSec: number): void {
     const decay = Math.exp(-ANCHOR_NUDGE_DAMPING * dtSec);
     for (const ast of this.asteroids.values()) {
-      if (ast.kind !== 'anchor') {
+      if (ast.kind !== 'anchor' && ast.kind !== 'habited') {
         continue;
       }
       if (lengthSq(ast.nudgeVelocity) <= 1e-4) {
@@ -1070,6 +1085,7 @@ export class GameWorld {
             pushMultiplier: 0,
             chargeTier: 'none',
             remainingMs: ENEMY_PROJECTILE_LIFETIME_MS,
+            hitIds: new Set<string>(),
           });
           enemy.fireCooldownMs = enemy.fireIntervalMs;
           events.push({
@@ -1084,45 +1100,132 @@ export class GameWorld {
   }
 
   private stepProjectiles(dtMs: number, dtSec: number, events: WorldEvent[]): void {
+    const stepEnds = this.projectiles.map((proj) =>
+      add(proj.position, scale(proj.velocity, dtSec)),
+    );
+    const cancelled = new Set<ProjectileId>();
+
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      const endP = stepEnds[i];
+      if (!p || !endP || p.owner !== 'player' || cancelled.has(p.id)) {
+        continue;
+      }
+      for (let j = 0; j < this.projectiles.length; j++) {
+        const e = this.projectiles[j];
+        const endE = stepEnds[j];
+        if (!e || !endE || e.owner !== 'enemy' || cancelled.has(e.id)) {
+          continue;
+        }
+        const hit = segmentSegmentHit(
+          p.position,
+          endP,
+          e.position,
+          endE,
+          p.radius + e.radius + 2,
+        );
+        if (hit) {
+          cancelled.add(p.id);
+          cancelled.add(e.id);
+          events.push({
+            kind: 'projectilesCancelled',
+            position: hit.point,
+          });
+          break;
+        }
+      }
+    }
+
     const surviving: ProjectileEntity[] = [];
 
-    for (const proj of this.projectiles) {
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const proj = this.projectiles[i];
+      const end = stepEnds[i];
+      if (!proj || !end || cancelled.has(proj.id)) {
+        continue;
+      }
+
       const start = proj.position;
-      const end = add(start, scale(proj.velocity, dtSec));
       proj.remainingMs -= dtMs;
 
       if (proj.owner === 'player') {
-        const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
-        const enemyHit = this.findEarliestEnemyHit(start, end, proj.radius);
+        if (proj.chargeTier === 'overload') {
+          const stopHit = this.findEarliestSolidAnchorHit(start, end, proj.radius);
+          const stopT = stopHit ? stopHit.t : Infinity;
 
-        if (enemyHit && (!asteroidHit || enemyHit.t < asteroidHit.t)) {
-          const enemy = enemyHit.enemy;
-          enemy.hp -= proj.damage;
-          const remainingHp = Math.max(0, enemy.hp);
-          events.push({
-            kind: 'enemyHit',
-            enemyId: enemy.id,
-            point: enemyHit.point,
-            remainingHp,
-          });
+          type PierceTarget =
+            | {
+                readonly kind: 'asteroid';
+                readonly asteroid: AsteroidEntity;
+                readonly point: Vec2;
+                readonly t: number;
+              }
+            | {
+                readonly kind: 'enemy';
+                readonly enemy: EnemyEntity;
+                readonly point: Vec2;
+                readonly t: number;
+              };
 
-          if (enemy.hp <= 0) {
-            this.enemies.delete(enemy.id);
-            this.score += SCORE_ENEMY;
-            events.push({
-              kind: 'enemyDestroyed',
-              enemyId: enemy.id,
-              position: enemy.position,
-              radius: enemy.radius,
-              scoreAwarded: SCORE_ENEMY,
-            });
+          const piercedTargets: PierceTarget[] = [];
+
+          for (const ast of this.asteroids.values()) {
+            if (ast.kind !== 'breakable' && ast.kind !== 'heavyBreakable') {
+              continue;
+            }
+            if (proj.hitIds.has(ast.id)) {
+              continue;
+            }
+            const hit = segmentCircleHit(start, end, ast.body.position, ast.radius + proj.radius);
+            if (hit && hit.t <= stopT) {
+              piercedTargets.push({ kind: 'asteroid', asteroid: ast, point: hit.point, t: hit.t });
+            }
           }
-          continue;
-        }
 
-        if (asteroidHit) {
-          this.applyPlayerProjectileToAsteroid(proj, asteroidHit.asteroid, asteroidHit.point, events);
-          continue;
+          for (const enemy of this.enemies.values()) {
+            if (proj.hitIds.has(enemy.id)) {
+              continue;
+            }
+            const hit = segmentCircleHit(start, end, enemy.position, enemy.radius + proj.radius);
+            if (hit && hit.t <= stopT) {
+              piercedTargets.push({ kind: 'enemy', enemy, point: hit.point, t: hit.t });
+            }
+          }
+
+          piercedTargets.sort((a, b) => a.t - b.t);
+
+          for (const target of piercedTargets) {
+            if (target.kind === 'asteroid') {
+              proj.hitIds.add(target.asteroid.id);
+              this.applyPlayerProjectileToAsteroid(proj, target.asteroid, target.point, events);
+            } else {
+              proj.hitIds.add(target.enemy.id);
+              this.applyPlayerProjectileToEnemy(proj, target.enemy, target.point, events);
+            }
+          }
+
+          if (stopHit) {
+            this.applyPlayerProjectileToAsteroid(proj, stopHit.asteroid, stopHit.point, events);
+            continue;
+          }
+        } else {
+          const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
+          const enemyHit = this.findEarliestEnemyHit(start, end, proj.radius);
+
+          if (enemyHit && (!asteroidHit || enemyHit.t < asteroidHit.t)) {
+            this.applyPlayerProjectileToEnemy(proj, enemyHit.enemy, enemyHit.point, events);
+            continue;
+          }
+
+          if (asteroidHit) {
+            this.applyPlayerProjectileToAsteroid(
+              proj,
+              asteroidHit.asteroid,
+              asteroidHit.point,
+              events,
+            );
+            continue;
+          }
         }
       } else {
         const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
@@ -1132,6 +1235,32 @@ export class GameWorld {
           this.robotBody.position,
           ROBOT_RADIUS + proj.radius,
         );
+        const chainHit = this.findEarliestHookChainHit(start, end, proj.radius + 3);
+
+        if (
+          chainHit &&
+          (!asteroidHit || chainHit.t < asteroidHit.t) &&
+          (!robotHit || chainHit.t < robotHit.t)
+        ) {
+          this.hooks[chainHit.hand] = {
+            kind: 'retracting',
+            position: chainHit.tip,
+          };
+          if (chainHit.wasAnchored) {
+            this.relaxSiblingHookAfterRelease(chainHit.hand);
+          }
+          events.push({
+            kind: 'hookSevered',
+            hand: chainHit.hand,
+            point: chainHit.point,
+          });
+          events.push({
+            kind: 'hookReleased',
+            hand: chainHit.hand,
+            point: chainHit.tip,
+          });
+          continue;
+        }
 
         if (robotHit && (!asteroidHit || robotHit.t < asteroidHit.t)) {
           this.robotHp = Math.max(0, this.robotHp - proj.damage);
@@ -1172,6 +1301,34 @@ export class GameWorld {
     }
 
     this.projectiles = surviving;
+  }
+
+  private applyPlayerProjectileToEnemy(
+    proj: ProjectileEntity,
+    enemy: EnemyEntity,
+    hitPoint: Vec2,
+    events: WorldEvent[],
+  ): void {
+    enemy.hp -= proj.damage;
+    const remainingHp = Math.max(0, enemy.hp);
+    events.push({
+      kind: 'enemyHit',
+      enemyId: enemy.id,
+      point: hitPoint,
+      remainingHp,
+    });
+
+    if (enemy.hp <= 0) {
+      this.enemies.delete(enemy.id);
+      this.score += SCORE_ENEMY;
+      events.push({
+        kind: 'enemyDestroyed',
+        enemyId: enemy.id,
+        position: enemy.position,
+        radius: enemy.radius,
+        scoreAwarded: SCORE_ENEMY,
+      });
+    }
   }
 
   private applyPlayerProjectileToAsteroid(
@@ -1264,6 +1421,20 @@ export class GameWorld {
         });
         return;
       }
+      case 'habited': {
+        const nudgeSpeed = ANCHOR_HIT_NUDGE_SPEED * proj.pushMultiplier;
+        ast.nudgeVelocity = add(ast.nudgeVelocity, scale(dir, nudgeSpeed));
+        events.push({
+          kind: 'asteroidHit',
+          asteroidId: ast.id,
+          point: hitPoint,
+          remainingHp: ast.hp,
+        });
+        if (!ast.disturbed) {
+          this.disturbHabitedAsteroid(ast, events);
+        }
+        return;
+      }
       default: {
         const _exhaustive: never = ast.kind;
         return _exhaustive;
@@ -1348,6 +1519,103 @@ export class GameWorld {
         taut: false,
       };
     }
+  }
+
+  private disturbHabitedAsteroid(ast: AsteroidEntity, events: WorldEvent[]): void {
+    ast.disturbed = true;
+    const astPos: Vec2 = { x: ast.body.position.x, y: ast.body.position.y };
+    const toRobot = sub(this.robotBody.position, astPos);
+    const dir = lengthSq(toRobot) > 1e-6 ? normalize(toRobot) : { x: -1, y: 0 };
+    const spawnPos = add(astPos, scale(dir, ast.radius + 22));
+    const enemyId = createEnemyId(`${ast.id}-defender`);
+    const fireCooldownMs = Math.min(800, ast.defenderFireIntervalMs * 0.4);
+
+    this.enemies.set(enemyId, {
+      id: enemyId,
+      baseX: spawnPos.x,
+      baseY: spawnPos.y,
+      position: spawnPos,
+      radius: 18,
+      maxHp: ast.defenderHp,
+      hp: ast.defenderHp,
+      fireIntervalMs: ast.defenderFireIntervalMs,
+      fireCooldownMs,
+      aimAngle: Math.atan2(dir.y, dir.x),
+      phaseOffset: this.enemies.size * 1.7,
+    });
+
+    events.push({
+      kind: 'asteroidDisturbed',
+      asteroidId: ast.id,
+      enemyId,
+      position: spawnPos,
+    });
+  }
+
+  private findEarliestSolidAnchorHit(
+    start: Vec2,
+    end: Vec2,
+    extraRadius: number,
+  ): { readonly asteroid: AsteroidEntity; readonly point: Vec2; readonly t: number } | null {
+    let best: { readonly asteroid: AsteroidEntity; readonly point: Vec2; readonly t: number } | null =
+      null;
+
+    for (const ast of this.asteroids.values()) {
+      if (ast.kind !== 'anchor' && ast.kind !== 'habited') {
+        continue;
+      }
+      const hit = segmentCircleHit(start, end, ast.body.position, ast.radius + extraRadius);
+      if (hit && (!best || hit.t < best.t)) {
+        best = { asteroid: ast, point: hit.point, t: hit.t };
+      }
+    }
+
+    return best;
+  }
+
+  private findEarliestHookChainHit(
+    start: Vec2,
+    end: Vec2,
+    tolerance: number,
+  ): {
+    readonly hand: HookHand;
+    readonly tip: Vec2;
+    readonly wasAnchored: boolean;
+    readonly point: Vec2;
+    readonly t: number;
+  } | null {
+    let best: {
+      readonly hand: HookHand;
+      readonly tip: Vec2;
+      readonly wasAnchored: boolean;
+      readonly point: Vec2;
+      readonly t: number;
+    } | null = null;
+
+    for (const hand of HANDS) {
+      const hook = this.hooks[hand];
+      if (hook.kind !== 'anchored' && hook.kind !== 'flying') {
+        continue;
+      }
+      const shoulder = computeShoulderWorldPosition(
+        this.robotBody.position,
+        this.aimAngle,
+        hand,
+      );
+      const tip = hook.kind === 'anchored' ? hook.worldAnchor : hook.position;
+      const hit = segmentSegmentHit(start, end, shoulder, tip, tolerance);
+      if (hit && (!best || hit.t < best.t)) {
+        best = {
+          hand,
+          tip,
+          wasAnchored: hook.kind === 'anchored',
+          point: hit.point,
+          t: hit.t,
+        };
+      }
+    }
+
+    return best;
   }
 
   private findEarliestAsteroidHit(

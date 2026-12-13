@@ -323,6 +323,10 @@ export class PlayScene extends Phaser.Scene {
         this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 7.0));
       } else if (event.kind === 'robotDamaged') {
         this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 7.5));
+      } else if (event.kind === 'hookSevered') {
+        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 5.5));
+      } else if (event.kind === 'asteroidDisturbed') {
+        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 5.0));
       } else if (event.kind === 'robotDied') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 8.5));
       } else if (event.kind === 'propulsionStarted') {
