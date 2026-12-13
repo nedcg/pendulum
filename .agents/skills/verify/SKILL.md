@@ -51,17 +51,20 @@ Always pass `--session pendulum-<run-id>` to every `agent-browser` call. Because
 
 Core real-user controls (`src/phaser/scenes/PlayScene.ts`):
 - **Aim pointer:** `agent-browser --session pendulum-<run-id> mouse move <x> <y>`
-- **Left harpoon hook (LMB or Q):**
-  - Keyboard: `agent-browser --session pendulum-<run-id> press q`
-  - Mouse: `agent-browser --session pendulum-<run-id> mouse down left && agent-browser --session pendulum-<run-id> mouse up left`
-- **Right harpoon hook (RMB or E):**
-  - Keyboard: `agent-browser --session pendulum-<run-id> press e`
-  - Mouse: `agent-browser --session pendulum-<run-id> mouse down right && agent-browser --session pendulum-<run-id> mouse up right`
-- **Fire cannon / confirm retry or next stage:** `agent-browser --session pendulum-<run-id> press Space`
+- **Left harpoon hook (LMB or Q, hold to reel in):**
+  - Tap: `agent-browser --session pendulum-<run-id> mouse down left && agent-browser --session pendulum-<run-id> mouse up left` (or `press q`)
+  - Hold to reel: `agent-browser --session pendulum-<run-id> mouse down left`, wait while reeling (`L [Q/LMB] REELING`), then `agent-browser --session pendulum-<run-id> mouse up left`
+- **Right harpoon hook (RMB or E, hold to reel in):**
+  - Tap: `agent-browser --session pendulum-<run-id> mouse down right && agent-browser --session pendulum-<run-id> mouse up right` (or `press e`)
+  - Hold to reel: `agent-browser --session pendulum-<run-id> mouse down right`, wait while reeling (`R [E/RMB] REELING`), then `agent-browser --session pendulum-<run-id> mouse up right`
+- **Fire / charge cannon (SPACE, hold to charge, dual-hook overload at 1250 ms) / confirm retry or next stage:**
+  - Tap: `agent-browser --session pendulum-<run-id> press Space`
+  - Hold to charge or overload: dispatch `KeyboardEvent('keydown', { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true })`, wait (`650 ms` charged / `1250 ms` dual-hook overload), then dispatch matching `keyup` (avoid `agent-browser keydown` on macOS, which sends `keyCode: 0` or spurious repeats)
 - **Confirm retry or next stage (no cannon fire):** `agent-browser --session pendulum-<run-id> press Enter`
 - **Restart current stage:** `agent-browser --session pendulum-<run-id> press r`
 - **Switch stage (1=Drift Yard, 2=Debris Chokepoint, 3=Slingshot Run):** `agent-browser --session pendulum-<run-id> press 1` (or `2`, `3`)
 - **Toggle SFX mute:** `agent-browser --session pendulum-<run-id> press m`
+- **Toggle Dev Panel (`DEV` button, `` ` ``, or `F2`):** `agent-browser --session pendulum-<run-id> click "#dev-panel-toggle"`
 - **Let physics/render advance:** `agent-browser --session pendulum-<run-id> wait <ms>`
 - **Check runtime errors/console:** `agent-browser --session pendulum-<run-id> errors` and `agent-browser --session pendulum-<run-id> console`
 

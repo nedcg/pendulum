@@ -41,5 +41,6 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Boot and ready overlay](./boot-and-ready-overlay.md) covers initial load, canvas mount, HUD bar, and dismissing the ready card on first action.
 - [Harpoons and swinging](./harpoons-and-swinging.md) covers aiming, launching, anchoring, and retracting the left and right harpoon hooks via keyboard and mouse.
 - [Cannon recoil and breakables](./cannon-recoil-and-breakables.md) covers firing the recoil cannon, observing the reload HUD indicator, propelling the robot, and hitting breakable asteroids.
-- [Stage navigation and controls](./stage-navigation-and-controls.md) covers switching stages `1`-`3`, restarting a stage with `R`, and toggling SFX mute with `M`.
+- [Stage navigation and controls](./stage-navigation-and-controls.md) covers switching stages `1`-`3`, restarting a stage with `R`, toggling SFX mute with `M`, and toggling the Dev Panel.
 - [Hazards and retry](./hazards-and-retry.md) covers boundary death (`SIGNAL LOST` overlay) and retrying via `R`, `Space`, or `Enter`.
+- [Dev panel](./dev-panel.md) covers toggling `#dev-panel`, adjusting Asteroid Density, Extra OOB Margin, and Scroll Speed Scale live, and resetting defaults.

@@ -1,18 +1,20 @@
 # Stage navigation and controls
 
-Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, restart the current stage at any time with `R`, and toggle procedural Web Audio sound effects with `M`.
+Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, restart the current stage at any time with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`.
 
 ## Sub-features
 
 - `stage-select-1-2-3` switches immediately to Stage 1 (`Drift Yard`), Stage 2 (`Debris Chokepoint`), or Stage 3 (`Slingshot Run`) in the `ready` state.
 - `stage-restart` resets the active stage back to its `ready` overlay and spawn position via `R`.
 - `audio-mute-toggle` switches the HUD between `SFX ON [M]` and `SFX OFF [M]` via `M`.
+- `dev-panel-shortcut` toggles `#dev-panel` visibility via `` ` ``, `F2`, or `#dev-panel-toggle`.
 
 ## How to get to it (user POV)
 
 - Press `1`, `2`, or `3` at any time to load that stage.
 - Press `R` at any time to restart the current stage.
 - Press `M` at any time to mute or unmute sound effects.
+- Press `` ` `` or `F2`, or click the top-right `DEV` button, to toggle the Development Panel.
 
 ## Driving it with agent-browser
 
@@ -30,5 +32,5 @@ Preconditions:
 
 ## Gotchas
 
-- Mute state persists across stage switches (`1`/`2`/`3`) and restarts (`R`); toggle `M` back on before leaving the session if subsequent checks expect `SFX ON [M]`.
+- Mute state and Dev Panel parameters persist across stage switches (`1`/`2`/`3`) and restarts (`R`); restore `SFX ON [M]` and default dev params before leaving the session if subsequent checks assume defaults.
 - Pressing `R` resets the current stage index, not Stage 1.
