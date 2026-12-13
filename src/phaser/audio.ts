@@ -55,10 +55,29 @@ export class GameAudio {
           this.playCannonFired(ctx, event.chargeTier);
           break;
         case 'asteroidHit':
-          this.playAsteroidHit(ctx);
+          if (event.deflected) {
+            this.playRicochet(ctx);
+          } else {
+            this.playAsteroidHit(ctx);
+          }
           break;
         case 'asteroidShattered':
           this.playAsteroidShattered(ctx);
+          break;
+        case 'enemyFired':
+          this.playEnemyFired(ctx);
+          break;
+        case 'enemyHit':
+          this.playEnemyHit(ctx);
+          break;
+        case 'enemyDestroyed':
+          this.playEnemyDestroyed(ctx);
+          break;
+        case 'robotDamaged':
+          this.playRobotDamaged(ctx);
+          break;
+        case 'robotHealed':
+          this.playRobotHealed(ctx);
           break;
         case 'stageCleared':
           this.playStageCleared(ctx);
@@ -316,6 +335,134 @@ export class GameAudio {
       startFreq: 2200,
       endFreq: 1100,
     });
+  }
+
+  private playRicochet(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1650, now);
+    osc.frequency.exponentialRampToValueAtTime(820, now + 0.11);
+
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  private playEnemyFired(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(820, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.12);
+
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  private playEnemyHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(150, now + 0.08);
+
+    gain.gain.setValueAtTime(0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
+  private playEnemyDestroyed(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.22,
+      peakGain: 0.18,
+      filterType: 'lowpass',
+      startFreq: 1300,
+      endFreq: 160,
+    });
+  }
+
+  private playRobotDamaged(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(130, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.11,
+      peakGain: 0.14,
+      filterType: 'bandpass',
+      startFreq: 480,
+      endFreq: 140,
+    });
+  }
+
+  private playRobotHealed(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const notes: readonly number[] = [587.33, 880];
+    for (let i = 0; i < notes.length; i++) {
+      const freq = notes[i];
+      if (freq === undefined) {
+        continue;
+      }
+      const start = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.08, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.22);
+    }
   }
 
   private playStageCleared(ctx: AudioContext): void {

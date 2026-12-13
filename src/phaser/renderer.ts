@@ -10,6 +10,7 @@ import type {
   AsteroidSnapshot,
   CannonChargeTier,
   DeathBoundary,
+  EnemySnapshot,
   HookHand,
   HookState,
   ProjectileSnapshot,
@@ -29,6 +30,14 @@ const COLOR_BREAKABLE_FILL = 0x451a03;
 const COLOR_BREAKABLE_INNER = 0x7c2d12;
 const COLOR_BREAKABLE_RIM = 0xd97706;
 const COLOR_BREAKABLE_CRACK = 0xfbbf24;
+const COLOR_HEAVY_FILL = 0x2e1065;
+const COLOR_HEAVY_INNER = 0x4c1d95;
+const COLOR_HEAVY_RIM = 0xd946ef;
+const COLOR_HEAVY_SEAM = 0xf0abfc;
+const COLOR_ENEMY_FILL = 0x450a0a;
+const COLOR_ENEMY_INNER = 0x7f1d1d;
+const COLOR_ENEMY_RIM = 0xef4444;
+const COLOR_HEAL = 0x4ade80;
 const COLOR_HAZARD = 0xef4444;
 const COLOR_PORTAL_OUTER = 0x22d3ee;
 const COLOR_PORTAL_INNER = 0xa7f3d0;
@@ -161,10 +170,60 @@ export class WorldRenderer {
           this.spawnCannonBurst(event.origin, event.direction, event.chargeTier);
           break;
         case 'asteroidHit':
-          this.spawnRadialSparks(event.point, 0xfbbf24, 9, 190, 0.25);
+          if (event.deflected) {
+            this.spawnRadialSparks(event.point, 0xe2e8f0, 8, 210, 0.22);
+            this.spawnRadialSparks(event.point, COLOR_HEAVY_SEAM, 5, 160, 0.2);
+            this.particles.push({
+              kind: 'ring',
+              x: event.point.x,
+              y: event.point.y,
+              startRadius: 3,
+              endRadius: 22,
+              color: 0xe2e8f0,
+              age: 0,
+              maxAge: 0.18,
+            });
+          } else {
+            this.spawnRadialSparks(event.point, 0xfbbf24, 9, 190, 0.25);
+          }
           break;
         case 'asteroidShattered':
-          this.spawnShatterShards(event.position, event.radius);
+          this.spawnShatterShards(event.position, event.radius, event.asteroidKind);
+          break;
+        case 'enemyFired':
+          this.spawnSparks(event.origin, event.direction, 0xf97316, 5, 130, 0.16);
+          break;
+        case 'enemyHit':
+          this.spawnRadialSparks(event.point, 0xf87171, 10, 200, 0.24);
+          break;
+        case 'enemyDestroyed':
+          this.spawnEnemyExplosion(event.position, event.radius);
+          break;
+        case 'robotDamaged':
+          this.spawnRadialSparks(event.point, COLOR_HAZARD, 12, 220, 0.3);
+          this.particles.push({
+            kind: 'ring',
+            x: event.point.x,
+            y: event.point.y,
+            startRadius: 4,
+            endRadius: 30,
+            color: COLOR_HAZARD,
+            age: 0,
+            maxAge: 0.24,
+          });
+          break;
+        case 'robotHealed':
+          this.spawnRadialSparks(event.position, COLOR_HEAL, 10, 140, 0.4);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 12,
+            endRadius: 42,
+            color: COLOR_HEAL,
+            age: 0,
+            maxAge: 0.35,
+          });
           break;
         case 'robotDied':
           this.spawnRadialSparks(event.position, COLOR_HAZARD, 18, 240, 0.55);
@@ -236,7 +295,11 @@ export class WorldRenderer {
     this.drawFinishPortal(g, snapshot.finishPortal, timeMs);
 
     for (const asteroid of snapshot.asteroids) {
-      this.drawAsteroid(g, asteroid);
+      this.drawAsteroid(g, asteroid, timeMs);
+    }
+
+    for (const enemy of snapshot.enemies) {
+      this.drawEnemy(g, enemy, timeMs);
     }
 
     this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left, timeMs);
@@ -352,7 +415,11 @@ export class WorldRenderer {
     return shape;
   }
 
-  private drawAsteroid(g: Phaser.GameObjects.Graphics, asteroid: AsteroidSnapshot): void {
+  private drawAsteroid(
+    g: Phaser.GameObjects.Graphics,
+    asteroid: AsteroidSnapshot,
+    timeMs: number,
+  ): void {
     const shape = this.getAsteroidShape(asteroid.id);
     const outerPoints: Phaser.Math.Vector2[] = [];
     const innerPoints: Phaser.Math.Vector2[] = [];
@@ -375,49 +442,184 @@ export class WorldRenderer {
       );
     }
 
-    if (asteroid.kind === 'anchor') {
-      g.fillStyle(COLOR_ANCHOR_FILL, 1);
-      g.fillPoints(outerPoints, true, true);
+    switch (asteroid.kind) {
+      case 'anchor': {
+        g.fillStyle(COLOR_ANCHOR_FILL, 1);
+        g.fillPoints(outerPoints, true, true);
 
-      g.fillStyle(COLOR_ANCHOR_INNER, 0.72);
-      g.fillPoints(innerPoints, true, true);
+        g.fillStyle(COLOR_ANCHOR_INNER, 0.72);
+        g.fillPoints(innerPoints, true, true);
 
-      g.lineStyle(2.2, COLOR_ANCHOR_RIM, 0.95);
-      g.strokePoints(outerPoints, true, true);
+        g.lineStyle(2.2, COLOR_ANCHOR_RIM, 0.95);
+        g.strokePoints(outerPoints, true, true);
 
-      const coreRadius = Math.max(8, Math.min(20, asteroid.radius * 0.34));
-      g.lineStyle(2.5, COLOR_LEFT_HOOK, 0.55);
-      g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
-      g.lineStyle(1.2, 0xe0f2fe, 0.85);
-      g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.52);
-    } else {
-      g.fillStyle(COLOR_BREAKABLE_FILL, 1);
-      g.fillPoints(outerPoints, true, true);
-
-      g.fillStyle(COLOR_BREAKABLE_INNER, 0.78);
-      g.fillPoints(innerPoints, true, true);
-
-      g.lineStyle(2.2, COLOR_BREAKABLE_RIM, 0.95);
-      g.strokePoints(outerPoints, true, true);
-
-      const damaged = asteroid.maxHp > 0 && asteroid.hp < asteroid.maxHp;
-      const crackAlpha = damaged ? 0.95 : 0.32;
-      const crackWidth = damaged ? 2.4 : 1.2;
-      g.lineStyle(crackWidth, damaged ? COLOR_BREAKABLE_CRACK : 0xf97316, crackAlpha);
-
-      const cosA = Math.cos(asteroid.angle);
-      const sinA = Math.sin(asteroid.angle);
-      for (const [p0, p1] of shape.cracks) {
-        const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
-        const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
-        const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
-        const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
-        g.lineBetween(x0, y0, x1, y1);
+        const coreRadius = Math.max(8, Math.min(20, asteroid.radius * 0.34));
+        g.lineStyle(2.5, COLOR_LEFT_HOOK, 0.55);
+        g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius);
+        g.lineStyle(1.2, 0xe0f2fe, 0.85);
+        g.strokeCircle(asteroid.position.x, asteroid.position.y, coreRadius * 0.52);
+        return;
       }
+      case 'heavyBreakable': {
+        const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.006);
 
-      if (damaged) {
-        g.fillStyle(0xfbbf24, 0.45);
-        g.fillCircle(asteroid.position.x, asteroid.position.y, asteroid.radius * 0.22);
+        g.fillStyle(COLOR_HEAVY_FILL, 1);
+        g.fillPoints(outerPoints, true, true);
+
+        g.fillStyle(COLOR_HEAVY_INNER, 0.82);
+        g.fillPoints(innerPoints, true, true);
+
+        g.lineStyle(3, COLOR_HEAVY_RIM, 0.95);
+        g.strokePoints(outerPoints, true, true);
+
+        g.lineStyle(2.2, COLOR_HEAVY_SEAM, 0.72 + 0.25 * pulse);
+        const cosA = Math.cos(asteroid.angle);
+        const sinA = Math.sin(asteroid.angle);
+        for (const [p0, p1] of shape.cracks) {
+          const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
+          const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
+          const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
+          const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
+          g.lineBetween(x0, y0, x1, y1);
+        }
+
+        const crestRadius = Math.max(11, asteroid.radius * 0.34);
+        g.lineStyle(2.2, 0xe879f9, 0.65 * pulse);
+        g.strokeCircle(asteroid.position.x, asteroid.position.y, crestRadius + pulse * 2.5);
+        g.lineStyle(1.8, 0x22d3ee, 0.8 * pulse);
+        g.strokeCircle(asteroid.position.x, asteroid.position.y, crestRadius * 0.6);
+        g.fillStyle(0xf0abfc, 0.32 * pulse);
+        g.fillCircle(asteroid.position.x, asteroid.position.y, crestRadius * 0.42);
+        return;
+      }
+      case 'breakable': {
+        g.fillStyle(COLOR_BREAKABLE_FILL, 1);
+        g.fillPoints(outerPoints, true, true);
+
+        g.fillStyle(COLOR_BREAKABLE_INNER, 0.78);
+        g.fillPoints(innerPoints, true, true);
+
+        g.lineStyle(2.2, COLOR_BREAKABLE_RIM, 0.95);
+        g.strokePoints(outerPoints, true, true);
+
+        const damaged = asteroid.maxHp > 0 && asteroid.hp < asteroid.maxHp;
+        const crackAlpha = damaged ? 0.95 : 0.32;
+        const crackWidth = damaged ? 2.4 : 1.2;
+        g.lineStyle(crackWidth, damaged ? COLOR_BREAKABLE_CRACK : 0xf97316, crackAlpha);
+
+        const cosA = Math.cos(asteroid.angle);
+        const sinA = Math.sin(asteroid.angle);
+        for (const [p0, p1] of shape.cracks) {
+          const x0 = asteroid.position.x + (p0.x * cosA - p0.y * sinA) * asteroid.radius;
+          const y0 = asteroid.position.y + (p0.x * sinA + p0.y * cosA) * asteroid.radius;
+          const x1 = asteroid.position.x + (p1.x * cosA - p1.y * sinA) * asteroid.radius;
+          const y1 = asteroid.position.y + (p1.x * sinA + p1.y * cosA) * asteroid.radius;
+          g.lineBetween(x0, y0, x1, y1);
+        }
+
+        if (damaged) {
+          g.fillStyle(0xfbbf24, 0.45);
+          g.fillCircle(asteroid.position.x, asteroid.position.y, asteroid.radius * 0.22);
+        }
+        return;
+      }
+      default: {
+        const _exhaustive: never = asteroid.kind;
+        return _exhaustive;
+      }
+    }
+  }
+
+  private drawEnemy(
+    g: Phaser.GameObjects.Graphics,
+    enemy: EnemySnapshot,
+    timeMs: number,
+  ): void {
+    const { x, y } = enemy.position;
+    const r = enemy.radius;
+    const charge = Phaser.Math.Clamp(enemy.fireChargeRatio, 0, 1);
+    const pulse = 0.7 + 0.3 * Math.sin(timeMs * 0.02);
+
+    if (charge > 0.15) {
+      g.lineStyle(2.2, 0xf97316, 0.25 + charge * 0.65);
+      g.beginPath();
+      g.arc(x, y, r + 6, -Math.PI / 2, -Math.PI / 2 + charge * Phaser.Math.TAU, false);
+      g.strokePath();
+    }
+
+    const sides = 6;
+    const hullPoints: Phaser.Math.Vector2[] = [];
+    const innerPoints: Phaser.Math.Vector2[] = [];
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Phaser.Math.TAU + Math.PI / 6;
+      const rr = i % 2 === 0 ? r * 1.08 : r * 0.88;
+      hullPoints.push(new Phaser.Math.Vector2(x + Math.cos(a) * rr, y + Math.sin(a) * rr));
+      innerPoints.push(
+        new Phaser.Math.Vector2(x + Math.cos(a) * rr * 0.58, y + Math.sin(a) * rr * 0.58),
+      );
+    }
+
+    g.fillStyle(COLOR_ENEMY_FILL, 1);
+    g.fillPoints(hullPoints, true, true);
+    g.fillStyle(COLOR_ENEMY_INNER, 0.85);
+    g.fillPoints(innerPoints, true, true);
+    g.lineStyle(2.2, COLOR_ENEMY_RIM, 0.95);
+    g.strokePoints(hullPoints, true, true);
+
+    const cosA = Math.cos(enemy.aimAngle);
+    const sinA = Math.sin(enemy.aimAngle);
+    const perpX = -sinA;
+    const perpY = cosA;
+    const barrelStart = r * 0.3;
+    const barrelEnd = r + 8;
+    const halfW = 3.6;
+
+    const barrelPts = [
+      new Phaser.Math.Vector2(
+        x + cosA * barrelStart + perpX * halfW,
+        y + sinA * barrelStart + perpY * halfW,
+      ),
+      new Phaser.Math.Vector2(
+        x + cosA * barrelEnd + perpX * (halfW * 0.72),
+        y + sinA * barrelEnd + perpY * (halfW * 0.72),
+      ),
+      new Phaser.Math.Vector2(
+        x + cosA * barrelEnd - perpX * (halfW * 0.72),
+        y + sinA * barrelEnd - perpY * (halfW * 0.72),
+      ),
+      new Phaser.Math.Vector2(
+        x + cosA * barrelStart - perpX * halfW,
+        y + sinA * barrelStart - perpY * halfW,
+      ),
+    ];
+
+    g.fillStyle(0x991b1b, 1);
+    g.fillPoints(barrelPts, true, true);
+    g.lineStyle(1.3, 0xfca5a5, 0.92);
+    g.strokePoints(barrelPts, true, true);
+
+    g.fillStyle(charge > 0.75 ? 0xfef08a : 0xef4444, 0.9 * pulse);
+    g.fillCircle(x, y, 4.5);
+
+    if (charge > 0.55) {
+      const muzzleX = x + cosA * barrelEnd;
+      const muzzleY = y + sinA * barrelEnd;
+      g.fillStyle(0xf97316, 0.45 * charge * pulse);
+      g.fillCircle(muzzleX, muzzleY, 4 + charge * 4);
+      g.fillStyle(0xfef2f2, 0.9);
+      g.fillCircle(muzzleX, muzzleY, 2.2);
+    }
+
+    if (enemy.maxHp > 1 && enemy.hp < enemy.maxHp) {
+      const pipSize = 5;
+      const pipGap = 3;
+      const totalW = enemy.maxHp * pipSize + (enemy.maxHp - 1) * pipGap;
+      const startX = x - totalW / 2;
+      const pipY = y - r - 12;
+      for (let i = 0; i < enemy.maxHp; i++) {
+        const px = startX + i * (pipSize + pipGap);
+        g.fillStyle(i < enemy.hp ? COLOR_ENEMY_RIM : 0x1e293b, 0.95);
+        g.fillRect(px, pipY, pipSize, 4);
       }
     }
   }
@@ -778,6 +980,36 @@ export class WorldRenderer {
 
   private drawProjectile(g: Phaser.GameObjects.Graphics, proj: ProjectileSnapshot): void {
     const speed = Math.hypot(proj.velocity.x, proj.velocity.y);
+
+    if (proj.owner === 'enemy') {
+      if (speed > 1) {
+        const ux = proj.velocity.x / speed;
+        const uy = proj.velocity.y / speed;
+        g.lineStyle(proj.radius * 1.6, 0xef4444, 0.45);
+        g.lineBetween(
+          proj.position.x - ux * 24,
+          proj.position.y - uy * 24,
+          proj.position.x,
+          proj.position.y,
+        );
+        g.lineStyle(proj.radius * 0.85, 0xf97316, 0.9);
+        g.lineBetween(
+          proj.position.x - ux * 12,
+          proj.position.y - uy * 12,
+          proj.position.x,
+          proj.position.y,
+        );
+      }
+
+      g.fillStyle(0xef4444, 0.4);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 1.9);
+      g.fillStyle(0xf87171, 0.95);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius);
+      g.fillStyle(0xfef2f2, 1);
+      g.fillCircle(proj.position.x, proj.position.y, proj.radius * 0.5);
+      return;
+    }
+
     const tier = proj.chargeTier;
 
     if (tier === 'overload') {
@@ -1229,11 +1461,21 @@ export class WorldRenderer {
     this.spawnSparks(origin, opposite, 0x38bdf8, Math.round(5 * scale), 140 * scale, 0.24);
   }
 
-  private spawnShatterShards(origin: Vec2, radius: number): void {
-    const shardCount = Math.max(7, Math.min(14, Math.round(radius * 0.32)));
+  private spawnShatterShards(
+    origin: Vec2,
+    radius: number,
+    asteroidKind: 'breakable' | 'heavyBreakable',
+  ): void {
+    const isHeavy = asteroidKind === 'heavyBreakable';
+    const shardColor = isHeavy ? COLOR_HEAVY_INNER : COLOR_BREAKABLE_INNER;
+    const rimColor = isHeavy ? COLOR_HEAVY_SEAM : COLOR_BREAKABLE_CRACK;
+    const sparkColor = isHeavy ? COLOR_HEAVY_RIM : 0xfbbf24;
+    const ringColor = isHeavy ? 0xe879f9 : 0xf97316;
+
+    const shardCount = Math.max(7, Math.min(18, Math.round(radius * (isHeavy ? 0.38 : 0.32))));
     for (let i = 0; i < shardCount; i++) {
       const angle = (i / shardCount) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.4;
-      const speed = 70 + Math.random() * 190;
+      const speed = 70 + Math.random() * (isHeavy ? 230 : 190);
       this.particles.push({
         kind: 'shard',
         x: origin.x + Math.cos(angle) * (radius * 0.3),
@@ -1242,23 +1484,57 @@ export class WorldRenderer {
         vy: Math.sin(angle) * speed,
         angle: Math.random() * Phaser.Math.TAU,
         spin: (Math.random() - 0.5) * 9,
-        size: 5 + Math.random() * 7,
-        color: COLOR_BREAKABLE_INNER,
-        rimColor: COLOR_BREAKABLE_CRACK,
+        size: 5 + Math.random() * (isHeavy ? 9 : 7),
+        color: shardColor,
+        rimColor,
         age: 0,
         maxAge: 0.55 + Math.random() * 0.35,
       });
     }
-    this.spawnRadialSparks(origin, 0xfbbf24, 14, 240, 0.35);
+    this.spawnRadialSparks(origin, sparkColor, isHeavy ? 20 : 14, isHeavy ? 280 : 240, 0.38);
     this.particles.push({
       kind: 'ring',
       x: origin.x,
       y: origin.y,
       startRadius: radius * 0.4,
-      endRadius: radius * 1.9,
-      color: 0xf97316,
+      endRadius: radius * (isHeavy ? 2.3 : 1.9),
+      color: ringColor,
       age: 0,
-      maxAge: 0.32,
+      maxAge: isHeavy ? 0.4 : 0.32,
+    });
+  }
+
+  private spawnEnemyExplosion(origin: Vec2, radius: number): void {
+    const shardCount = 9;
+    for (let i = 0; i < shardCount; i++) {
+      const angle = (i / shardCount) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.4;
+      const speed = 90 + Math.random() * 190;
+      this.particles.push({
+        kind: 'shard',
+        x: origin.x,
+        y: origin.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 11,
+        size: 4 + Math.random() * 5,
+        color: COLOR_ENEMY_INNER,
+        rimColor: 0xf97316,
+        age: 0,
+        maxAge: 0.45 + Math.random() * 0.25,
+      });
+    }
+    this.spawnRadialSparks(origin, 0xf97316, 16, 250, 0.38);
+    this.spawnRadialSparks(origin, 0xfef08a, 8, 170, 0.28);
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: radius * 0.5,
+      endRadius: radius * 3.1,
+      color: COLOR_ENEMY_RIM,
+      age: 0,
+      maxAge: 0.34,
     });
   }
 }

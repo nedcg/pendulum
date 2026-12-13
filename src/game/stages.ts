@@ -7,8 +7,10 @@ import {
 import { distance } from './math';
 import {
   createAsteroidId,
+  createEnemyId,
   type AsteroidConfig,
   type DevParams,
+  type EnemyConfig,
   type StageDefinition,
 } from './types';
 
@@ -39,6 +41,41 @@ function breakable(
   };
 }
 
+function heavyBreakable(
+  id: string,
+  x: number,
+  y: number,
+  radius: number,
+  hp: number,
+): AsteroidConfig {
+  return {
+    id: createAsteroidId(id),
+    kind: 'heavyBreakable',
+    x,
+    y,
+    radius,
+    hp,
+  };
+}
+
+function enemy(
+  id: string,
+  x: number,
+  y: number,
+  radius: number,
+  hp: number,
+  fireIntervalMs: number,
+): EnemyConfig {
+  return {
+    id: createEnemyId(id),
+    x,
+    y,
+    radius,
+    hp,
+    fireIntervalMs,
+  };
+}
+
 export const STAGES: readonly StageDefinition[] = [
   {
     id: 'stage-1-drift-yard',
@@ -55,16 +92,22 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s1-a4', 1020, 510, 46),
       breakable('s1-b2', 1180, 310, 28, 1),
       anchor('s1-a5', 1340, 220, 50),
+      heavyBreakable('s1-h1', 1450, 355, 48, 6),
       anchor('s1-a6', 1560, 500, 44),
       breakable('s1-b3', 1730, 360, 32, 1),
       anchor('s1-a7', 1900, 200, 46),
       anchor('s1-a8', 2140, 520, 48),
       breakable('s1-b4', 2290, 340, 30, 1),
       anchor('s1-a9', 2460, 210, 46),
+      heavyBreakable('s1-h2', 2580, 355, 50, 6),
       anchor('s1-a10', 2700, 500, 46),
       breakable('s1-b5', 2860, 360, 30, 1),
       anchor('s1-a11', 3020, 230, 44),
       anchor('s1-a12', 3180, 500, 42),
+    ],
+    enemies: [
+      enemy('s1-e1', 1080, 210, 18, 2, 2500),
+      enemy('s1-e2', 2160, 215, 18, 2, 2400),
     ],
   },
   {
@@ -81,6 +124,7 @@ export const STAGES: readonly StageDefinition[] = [
       breakable('s2-b2', 690, 420, 30, 1),
       anchor('s2-a3', 900, 190, 50),
       anchor('s2-a4', 960, 540, 48),
+      heavyBreakable('s2-h1', 1050, 355, 48, 6),
       breakable('s2-b3', 1200, 360, 36, 2),
       anchor('s2-a5', 1420, 220, 48),
       anchor('s2-a6', 1480, 510, 46),
@@ -88,6 +132,7 @@ export const STAGES: readonly StageDefinition[] = [
       breakable('s2-b5', 1740, 430, 34, 2),
       anchor('s2-a7', 1980, 180, 46),
       anchor('s2-a8', 2060, 530, 48),
+      heavyBreakable('s2-h2', 2140, 355, 52, 6),
       breakable('s2-b6', 2300, 355, 38, 2),
       anchor('s2-a9', 2540, 210, 50),
       anchor('s2-a10', 2620, 515, 46),
@@ -95,9 +140,15 @@ export const STAGES: readonly StageDefinition[] = [
       breakable('s2-b8', 2890, 425, 30, 1),
       anchor('s2-a11', 3140, 200, 46),
       anchor('s2-a12', 3240, 520, 48),
+      heavyBreakable('s2-h3', 3320, 355, 50, 6),
       breakable('s2-b9', 3500, 360, 36, 2),
       anchor('s2-a13', 3760, 220, 46),
       anchor('s2-a14', 3900, 510, 44),
+    ],
+    enemies: [
+      enemy('s2-e1', 1230, 190, 18, 2, 2400),
+      enemy('s2-e2', 2380, 525, 18, 2, 2300),
+      enemy('s2-e3', 3620, 210, 18, 2, 2250),
     ],
   },
   {
@@ -114,11 +165,13 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s3-a3', 1140, 185, 46),
       breakable('s3-b2', 1360, 390, 34, 2),
       anchor('s3-a4', 1520, 530, 46),
+      heavyBreakable('s3-h1', 1690, 360, 50, 6),
       anchor('s3-a5', 1880, 195, 44),
       breakable('s3-b3', 2090, 350, 34, 2),
       anchor('s3-a6', 2260, 520, 46),
       breakable('s3-b4', 2480, 280, 30, 1),
       anchor('s3-a7', 2640, 190, 44),
+      heavyBreakable('s3-h2', 2810, 360, 52, 6),
       anchor('s3-a8', 2980, 525, 48),
       breakable('s3-b5', 3200, 360, 36, 2),
       anchor('s3-a9', 3380, 195, 44),
@@ -126,8 +179,15 @@ export const STAGES: readonly StageDefinition[] = [
       breakable('s3-b6', 3940, 310, 32, 1),
       breakable('s3-b7', 3960, 430, 32, 2),
       anchor('s3-a11', 4160, 205, 46),
+      heavyBreakable('s3-h3', 4320, 355, 54, 6),
       anchor('s3-a12', 4500, 510, 46),
       anchor('s3-a13', 4740, 230, 42),
+    ],
+    enemies: [
+      enemy('s3-e1', 860, 220, 18, 2, 2400),
+      enemy('s3-e2', 1940, 515, 18, 2, 2300),
+      enemy('s3-e3', 3180, 200, 18, 2, 2250),
+      enemy('s3-e4', 4420, 195, 18, 2, 2200),
     ],
   },
 ];
@@ -184,7 +244,7 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
     if (ast.radius <= 0) {
       errors.push(`Asteroid ${ast.id} must have positive radius`);
     }
-    if (ast.kind === 'breakable' && ast.hp <= 0) {
+    if ((ast.kind === 'breakable' || ast.kind === 'heavyBreakable') && ast.hp <= 0) {
       errors.push(`Breakable asteroid ${ast.id} must have positive hp`);
     }
 
@@ -209,6 +269,51 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
       const centerDist = distance({ x: ast.x, y: ast.y }, { x: other.x, y: other.y });
       if (centerDist < ast.radius + other.radius) {
         errors.push(`Asteroids ${ast.id} and ${other.id} overlap`);
+      }
+    }
+  }
+
+  const seenEnemyIds = new Set<string>();
+  for (let i = 0; i < stage.enemies.length; i++) {
+    const enemyCfg = stage.enemies[i];
+    if (!enemyCfg) continue;
+
+    if (seenEnemyIds.has(enemyCfg.id)) {
+      errors.push(`Duplicate enemy id: ${enemyCfg.id}`);
+    }
+    seenEnemyIds.add(enemyCfg.id);
+
+    if (enemyCfg.radius <= 0) {
+      errors.push(`Enemy ${enemyCfg.id} must have positive radius`);
+    }
+    if (enemyCfg.hp <= 0) {
+      errors.push(`Enemy ${enemyCfg.id} must have positive hp`);
+    }
+    if (enemyCfg.fireIntervalMs <= 0) {
+      errors.push(`Enemy ${enemyCfg.id} must have positive fireIntervalMs`);
+    }
+
+    const distToSpawn = distance(stage.robotSpawn, { x: enemyCfg.x, y: enemyCfg.y });
+    const minSpawnDist = ROBOT_RADIUS + enemyCfg.radius + STAGE_SPAWN_CLEARANCE;
+    if (distToSpawn < minSpawnDist) {
+      errors.push(
+        `Enemy ${enemyCfg.id} is too close to robot spawn (${distToSpawn.toFixed(1)} < ${minSpawnDist})`,
+      );
+    }
+
+    for (const ast of stage.asteroids) {
+      const centerDist = distance({ x: enemyCfg.x, y: enemyCfg.y }, { x: ast.x, y: ast.y });
+      if (centerDist < enemyCfg.radius + ast.radius) {
+        errors.push(`Enemy ${enemyCfg.id} overlaps asteroid ${ast.id}`);
+      }
+    }
+
+    for (let j = i + 1; j < stage.enemies.length; j++) {
+      const other = stage.enemies[j];
+      if (!other) continue;
+      const centerDist = distance({ x: enemyCfg.x, y: enemyCfg.y }, { x: other.x, y: other.y });
+      if (centerDist < enemyCfg.radius + other.radius) {
+        errors.push(`Enemies ${enemyCfg.id} and ${other.id} overlap`);
       }
     }
   }
@@ -282,7 +387,7 @@ export function buildStageWithDevParams(
       .filter((a) => a.kind === 'anchor')
       .sort((a, b) => a.x - b.x);
     const breakables = stage.asteroids
-      .filter((a) => a.kind === 'breakable')
+      .filter((a) => a.kind === 'breakable' || a.kind === 'heavyBreakable')
       .sort((a, b) => a.x - b.x);
 
     const anchorShare =
@@ -357,6 +462,15 @@ export function buildStageWithDevParams(
         if (distance(pos, { x: existing.x, y: existing.y }) < minDist) {
           overlaps = true;
           break;
+        }
+      }
+      if (!overlaps) {
+        for (const enemyCfg of stage.enemies) {
+          const minDist = radius + enemyCfg.radius + asteroidPadding;
+          if (distance(pos, { x: enemyCfg.x, y: enemyCfg.y }) < minDist) {
+            overlaps = true;
+            break;
+          }
         }
       }
       if (overlaps) {

@@ -8,11 +8,27 @@ export const FIXED_DT_SEC = 1 / 60;
 export const MAX_ACCUMULATOR_MS = 100;
 
 export const ROBOT_RADIUS = 20;
+export const ROBOT_MAX_HP = 100;
 export const ROBOT_AIR_FRICTION = 0.004;
 export const ROBOT_RESTITUTION = 0.45;
 export const ROBOT_DENSITY = 0.002;
 export const MAX_ROBOT_SPEED = 620;
 export const SHOULDER_OFFSET = 14;
+
+export const SCORE_BREAKABLE = 100;
+export const SCORE_HEAVY_BREAKABLE = 350;
+export const SCORE_ENEMY = 200;
+
+export const HEAL_BREAKABLE = 12;
+export const HEAL_HEAVY_BREAKABLE = 25;
+
+export const ENEMY_PROJECTILE_SPEED = 420;
+export const ENEMY_PROJECTILE_RADIUS = 5.5;
+export const ENEMY_PROJECTILE_LIFETIME_MS = 2600;
+export const ENEMY_PROJECTILE_DAMAGE = 18;
+export const ENEMY_DETECT_RANGE = 680;
+export const ENEMY_BOB_AMPLITUDE = 18;
+export const ENEMY_BOB_SPEED = 1.6;
 
 export const HOOK_LAUNCH_SPEED = 1550;
 export const HOOK_RETRACT_SPEED = 1900;

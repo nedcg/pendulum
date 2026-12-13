@@ -1,5 +1,6 @@
 export type AsteroidId = string & { readonly __brand: 'AsteroidId' };
 export type ProjectileId = string & { readonly __brand: 'ProjectileId' };
+export type EnemyId = string & { readonly __brand: 'EnemyId' };
 
 export function isAsteroidId(value: string): value is AsteroidId {
   return value.length > 0;
@@ -19,6 +20,17 @@ export function isProjectileId(value: string): value is ProjectileId {
 export function createProjectileId(value: string): ProjectileId {
   if (!isProjectileId(value)) {
     throw new Error('ProjectileId must be a non-empty string');
+  }
+  return value;
+}
+
+export function isEnemyId(value: string): value is EnemyId {
+  return value.length > 0;
+}
+
+export function createEnemyId(value: string): EnemyId {
+  if (!isEnemyId(value)) {
+    throw new Error('EnemyId must be a non-empty string');
   }
   return value;
 }
@@ -74,15 +86,19 @@ export type HookState =
       readonly position: Vec2;
     };
 
-export type AsteroidKind = 'anchor' | 'breakable';
+export type AsteroidKind = 'anchor' | 'breakable' | 'heavyBreakable';
 
 export type DeathBoundary = 'left' | 'right' | 'top' | 'bottom';
+
+export type DeathReason =
+  | { readonly kind: 'signalLost'; readonly boundary: DeathBoundary }
+  | { readonly kind: 'hullDestroyed' };
 
 export type RunPhase =
   | { readonly kind: 'ready' }
   | { readonly kind: 'playing' }
   | { readonly kind: 'paused' }
-  | { readonly kind: 'dead'; readonly boundary: DeathBoundary }
+  | { readonly kind: 'dead'; readonly reason: DeathReason }
   | { readonly kind: 'cleared' };
 
 export interface SignalState {
@@ -115,7 +131,24 @@ export type AsteroidConfig =
       readonly y: number;
       readonly radius: number;
       readonly hp: number;
+    }
+  | {
+      readonly id: AsteroidId;
+      readonly kind: 'heavyBreakable';
+      readonly x: number;
+      readonly y: number;
+      readonly radius: number;
+      readonly hp: number;
     };
+
+export interface EnemyConfig {
+  readonly id: EnemyId;
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly hp: number;
+  readonly fireIntervalMs: number;
+}
 
 export interface FinishPortal {
   readonly x: number;
@@ -131,6 +164,17 @@ export interface StageDefinition {
   readonly robotSpawn: Vec2;
   readonly finishPortal: FinishPortal;
   readonly asteroids: readonly AsteroidConfig[];
+  readonly enemies: readonly EnemyConfig[];
+}
+
+export interface EnemySnapshot {
+  readonly id: EnemyId;
+  readonly position: Vec2;
+  readonly radius: number;
+  readonly aimAngle: number;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly fireChargeRatio: number;
 }
 
 export interface AsteroidSnapshot {
@@ -143,8 +187,11 @@ export interface AsteroidSnapshot {
   readonly maxHp: number;
 }
 
+export type ProjectileOwner = 'player' | 'enemy';
+
 export interface ProjectileSnapshot {
   readonly id: ProjectileId;
+  readonly owner: ProjectileOwner;
   readonly position: Vec2;
   readonly velocity: Vec2;
   readonly radius: number;
@@ -156,6 +203,8 @@ export interface RobotSnapshot {
   readonly velocity: Vec2;
   readonly radius: number;
   readonly aimAngle: number;
+  readonly hp: number;
+  readonly maxHp: number;
   readonly cannonCooldownMs: number;
   readonly cannonCooldownMaxMs: number;
   readonly cannonCharge: CannonChargeSnapshot;
@@ -194,16 +243,51 @@ export type WorldEvent =
       readonly asteroidId: AsteroidId;
       readonly point: Vec2;
       readonly remainingHp: number;
+      readonly deflected?: boolean;
     }
   | {
       readonly kind: 'asteroidShattered';
       readonly asteroidId: AsteroidId;
+      readonly asteroidKind: 'breakable' | 'heavyBreakable';
       readonly position: Vec2;
       readonly radius: number;
+      readonly scoreAwarded: number;
+      readonly healAwarded: number;
+    }
+  | {
+      readonly kind: 'enemyFired';
+      readonly enemyId: EnemyId;
+      readonly origin: Vec2;
+      readonly direction: Vec2;
+    }
+  | {
+      readonly kind: 'enemyHit';
+      readonly enemyId: EnemyId;
+      readonly point: Vec2;
+      readonly remainingHp: number;
+    }
+  | {
+      readonly kind: 'enemyDestroyed';
+      readonly enemyId: EnemyId;
+      readonly position: Vec2;
+      readonly radius: number;
+      readonly scoreAwarded: number;
+    }
+  | {
+      readonly kind: 'robotDamaged';
+      readonly amount: number;
+      readonly remainingHp: number;
+      readonly point: Vec2;
+    }
+  | {
+      readonly kind: 'robotHealed';
+      readonly amount: number;
+      readonly hp: number;
+      readonly position: Vec2;
     }
   | {
       readonly kind: 'robotDied';
-      readonly boundary: DeathBoundary;
+      readonly reason: DeathReason;
       readonly position: Vec2;
     }
   | {
@@ -219,6 +303,7 @@ export interface WorldSnapshot {
   readonly stageLength: number;
   readonly phase: RunPhase;
   readonly elapsedMs: number;
+  readonly score: number;
   readonly cameraX: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
@@ -228,6 +313,7 @@ export interface WorldSnapshot {
   readonly effectiveScrollSpeed: number;
   readonly robot: RobotSnapshot;
   readonly asteroids: readonly AsteroidSnapshot[];
+  readonly enemies: readonly EnemySnapshot[];
   readonly projectiles: readonly ProjectileSnapshot[];
   readonly finishPortal: FinishPortal;
 }

@@ -5,7 +5,7 @@ import {
   STAGES,
   validateStageDefinition,
 } from '../src/game/stages';
-import { createAsteroidId, type StageDefinition } from '../src/game/types';
+import { createAsteroidId, createEnemyId, type StageDefinition } from '../src/game/types';
 
 describe('STAGES', () => {
   it('has 3 valid stages passing all structural invariants', () => {
@@ -13,6 +13,8 @@ describe('STAGES', () => {
     for (const stage of STAGES) {
       const errors = validateStageDefinition(stage);
       expect(errors, `Stage ${stage.id} failed validation: ${errors.join('; ')}`).toEqual([]);
+      expect(stage.asteroids.some((a) => a.kind === 'heavyBreakable')).toBe(true);
+      expect(stage.enemies.length).toBeGreaterThanOrEqual(2);
     }
   });
 
@@ -27,6 +29,11 @@ describe('STAGES', () => {
       asteroids: [
         { id: createAsteroidId('a1'), kind: 'anchor', x: 220, y: 360, radius: 40 },
         { id: createAsteroidId('a2'), kind: 'anchor', x: 250, y: 360, radius: 40 },
+        { id: createAsteroidId('h1'), kind: 'heavyBreakable', x: 600, y: 360, radius: 48, hp: 0 },
+      ],
+      enemies: [
+        { id: createEnemyId('e1'), x: 220, y: 360, radius: 18, hp: 0, fireIntervalMs: 0 },
+        { id: createEnemyId('e1'), x: 600, y: 360, radius: 18, hp: 2, fireIntervalMs: 2000 },
       ],
     };
 
@@ -35,6 +42,10 @@ describe('STAGES', () => {
     expect(errors.some((e) => e.includes('Finish portal'))).toBe(true);
     expect(errors.some((e) => e.includes('too close to robot spawn'))).toBe(true);
     expect(errors.some((e) => e.includes('overlap'))).toBe(true);
+    expect(errors.some((e) => e.includes('positive hp'))).toBe(true);
+    expect(errors.some((e) => e.includes('Duplicate enemy id'))).toBe(true);
+    expect(errors.some((e) => e.includes('positive fireIntervalMs'))).toBe(true);
+    expect(errors.some((e) => e.includes('overlaps asteroid'))).toBe(true);
   });
 
   it('uses slower default scroll speeds across all 3 stages', () => {

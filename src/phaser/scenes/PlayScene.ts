@@ -10,6 +10,7 @@ import {
 import type {
   CannonChargeTier,
   DeathBoundary,
+  DeathReason,
   HookState,
   InputFrame,
   RobotSnapshot,
@@ -26,14 +27,21 @@ const FONT_FAMILY = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, mono
 const TEXT_RESOLUTION =
   typeof window !== 'undefined' ? Math.min(Math.max(window.devicePixelRatio || 1, 2), 3) : 2;
 
-const PROGRESS_BAR_X = 330;
+const PROGRESS_BAR_X = 276;
 const PROGRESS_BAR_Y = 20;
-const PROGRESS_BAR_W = 290;
+const PROGRESS_BAR_W = 160;
 const PROGRESS_BAR_H = 12;
+
+const HP_BAR_X = 456;
+const HP_BAR_Y = 20;
+const HP_BAR_W = 86;
+const HP_BAR_H = 12;
 
 interface HudElements {
   readonly topBar: Phaser.GameObjects.Graphics;
   readonly stageText: Phaser.GameObjects.Text;
+  readonly hpText: Phaser.GameObjects.Text;
+  readonly scoreText: Phaser.GameObjects.Text;
   readonly leftHookText: Phaser.GameObjects.Text;
   readonly rightHookText: Phaser.GameObjects.Text;
   readonly cannonText: Phaser.GameObjects.Text;
@@ -83,6 +91,19 @@ function formatBoundaryReason(boundary: DeathBoundary): string {
       return 'Lost below the lower drift boundary';
     default: {
       const _exhaustive: never = boundary;
+      return _exhaustive;
+    }
+  }
+}
+
+function formatDeathReasonKey(reason: DeathReason): string {
+  switch (reason.kind) {
+    case 'signalLost':
+      return `signalLost:${reason.boundary}`;
+    case 'hullDestroyed':
+      return 'hullDestroyed';
+    default: {
+      const _exhaustive: never = reason;
       return _exhaustive;
     }
   }
@@ -289,6 +310,10 @@ export class PlayScene extends Phaser.Scene {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, shake));
       } else if (event.kind === 'asteroidShattered') {
         this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 6.5));
+      } else if (event.kind === 'enemyDestroyed') {
+        this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 7.0));
+      } else if (event.kind === 'robotDamaged') {
+        this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 7.5));
       } else if (event.kind === 'robotDied') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 8.5));
       }
@@ -498,23 +523,41 @@ export class PlayScene extends Phaser.Scene {
 
     const baseStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       fontFamily: FONT_FAMILY,
-      fontSize: '13px',
+      fontSize: '12px',
       color: '#e2e8f0',
       resolution: TEXT_RESOLUTION,
     };
 
     const stageText = this.add
-      .text(18, 17, '', {
+      .text(16, 17, '', {
         ...baseStyle,
-        fontSize: '14px',
+        fontSize: '13px',
         fontStyle: 'bold',
         color: '#f8fafc',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
+    const hpText = this.add
+      .text(550, 18, '', {
+        ...baseStyle,
+        fontStyle: 'bold',
+        color: '#4ade80',
+      })
+      .setScrollFactor(0)
+      .setDepth(31);
+
+    const scoreText = this.add
+      .text(620, 18, '', {
+        ...baseStyle,
+        fontStyle: 'bold',
+        color: '#fef08a',
+      })
+      .setScrollFactor(0)
+      .setDepth(31);
+
     const leftHookText = this.add
-      .text(650, 17, '', {
+      .text(735, 18, '', {
         ...baseStyle,
         color: '#38bdf8',
       })
@@ -522,7 +565,7 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const rightHookText = this.add
-      .text(835, 17, '', {
+      .text(878, 18, '', {
         ...baseStyle,
         color: '#f59e0b',
       })
@@ -530,7 +573,7 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const cannonText = this.add
-      .text(1025, 17, '', {
+      .text(1022, 18, '', {
         ...baseStyle,
         fontStyle: 'bold',
       })
@@ -538,7 +581,7 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const muteText = this.add
-      .text(VIEWPORT_WIDTH - 18, 17, '', {
+      .text(VIEWPORT_WIDTH - 14, 18, '', {
         ...baseStyle,
         color: '#94a3b8',
       })
@@ -567,6 +610,8 @@ export class PlayScene extends Phaser.Scene {
     this.hud = {
       topBar,
       stageText,
+      hpText,
+      scoreText,
       leftHookText,
       rightHookText,
       cannonText,
@@ -612,10 +657,29 @@ export class PlayScene extends Phaser.Scene {
     g.lineStyle(1, 0x475569, 0.9);
     g.strokeRoundedRect(PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W, PROGRESS_BAR_H, 4);
 
+    const hpRatio =
+      snapshot.robot.maxHp > 0
+        ? Phaser.Math.Clamp(snapshot.robot.hp / snapshot.robot.maxHp, 0, 1)
+        : 0;
+    const hpColorHex = hpRatio <= 0.3 ? 0xef4444 : hpRatio <= 0.6 ? 0xf59e0b : 0x4ade80;
+    const hpColorCss = hpRatio <= 0.3 ? '#f87171' : hpRatio <= 0.6 ? '#fbbf24' : '#4ade80';
+
+    g.fillStyle(0x1e293b, 1);
+    g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
+    if (hpRatio > 0) {
+      g.fillStyle(hpColorHex, 0.95);
+      g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, Math.max(4, HP_BAR_W * hpRatio), HP_BAR_H, 4);
+    }
+    g.lineStyle(1, 0x475569, 0.9);
+    g.strokeRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
+
     syncText(
       this.hud.stageText,
       `STAGE ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName.toUpperCase()}`,
     );
+
+    syncText(this.hud.hpText, `HP ${Math.ceil(snapshot.robot.hp)}`, hpColorCss);
+    syncText(this.hud.scoreText, `SCORE ${snapshot.score}`);
 
     const leftStatus = formatHookStatus(snapshot.robot.hooks.left);
     syncText(
@@ -690,8 +754,10 @@ export class PlayScene extends Phaser.Scene {
     const phase = snapshot.phase;
     const signature =
       phase.kind === 'dead'
-        ? `dead:${phase.boundary}:${Math.round(snapshot.elapsedMs)}`
-        : `${phase.kind}:${snapshot.stageIndex}`;
+        ? `dead:${formatDeathReasonKey(phase.reason)}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
+        : phase.kind === 'cleared'
+          ? `cleared:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
+          : `${phase.kind}:${snapshot.stageIndex}`;
 
     if (signature === this.lastOverlaySignature) {
       return;
@@ -733,10 +799,17 @@ export class PlayScene extends Phaser.Scene {
         borderColor = 0xef4444;
         titleColor = '#fca5a5';
         promptColor = '#fbbf24';
-        this.overlay.title.setText('SIGNAL LOST');
-        this.overlay.body.setText(
-          `${formatBoundaryReason(phase.boundary)}\nTime: ${formatElapsedTime(snapshot.elapsedMs)}`,
-        );
+        if (phase.reason.kind === 'hullDestroyed') {
+          this.overlay.title.setText('HULL DESTROYED');
+          this.overlay.body.setText(
+            `Destroyed by hostile fire\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
+          );
+        } else {
+          this.overlay.title.setText('SIGNAL LOST');
+          this.overlay.body.setText(
+            `${formatBoundaryReason(phase.reason.boundary)}\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
+          );
+        }
         this.overlay.prompt.setText('Press R or SPACE to Retry');
         break;
       }
@@ -747,7 +820,7 @@ export class PlayScene extends Phaser.Scene {
         const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
         this.overlay.title.setText(isFinal ? 'ALL STAGES CLEARED' : 'STAGE CLEARED');
         this.overlay.body.setText(
-          `${snapshot.stageName} complete in ${formatElapsedTime(snapshot.elapsedMs)}`,
+          `${snapshot.stageName} complete in ${formatElapsedTime(snapshot.elapsedMs)}\nScore: ${snapshot.score}`,
         );
         this.overlay.prompt.setText(
           isFinal
