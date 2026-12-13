@@ -110,6 +110,7 @@ export function applyHookReelPull(
   bodyB: Matter.Body,
   anchorWorld: Vec2,
   dtSec: number,
+  pullAccel: number = HOOK_REEL_PULL_ACCEL,
 ): void {
   const dx = anchorWorld.x - bodyA.position.x;
   const dy = anchorWorld.y - bodyA.position.y;
@@ -129,7 +130,7 @@ export function applyHookReelPull(
 
   const nx = dx / dist;
   const ny = dy / dist;
-  const deltaV = HOOK_REEL_PULL_ACCEL * dtSec * FIXED_DT_SEC;
+  const deltaV = pullAccel * dtSec * FIXED_DT_SEC;
 
   if (invMassA > 0) {
     const shareA = invMassA / invMassSum;

@@ -4,6 +4,7 @@ import {
   FIXED_DT_MS,
   FIXED_DT_SEC,
   MAX_ACCUMULATOR_MS,
+  PROJECTILE_SPEED,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../../game/config';
@@ -241,7 +242,9 @@ export class PlayScene extends Phaser.Scene {
     this.updateOverlay(initial);
     this.devPanel.sync(initial.devParams, {
       asteroidCount: initial.asteroids.length,
+      enemyCount: initial.enemies.length,
       effectiveScrollSpeed: initial.effectiveScrollSpeed,
+      effectiveProjectileSpeed: PROJECTILE_SPEED * initial.devParams.projectileSpeedScale,
     });
   }
 
@@ -291,7 +294,9 @@ export class PlayScene extends Phaser.Scene {
     this.updateOverlay(snapshot);
     this.devPanel.sync(snapshot.devParams, {
       asteroidCount: snapshot.asteroids.length,
+      enemyCount: snapshot.enemies.length,
       effectiveScrollSpeed: snapshot.effectiveScrollSpeed,
+      effectiveProjectileSpeed: PROJECTILE_SPEED * snapshot.devParams.projectileSpeedScale,
     });
   }
 

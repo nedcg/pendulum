@@ -88,4 +88,36 @@ describe('STAGES', () => {
       }
     }
   });
+
+  it('scales enemy density deterministically from 0 to 3x while preserving stage validity', () => {
+    for (const stage of STAGES) {
+      const zeroEnemies = buildStageWithDevParams(stage, {
+        ...DEFAULT_DEV_PARAMS,
+        enemyDensity: 0,
+      });
+      expect(zeroEnemies.enemies).toEqual([]);
+      expect(validateStageDefinition(zeroEnemies)).toEqual([]);
+
+      const halfEnemies = buildStageWithDevParams(stage, {
+        ...DEFAULT_DEV_PARAMS,
+        enemyDensity: 0.5,
+      });
+      expect(halfEnemies.enemies.length).toBe(Math.round(stage.enemies.length * 0.5));
+      expect(validateStageDefinition(halfEnemies)).toEqual([]);
+
+      const denseA = buildStageWithDevParams(stage, {
+        ...DEFAULT_DEV_PARAMS,
+        asteroidDensity: 2,
+        enemyDensity: 2.5,
+      });
+      const denseB = buildStageWithDevParams(stage, {
+        ...DEFAULT_DEV_PARAMS,
+        asteroidDensity: 2,
+        enemyDensity: 2.5,
+      });
+      expect(denseA.enemies).toEqual(denseB.enemies);
+      expect(denseA.enemies.length).toBeGreaterThan(stage.enemies.length);
+      expect(validateStageDefinition(denseA)).toEqual([]);
+    }
+  });
 });

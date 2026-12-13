@@ -1,16 +1,22 @@
 import {
   MAX_ASTEROID_DENSITY,
-  MAX_OOB_EXTRA_MARGIN,
+  MAX_ENEMY_DENSITY,
+  MAX_HOOK_REEL_SPEED,
+  MAX_PROJECTILE_SPEED_SCALE,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
-  MIN_OOB_EXTRA_MARGIN,
+  MIN_ENEMY_DENSITY,
+  MIN_HOOK_REEL_SPEED,
+  MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
 } from '../game/config';
 import type { DevParams } from '../game/types';
 
 export interface DevPanelMeta {
   readonly asteroidCount: number;
+  readonly enemyCount: number;
   readonly effectiveScrollSpeed: number;
+  readonly effectiveProjectileSpeed: number;
 }
 
 export interface DevPanelOptions {
@@ -84,14 +90,20 @@ export class DevPanel {
   private readonly panelBody: HTMLDivElement | null;
   private readonly densityInput: HTMLInputElement | null;
   private readonly densityReadout: HTMLSpanElement | null;
-  private readonly oobInput: HTMLInputElement | null;
-  private readonly oobReadout: HTMLSpanElement | null;
+  private readonly enemyInput: HTMLInputElement | null;
+  private readonly enemyReadout: HTMLSpanElement | null;
+  private readonly hookReelInput: HTMLInputElement | null;
+  private readonly hookReelReadout: HTMLSpanElement | null;
+  private readonly projectileSpeedInput: HTMLInputElement | null;
+  private readonly projectileSpeedReadout: HTMLSpanElement | null;
   private readonly scrollInput: HTMLInputElement | null;
   private readonly scrollReadout: HTMLSpanElement | null;
 
   private open = false;
   private lastDensityText = '';
-  private lastOobText = '';
+  private lastEnemyText = '';
+  private lastHookReelText = '';
+  private lastProjectileSpeedText = '';
   private lastScrollText = '';
 
   constructor(options: DevPanelOptions) {
@@ -101,8 +113,12 @@ export class DevPanel {
       this.panelBody = null;
       this.densityInput = null;
       this.densityReadout = null;
-      this.oobInput = null;
-      this.oobReadout = null;
+      this.enemyInput = null;
+      this.enemyReadout = null;
+      this.hookReelInput = null;
+      this.hookReelReadout = null;
+      this.projectileSpeedInput = null;
+      this.projectileSpeedReadout = null;
       this.scrollInput = null;
       this.scrollReadout = null;
       return;
@@ -153,15 +169,39 @@ export class DevPanel {
       },
     });
 
-    const oobRow = createSliderRow({
-      id: 'dev-oob-margin',
-      label: 'Extra OOB Margin',
-      min: MIN_OOB_EXTRA_MARGIN,
-      max: MAX_OOB_EXTRA_MARGIN,
+    const enemyRow = createSliderRow({
+      id: 'dev-enemy-density',
+      label: 'Enemy Count',
+      min: MIN_ENEMY_DENSITY,
+      max: MAX_ENEMY_DENSITY,
+      step: 0.25,
+      value: options.initialParams.enemyDensity,
+      onInput: (enemyDensity) => {
+        options.onChange({ enemyDensity });
+      },
+    });
+
+    const hookReelRow = createSliderRow({
+      id: 'dev-hook-reel-speed',
+      label: 'Hook Hold Speed',
+      min: MIN_HOOK_REEL_SPEED,
+      max: MAX_HOOK_REEL_SPEED,
       step: 10,
-      value: options.initialParams.oobExtraMargin,
-      onInput: (oobExtraMargin) => {
-        options.onChange({ oobExtraMargin });
+      value: options.initialParams.hookReelSpeed,
+      onInput: (hookReelSpeed) => {
+        options.onChange({ hookReelSpeed });
+      },
+    });
+
+    const projectileSpeedRow = createSliderRow({
+      id: 'dev-projectile-speed',
+      label: 'Projectile Speed',
+      min: MIN_PROJECTILE_SPEED_SCALE,
+      max: MAX_PROJECTILE_SPEED_SCALE,
+      step: 0.1,
+      value: options.initialParams.projectileSpeedScale,
+      onInput: (projectileSpeedScale) => {
+        options.onChange({ projectileSpeedScale });
       },
     });
 
@@ -187,7 +227,15 @@ export class DevPanel {
       resetButton.blur();
     });
 
-    panelBody.append(title, densityRow.row, oobRow.row, scrollRow.row, resetButton);
+    panelBody.append(
+      title,
+      densityRow.row,
+      enemyRow.row,
+      hookReelRow.row,
+      projectileSpeedRow.row,
+      scrollRow.row,
+      resetButton,
+    );
     root.append(toggleButton, panelBody);
     document.body.append(root);
 
@@ -196,8 +244,12 @@ export class DevPanel {
     this.panelBody = panelBody;
     this.densityInput = densityRow.input;
     this.densityReadout = densityRow.readout;
-    this.oobInput = oobRow.input;
-    this.oobReadout = oobRow.readout;
+    this.enemyInput = enemyRow.input;
+    this.enemyReadout = enemyRow.readout;
+    this.hookReelInput = hookReelRow.input;
+    this.hookReelReadout = hookReelRow.readout;
+    this.projectileSpeedInput = projectileSpeedRow.input;
+    this.projectileSpeedReadout = projectileSpeedRow.readout;
     this.scrollInput = scrollRow.input;
     this.scrollReadout = scrollRow.readout;
   }
@@ -224,8 +276,12 @@ export class DevPanel {
     if (
       !this.densityInput ||
       !this.densityReadout ||
-      !this.oobInput ||
-      !this.oobReadout ||
+      !this.enemyInput ||
+      !this.enemyReadout ||
+      !this.hookReelInput ||
+      !this.hookReelReadout ||
+      !this.projectileSpeedInput ||
+      !this.projectileSpeedReadout ||
       !this.scrollInput ||
       !this.scrollReadout
     ) {
@@ -241,13 +297,34 @@ export class DevPanel {
       this.densityReadout.textContent = densityText;
     }
 
-    if (Math.abs(Number.parseFloat(this.oobInput.value) - params.oobExtraMargin) > 1e-6) {
-      this.oobInput.value = String(params.oobExtraMargin);
+    if (Math.abs(Number.parseFloat(this.enemyInput.value) - params.enemyDensity) > 1e-6) {
+      this.enemyInput.value = String(params.enemyDensity);
     }
-    const oobText = `+${Math.round(params.oobExtraMargin)} px`;
-    if (oobText !== this.lastOobText) {
-      this.lastOobText = oobText;
-      this.oobReadout.textContent = oobText;
+    const enemyText = `${params.enemyDensity.toFixed(2)}x · ${meta.enemyCount}`;
+    if (enemyText !== this.lastEnemyText) {
+      this.lastEnemyText = enemyText;
+      this.enemyReadout.textContent = enemyText;
+    }
+
+    if (Math.abs(Number.parseFloat(this.hookReelInput.value) - params.hookReelSpeed) > 1e-6) {
+      this.hookReelInput.value = String(params.hookReelSpeed);
+    }
+    const hookReelText = `${Math.round(params.hookReelSpeed)} px/s`;
+    if (hookReelText !== this.lastHookReelText) {
+      this.lastHookReelText = hookReelText;
+      this.hookReelReadout.textContent = hookReelText;
+    }
+
+    if (
+      Math.abs(Number.parseFloat(this.projectileSpeedInput.value) - params.projectileSpeedScale) >
+      1e-6
+    ) {
+      this.projectileSpeedInput.value = String(params.projectileSpeedScale);
+    }
+    const projectileSpeedText = `${params.projectileSpeedScale.toFixed(1)}x · ${Math.round(meta.effectiveProjectileSpeed)} px/s`;
+    if (projectileSpeedText !== this.lastProjectileSpeedText) {
+      this.lastProjectileSpeedText = projectileSpeedText;
+      this.projectileSpeedReadout.textContent = projectileSpeedText;
     }
 
     if (Math.abs(Number.parseFloat(this.scrollInput.value) - params.scrollSpeedScale) > 1e-6) {

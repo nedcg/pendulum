@@ -37,8 +37,10 @@ export const HOOK_MAX_CHAIN_LENGTH = 430;
 export const HOOK_SOLVER_ITERATIONS = 6;
 export const HOOK_BAUMGARTE = 0.28;
 export const HOOK_RETRACT_SNAP_DISTANCE = 22;
-export const HOOK_REEL_SPEED = 240;
-export const HOOK_REEL_PULL_ACCEL = 680;
+export const HOOK_REEL_SPEED = 140;
+export const HOOK_REEL_PULL_ACCEL = 420;
+export const DUAL_HOOK_EQUALIZE_SPEED = 160;
+export const DUAL_HOOK_CENTER_ACCEL = 220;
 
 export const CANNON_RECOIL_SPEED = 260;
 export const CANNON_COOLDOWN_MS = 260;
@@ -64,11 +66,6 @@ export const BREAKABLE_AIR_FRICTION = 0.006;
 export const BREAKABLE_RESTITUTION = 0.35;
 export const BREAKABLE_DENSITY = 0.0025;
 
-export const OOB_MARGIN_LEFT = 36;
-export const OOB_MARGIN_RIGHT = 120;
-export const OOB_MARGIN_TOP = 90;
-export const OOB_MARGIN_BOTTOM = 90;
-
 export const SIGNAL_GRACE_LEFT_MS = 1400;
 export const SIGNAL_GRACE_OTHER_MS = 3200;
 export const SIGNAL_RECOVER_RATE = 1.6;
@@ -83,9 +80,17 @@ export const DEFAULT_ASTEROID_DENSITY = 1;
 export const MIN_ASTEROID_DENSITY = 0.25;
 export const MAX_ASTEROID_DENSITY = 2.5;
 
-export const DEFAULT_OOB_EXTRA_MARGIN = 120;
-export const MIN_OOB_EXTRA_MARGIN = 0;
-export const MAX_OOB_EXTRA_MARGIN = 360;
+export const DEFAULT_ENEMY_DENSITY = 1;
+export const MIN_ENEMY_DENSITY = 0;
+export const MAX_ENEMY_DENSITY = 3;
+
+export const DEFAULT_HOOK_REEL_SPEED = HOOK_REEL_SPEED;
+export const MIN_HOOK_REEL_SPEED = 60;
+export const MAX_HOOK_REEL_SPEED = 320;
+
+export const DEFAULT_PROJECTILE_SPEED_SCALE = 1;
+export const MIN_PROJECTILE_SPEED_SCALE = 0.4;
+export const MAX_PROJECTILE_SPEED_SCALE = 2.0;
 
 export const DEFAULT_SCROLL_SPEED_SCALE = 1;
 export const MIN_SCROLL_SPEED_SCALE = 0.2;
@@ -93,6 +98,8 @@ export const MAX_SCROLL_SPEED_SCALE = 3.0;
 
 export const DEFAULT_DEV_PARAMS: DevParams = {
   asteroidDensity: DEFAULT_ASTEROID_DENSITY,
-  oobExtraMargin: DEFAULT_OOB_EXTRA_MARGIN,
+  enemyDensity: DEFAULT_ENEMY_DENSITY,
+  hookReelSpeed: DEFAULT_HOOK_REEL_SPEED,
+  projectileSpeedScale: DEFAULT_PROJECTILE_SPEED_SCALE,
   scrollSpeedScale: DEFAULT_SCROLL_SPEED_SCALE,
 };

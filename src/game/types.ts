@@ -42,15 +42,10 @@ export interface Vec2 {
 
 export interface DevParams {
   readonly asteroidDensity: number;
-  readonly oobExtraMargin: number;
+  readonly enemyDensity: number;
+  readonly hookReelSpeed: number;
+  readonly projectileSpeedScale: number;
   readonly scrollSpeedScale: number;
-}
-
-export interface OobMargins {
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
 }
 
 export type CannonChargeTier = 'none' | 'charging' | 'charged' | 'overload';
@@ -307,7 +302,6 @@ export interface WorldSnapshot {
   readonly cameraX: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
-  readonly oobMargins: OobMargins;
   readonly signal: SignalState;
   readonly devParams: DevParams;
   readonly effectiveScrollSpeed: number;

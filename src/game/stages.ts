@@ -353,21 +353,18 @@ function pickEvenly<T>(items: readonly T[], count: number): T[] {
   return result;
 }
 
-export function buildStageWithDevParams(
+function scaleAsteroids(
   stage: StageDefinition,
-  params: DevParams,
-): StageDefinition {
-  if (Math.abs(params.asteroidDensity - 1) < 1e-6) {
-    return stage;
+  asteroidDensity: number,
+): readonly AsteroidConfig[] {
+  if (Math.abs(asteroidDensity - 1) < 1e-6) {
+    return stage.asteroids;
   }
 
-  if (params.asteroidDensity < 1) {
-    const targetCount = Math.max(
-      2,
-      Math.round(stage.asteroids.length * params.asteroidDensity),
-    );
+  if (asteroidDensity < 1) {
+    const targetCount = Math.max(2, Math.round(stage.asteroids.length * asteroidDensity));
     if (stage.asteroids.length <= targetCount) {
-      return stage;
+      return stage.asteroids;
     }
 
     const anchors = stage.asteroids
@@ -396,15 +393,12 @@ export function buildStageWithDevParams(
       ...pickEvenly(breakables, targetBreakables).map((a) => a.id),
     ]);
 
-    return {
-      ...stage,
-      asteroids: stage.asteroids.filter((a) => selectedIds.has(a.id)),
-    };
+    return stage.asteroids.filter((a) => selectedIds.has(a.id));
   }
 
-  const targetCount = Math.round(stage.asteroids.length * params.asteroidDensity);
+  const targetCount = Math.round(stage.asteroids.length * asteroidDensity);
   if (targetCount <= stage.asteroids.length) {
-    return stage;
+    return stage.asteroids;
   }
 
   const asteroids: AsteroidConfig[] = [...stage.asteroids];
@@ -472,8 +466,126 @@ export function buildStageWithDevParams(
     }
   }
 
+  return asteroids;
+}
+
+function scaleEnemies(
+  stage: StageDefinition,
+  asteroids: readonly AsteroidConfig[],
+  enemyDensity: number,
+): readonly EnemyConfig[] {
+  if (enemyDensity <= 0.001) {
+    return [];
+  }
+  if (Math.abs(enemyDensity - 1) < 1e-6) {
+    return stage.enemies;
+  }
+
+  if (enemyDensity < 1) {
+    const targetCount = Math.round(stage.enemies.length * enemyDensity);
+    if (targetCount <= 0) {
+      return [];
+    }
+    if (targetCount >= stage.enemies.length) {
+      return stage.enemies;
+    }
+    const sorted = [...stage.enemies].sort((a, b) => a.x - b.x);
+    const selectedIds = new Set<string>(pickEvenly(sorted, targetCount).map((e) => e.id));
+    return stage.enemies.filter((e) => selectedIds.has(e.id));
+  }
+
+  const targetCount = Math.round(stage.enemies.length * enemyDensity);
+  if (targetCount <= stage.enemies.length) {
+    return stage.enemies;
+  }
+
+  const enemies: EnemyConfig[] = [...stage.enemies];
+  const rand = createPrng(hashSeed(`${stage.id}:enemies`));
+  const toAdd = targetCount - enemies.length;
+  const radius = 18;
+  const hp = 2;
+  const fireIntervalMs = 2400;
+  const maxAttemptsPerEnemy = 100;
+  const asteroidPadding = 16;
+  const enemyPadding = 24;
+  const spawnPadding = 8;
+
+  for (let extraIndex = 1; extraIndex <= toAdd; extraIndex++) {
+    for (let attempt = 0; attempt < maxAttemptsPerEnemy; attempt++) {
+      const minX = Math.max(
+        stage.robotSpawn.x + ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + 40,
+        380,
+      );
+      const maxX = Math.max(
+        minX + 1,
+        Math.min(stage.length - 140, stage.finishLineX - radius - 80),
+      );
+      const minY = radius + 54;
+      const maxY = VIEWPORT_HEIGHT - radius - 54;
+
+      const x = Math.round(minX + rand() * (maxX - minX));
+      const y = Math.round(minY + rand() * (maxY - minY));
+      const pos = { x, y };
+
+      const minSpawnDist = ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + spawnPadding;
+      if (distance(stage.robotSpawn, pos) < minSpawnDist) {
+        continue;
+      }
+
+      let overlaps = false;
+      for (const ast of asteroids) {
+        if (distance(pos, { x: ast.x, y: ast.y }) < radius + ast.radius + asteroidPadding) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        for (const existing of enemies) {
+          if (distance(pos, { x: existing.x, y: existing.y }) < radius + existing.radius + enemyPadding) {
+            overlaps = true;
+            break;
+          }
+        }
+      }
+      if (overlaps) {
+        continue;
+      }
+
+      enemies.push({
+        id: createEnemyId(`${stage.id}-dev-e-${extraIndex}`),
+        x,
+        y,
+        radius,
+        hp,
+        fireIntervalMs,
+      });
+      break;
+    }
+  }
+
+  return enemies;
+}
+
+export function buildStageWithDevParams(
+  stage: StageDefinition,
+  params: DevParams,
+): StageDefinition {
+  const asteroidsUnchanged = Math.abs(params.asteroidDensity - 1) < 1e-6;
+  const enemiesUnchanged = Math.abs(params.enemyDensity - 1) < 1e-6;
+  if (asteroidsUnchanged && enemiesUnchanged) {
+    return stage;
+  }
+
+  const asteroids = scaleAsteroids(stage, params.asteroidDensity);
+  const enemies = scaleEnemies(stage, asteroids, params.enemyDensity);
+
+  if (asteroids === stage.asteroids && enemies === stage.enemies) {
+    return stage;
+  }
+
   return {
     ...stage,
     asteroids,
+    enemies,
   };
 }

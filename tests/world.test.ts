@@ -5,14 +5,19 @@ import {
   CANNON_OVERLOAD_DAMAGE,
   CANNON_OVERLOAD_MS,
   ENEMY_PROJECTILE_DAMAGE,
+  ENEMY_PROJECTILE_SPEED,
   FIXED_DT_MS,
   HEAL_BREAKABLE,
   HEAL_HEAVY_BREAKABLE,
   HOOK_MAX_CHAIN_LENGTH,
   MAX_ASTEROID_DENSITY,
+  MAX_ENEMY_DENSITY,
+  MAX_HOOK_REEL_SPEED,
   MAX_ROBOT_SPEED,
+  MIN_ENEMY_DENSITY,
+  MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
-  OOB_MARGIN_LEFT,
+  PROJECTILE_SPEED,
   PROPULSION_DURATION_MS,
   ROBOT_MAX_HP,
   SCORE_BREAKABLE,
@@ -504,7 +509,7 @@ describe('GameWorld', () => {
         { id: createEnemyId('exit-turret'), x: 1120, y: 500, radius: 18, hp: 2, fireIntervalMs: 120 },
       ],
     });
-    const world = new GameWorld([stage], 0, { oobExtraMargin: 0 });
+    const world = new GameWorld([stage]);
 
     world.step({
       aimWorld: { x: 1120, y: 220 },
@@ -580,39 +585,7 @@ describe('GameWorld', () => {
     expect(finalSnap.robot.hp).toBe(hpAtPropulsionStart);
   });
 
-  it('applies devParams live for oobExtraMargin and scrollSpeedScale and rebuilds on asteroidDensity', () => {
-    const stage = makeSandboxStage({ scrollSpeed: 100, robotSpawn: { x: 100, y: 360 } });
-    const tightWorld = new GameWorld([stage], 0, { oobExtraMargin: 0, scrollSpeedScale: 1 });
-    const looseWorld = new GameWorld([stage], 0, { oobExtraMargin: 200, scrollSpeedScale: 1 });
-
-    tightWorld.start();
-    looseWorld.start();
-
-    let tightSteps = 0;
-    for (let i = 0; i < 300; i++) {
-      tightWorld.step(idleInput());
-      tightSteps++;
-      if (tightWorld.getSnapshot().phase.kind === 'dead') break;
-    }
-
-    let looseSteps = 0;
-    for (let i = 0; i < 300; i++) {
-      looseWorld.step(idleInput());
-      looseSteps++;
-      if (looseWorld.getSnapshot().phase.kind === 'dead') break;
-    }
-
-    expect(tightWorld.getSnapshot().phase).toEqual({
-      kind: 'dead',
-      reason: { kind: 'signalLost', boundary: 'left' },
-    });
-    expect(looseWorld.getSnapshot().phase).toEqual({
-      kind: 'dead',
-      reason: { kind: 'signalLost', boundary: 'left' },
-    });
-    expect(looseSteps).toBeGreaterThan(tightSteps + 60);
-    expect(looseWorld.getSnapshot().oobMargins.left).toBe(OOB_MARGIN_LEFT + 200);
-
+  it('applies devParams for scrollSpeedScale, asteroidDensity, enemyDensity, hookReelSpeed, and projectileSpeedScale', () => {
     const liveWorld = new GameWorld(STAGES, 0);
     liveWorld.start();
     for (let i = 0; i < 30; i++) {
@@ -621,7 +594,7 @@ describe('GameWorld', () => {
     const camBefore = liveWorld.getSnapshot().cameraX;
     const elapsedBefore = liveWorld.getSnapshot().elapsedMs;
 
-    liveWorld.setDevParams({ scrollSpeedScale: 2, oobExtraMargin: 180 });
+    liveWorld.setDevParams({ scrollSpeedScale: 2 });
     expect(liveWorld.getSnapshot().elapsedMs).toBe(elapsedBefore);
     expect(liveWorld.getSnapshot().effectiveScrollSpeed).toBeCloseTo(
       STAGES[0]!.scrollSpeed * 2,
@@ -638,9 +611,100 @@ describe('GameWorld', () => {
     expect(denseSnap.phase).toEqual({ kind: 'ready' });
     expect(denseSnap.asteroids.length).toBeGreaterThan(baseAsteroidCount);
 
-    liveWorld.setDevParams({ asteroidDensity: 99, scrollSpeedScale: 0.01 });
+    const baseEnemyCount = STAGES[0]!.enemies.length;
+    liveWorld.setDevParams({ enemyDensity: 0 });
+    expect(liveWorld.getSnapshot().phase).toEqual({ kind: 'ready' });
+    expect(liveWorld.getSnapshot().enemies).toHaveLength(0);
+
+    liveWorld.setDevParams({ enemyDensity: 2 });
+    expect(liveWorld.getSnapshot().enemies.length).toBeGreaterThan(baseEnemyCount);
+
+    // hookReelSpeed scales reel rate
+    const reelStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('reel-dev-anchor'), kind: 'anchor', x: 560, y: 360, radius: 40 },
+      ],
+    });
+    const slowReelWorld = new GameWorld([reelStage], 0, { hookReelSpeed: 80 });
+    const fastReelWorld = new GameWorld([reelStage], 0, { hookReelSpeed: 280 });
+    for (const w of [slowReelWorld, fastReelWorld]) {
+      w.step({
+        aimWorld: { x: 560, y: 360 },
+        toggleLeftHook: true,
+        toggleRightHook: false,
+        fireCannon: false,
+      });
+      for (let i = 0; i < 20; i++) {
+        w.step(idleInput({ x: 560, y: 360 }));
+        if (w.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+      }
+      for (let i = 0; i < 25; i++) {
+        w.step({
+          aimWorld: { x: 560, y: 360 },
+          toggleLeftHook: false,
+          toggleRightHook: false,
+          fireCannon: false,
+          holdLeftHook: true,
+        });
+      }
+    }
+    const slowHook = slowReelWorld.getSnapshot().robot.hooks.left;
+    const fastHook = fastReelWorld.getSnapshot().robot.hooks.left;
+    expect(slowHook.kind).toBe('anchored');
+    expect(fastHook.kind).toBe('anchored');
+    if (slowHook.kind === 'anchored' && fastHook.kind === 'anchored') {
+      expect(fastHook.chainLength).toBeLessThan(slowHook.chainLength - 40);
+    }
+
+    // projectileSpeedScale scales both player and enemy projectile speeds
+    const projStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      enemies: [{ id: createEnemyId('speed-e'), x: 600, y: 360, radius: 18, hp: 2, fireIntervalMs: 100 }],
+    });
+    const projWorld = new GameWorld([projStage], 0, { projectileSpeedScale: 1.5 });
+    projWorld.step({
+      aimWorld: { x: 300, y: 100 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    const playerProj = projWorld.getSnapshot().projectiles.find((p) => p.owner === 'player');
+    expect(playerProj).toBeDefined();
+    expect(Math.hypot(playerProj!.velocity.x, playerProj!.velocity.y)).toBeCloseTo(
+      PROJECTILE_SPEED * 1.5,
+      1,
+    );
+
+    let enemyProjSpeed: number | undefined;
+    for (let i = 0; i < 20; i++) {
+      projWorld.step(idleInput({ x: 300, y: 100 }));
+      const ep = projWorld.getSnapshot().projectiles.find((p) => p.owner === 'enemy');
+      if (ep) {
+        enemyProjSpeed = Math.hypot(ep.velocity.x, ep.velocity.y);
+        break;
+      }
+    }
+    expect(enemyProjSpeed).toBeCloseTo(ENEMY_PROJECTILE_SPEED * 1.5, 1);
+
+    // Clamping bounds
+    liveWorld.setDevParams({
+      asteroidDensity: 99,
+      enemyDensity: -5,
+      hookReelSpeed: 999,
+      projectileSpeedScale: 0.01,
+      scrollSpeedScale: 0.01,
+    });
     expect(liveWorld.getDevParams().asteroidDensity).toBe(MAX_ASTEROID_DENSITY);
+    expect(liveWorld.getDevParams().enemyDensity).toBe(MIN_ENEMY_DENSITY);
+    expect(liveWorld.getDevParams().hookReelSpeed).toBe(MAX_HOOK_REEL_SPEED);
+    expect(liveWorld.getDevParams().projectileSpeedScale).toBe(MIN_PROJECTILE_SPEED_SCALE);
     expect(liveWorld.getDevParams().scrollSpeedScale).toBe(MIN_SCROLL_SPEED_SCALE);
+
+    liveWorld.setDevParams({ enemyDensity: 99 });
+    expect(liveWorld.getDevParams().enemyDensity).toBe(MAX_ENEMY_DENSITY);
   });
 
   it('reels the robot toward an anchored asteroid and shortens chainLength while hook is held', () => {
@@ -1061,7 +1125,7 @@ describe('GameWorld', () => {
       scrollSpeed: 1,
       robotSpawn: { x: 400, y: 30 },
     });
-    const world = new GameWorld([stage], 0, { oobExtraMargin: 0 });
+    const world = new GameWorld([stage]);
 
     // Fire downward to recoil upward out of the top edge
     world.step({
@@ -1119,16 +1183,12 @@ describe('GameWorld', () => {
   });
 
   it('drains signal faster on the left boundary than on right, top, or bottom boundaries', () => {
-    const leftWorld = new GameWorld(
-      [makeSandboxStage({ scrollSpeed: 600, robotSpawn: { x: 10, y: 360 } })],
-      0,
-      { oobExtraMargin: 0 },
-    );
-    const rightWorld = new GameWorld(
-      [makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 } })],
-      0,
-      { oobExtraMargin: 0 },
-    );
+    const leftWorld = new GameWorld([
+      makeSandboxStage({ scrollSpeed: 600, robotSpawn: { x: 10, y: 360 } }),
+    ]);
+    const rightWorld = new GameWorld([
+      makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 } }),
+    ]);
 
     leftWorld.start();
     rightWorld.step({
@@ -1387,6 +1447,13 @@ describe('GameWorld', () => {
     }
     expect(world.getSnapshot().enemies).toHaveLength(0);
     expect(world.getSnapshot().score).toBe(SCORE_ENEMY);
+    for (
+      let i = 0;
+      i < 60 && world.getSnapshot().projectiles.some((p) => p.owner === 'enemy');
+      i++
+    ) {
+      world.step(idleInput({ x: 250, y: 360 }));
+    }
     const hpBeforeBreakable = world.getSnapshot().robot.hp;
 
     // Shatter breakable asteroid -> +SCORE_BREAKABLE and +HEAL_BREAKABLE
@@ -1518,5 +1585,72 @@ describe('GameWorld', () => {
     expect(destroyedEvent?.scoreAwarded).toBe(SCORE_ENEMY);
     expect(killWorld.getSnapshot().enemies).toHaveLength(0);
     expect(killWorld.getSnapshot().score).toBe(SCORE_ENEMY);
+  });
+
+  it('gently centers the robot and equalizes chain lengths when anchored to a close and far asteroid', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 380, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('close-a'), kind: 'anchor', x: 260, y: 360, radius: 40 },
+        { id: createAsteroidId('far-a'), kind: 'anchor', x: 760, y: 360, radius: 40 },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    world.step({
+      aimWorld: { x: 260, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 260, y: 360 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+
+    world.step({
+      aimWorld: { x: 760, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 30; i++) {
+      world.step(idleInput({ x: 760, y: 360 }));
+      if (world.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    const before = world.getSnapshot();
+    const leftBefore = before.robot.hooks.left;
+    const rightBefore = before.robot.hooks.right;
+    expect(leftBefore.kind).toBe('anchored');
+    expect(rightBefore.kind).toBe('anchored');
+    if (leftBefore.kind !== 'anchored' || rightBefore.kind !== 'anchored') return;
+
+    const mid = {
+      x: (leftBefore.worldAnchor.x + rightBefore.worldAnchor.x) * 0.5,
+      y: (leftBefore.worldAnchor.y + rightBefore.worldAnchor.y) * 0.5,
+    };
+    const initialChainDiff = Math.abs(leftBefore.chainLength - rightBefore.chainLength);
+    const initialDistToMid = distance(before.robot.position, mid);
+    expect(initialChainDiff).toBeGreaterThan(150);
+
+    for (let i = 0; i < 90; i++) {
+      world.step(idleInput({ x: 760, y: 360 }));
+    }
+
+    const after = world.getSnapshot();
+    const leftAfter = after.robot.hooks.left;
+    const rightAfter = after.robot.hooks.right;
+    expect(leftAfter.kind).toBe('anchored');
+    expect(rightAfter.kind).toBe('anchored');
+    if (leftAfter.kind !== 'anchored' || rightAfter.kind !== 'anchored') return;
+
+    const afterChainDiff = Math.abs(leftAfter.chainLength - rightAfter.chainLength);
+    const afterDistToMid = distance(after.robot.position, mid);
+
+    expect(afterChainDiff).toBeLessThan(initialChainDiff * 0.25);
+    expect(afterDistToMid).toBeLessThan(initialDistToMid - 25);
+    expect(after.robot.position.x).toBeGreaterThan(before.robot.position.x + 25);
   });
 });

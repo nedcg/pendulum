@@ -19,6 +19,8 @@ import {
   CANNON_OVERLOAD_RECOIL_MULTIPLIER,
   CANNON_RECOIL_SPEED,
   DEFAULT_DEV_PARAMS,
+  DUAL_HOOK_CENTER_ACCEL,
+  DUAL_HOOK_EQUALIZE_SPEED,
   ENEMY_BOB_AMPLITUDE,
   ENEMY_BOB_SPEED,
   ENEMY_DETECT_RANGE,
@@ -33,21 +35,22 @@ import {
   HOOK_LAUNCH_SPEED,
   HOOK_MAX_CHAIN_LENGTH,
   HOOK_MIN_CHAIN_LENGTH,
+  HOOK_REEL_PULL_ACCEL,
   HOOK_REEL_SPEED,
   HOOK_RETRACT_SNAP_DISTANCE,
   HOOK_RETRACT_SPEED,
   HOOK_SOLVER_ITERATIONS,
   MAX_ASTEROID_DENSITY,
-  MAX_OOB_EXTRA_MARGIN,
+  MAX_ENEMY_DENSITY,
+  MAX_HOOK_REEL_SPEED,
+  MAX_PROJECTILE_SPEED_SCALE,
   MAX_ROBOT_SPEED,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
-  MIN_OOB_EXTRA_MARGIN,
+  MIN_ENEMY_DENSITY,
+  MIN_HOOK_REEL_SPEED,
+  MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
-  OOB_MARGIN_BOTTOM,
-  OOB_MARGIN_LEFT,
-  OOB_MARGIN_RIGHT,
-  OOB_MARGIN_TOP,
   PROJECTILE_LIFETIME_MS,
   PROJECTILE_RADIUS,
   PROJECTILE_SPEED,
@@ -102,7 +105,6 @@ import {
   type HookHand,
   type HookState,
   type InputFrame,
-  type OobMargins,
   type ProjectileId,
   type ProjectileOwner,
   type ProjectileSnapshot,
@@ -166,10 +168,20 @@ function normalizeDevParams(
       MIN_ASTEROID_DENSITY,
       MAX_ASTEROID_DENSITY,
     ),
-    oobExtraMargin: clamp(
-      patch?.oobExtraMargin ?? base.oobExtraMargin,
-      MIN_OOB_EXTRA_MARGIN,
-      MAX_OOB_EXTRA_MARGIN,
+    enemyDensity: clamp(
+      patch?.enemyDensity ?? base.enemyDensity,
+      MIN_ENEMY_DENSITY,
+      MAX_ENEMY_DENSITY,
+    ),
+    hookReelSpeed: clamp(
+      patch?.hookReelSpeed ?? base.hookReelSpeed,
+      MIN_HOOK_REEL_SPEED,
+      MAX_HOOK_REEL_SPEED,
+    ),
+    projectileSpeedScale: clamp(
+      patch?.projectileSpeedScale ?? base.projectileSpeedScale,
+      MIN_PROJECTILE_SPEED_SCALE,
+      MAX_PROJECTILE_SPEED_SCALE,
     ),
     scrollSpeedScale: clamp(
       patch?.scrollSpeedScale ?? base.scrollSpeedScale,
@@ -274,10 +286,11 @@ export class GameWorld {
 
   setDevParams(patch: Partial<DevParams>): void {
     const next = normalizeDevParams(patch, this.devParams);
-    const densityChanged =
-      Math.abs(next.asteroidDensity - this.devParams.asteroidDensity) > 1e-6;
+    const stageLayoutChanged =
+      Math.abs(next.asteroidDensity - this.devParams.asteroidDensity) > 1e-6 ||
+      Math.abs(next.enemyDensity - this.devParams.enemyDensity) > 1e-6;
     this.devParams = next;
-    if (densityChanged) {
+    if (stageLayoutChanged) {
       this.destroy();
       this.buildStage(this.stageIndex);
     }
@@ -374,6 +387,7 @@ export class GameWorld {
     this.clampRobotSpeed();
 
     this.stepHooks(dtSec, holdHooks, events);
+    this.balanceDualHooks(dtSec);
     this.solveTautHooks(dtSec);
     this.clampRobotSpeed();
 
@@ -444,7 +458,6 @@ export class GameWorld {
       cameraX: this.cameraX,
       viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT,
-      oobMargins: this.getOobMargins(),
       signal: {
         strength: this.signalStrength,
         drainingBoundary: this.signalDrainingBoundary,
@@ -734,7 +747,7 @@ export class GameWorld {
       id,
       owner: 'player',
       position: origin,
-      velocity: scale(direction, PROJECTILE_SPEED),
+      velocity: scale(direction, PROJECTILE_SPEED * this.devParams.projectileSpeedScale),
       radius: profile.projectileRadius,
       damage: profile.damage,
       pushMultiplier: profile.pushMultiplier,
@@ -893,12 +906,14 @@ export class GameWorld {
             let chainLength = hook.chainLength;
             if (reeling) {
               const dist = distance(this.robotBody.position, worldAnchor);
+              const reelSpeed = this.devParams.hookReelSpeed;
+              const reelPullAccel = HOOK_REEL_PULL_ACCEL * (reelSpeed / HOOK_REEL_SPEED);
               chainLength = clamp(
-                dist - HOOK_REEL_SPEED * dtSec,
+                dist - reelSpeed * dtSec,
                 HOOK_MIN_CHAIN_LENGTH,
                 hook.chainLength,
               );
-              applyHookReelPull(this.robotBody, ast.body, worldAnchor, dtSec);
+              applyHookReelPull(this.robotBody, ast.body, worldAnchor, dtSec, reelPullAccel);
             }
             this.hooks[hand] = {
               ...hook,
@@ -913,6 +928,58 @@ export class GameWorld {
           const _exhaustive: never = hook;
           return _exhaustive;
         }
+      }
+    }
+  }
+
+  private balanceDualHooks(dtSec: number): void {
+    const left = this.hooks.left;
+    const right = this.hooks.right;
+    if (left.kind !== 'anchored' || right.kind !== 'anchored') {
+      return;
+    }
+    if (left.reeling || right.reeling) {
+      return;
+    }
+
+    const anchorL = left.worldAnchor;
+    const anchorR = right.worldAnchor;
+    const span = distance(anchorL, anchorR);
+    const avgChain = (left.chainLength + right.chainLength) * 0.5;
+    const targetChain = clamp(
+      Math.max(avgChain, span * 0.5 + 8),
+      HOOK_MIN_CHAIN_LENGTH,
+      HOOK_MAX_CHAIN_LENGTH,
+    );
+
+    const maxStep = DUAL_HOOK_EQUALIZE_SPEED * dtSec;
+    const nextLeftChain =
+      left.chainLength + clamp(targetChain - left.chainLength, -maxStep, maxStep);
+    const nextRightChain =
+      right.chainLength + clamp(targetChain - right.chainLength, -maxStep, maxStep);
+
+    this.hooks.left = { ...left, chainLength: nextLeftChain };
+    this.hooks.right = { ...right, chainLength: nextRightChain };
+
+    const robotPos = this.robotBody.position;
+    const distL = distance(robotPos, anchorL);
+    const distR = distance(robotPos, anchorR);
+    const imbalance = Math.abs(distL - distR);
+    if (imbalance > 4) {
+      const mid: Vec2 = {
+        x: (anchorL.x + anchorR.x) * 0.5,
+        y: (anchorL.y + anchorR.y) * 0.5,
+      };
+      const toMid = sub(mid, robotPos);
+      const toMidDist = length(toMid);
+      if (toMidDist > 1e-6) {
+        const dir = scale(toMid, 1 / toMidDist);
+        const strength = clamp(imbalance / 140, 0, 1);
+        const deltaV = strength * DUAL_HOOK_CENTER_ACCEL * dtSec * FIXED_DT_SEC;
+        Matter.Body.setVelocity(this.robotBody, {
+          x: this.robotBody.velocity.x + dir.x * deltaV,
+          y: this.robotBody.velocity.y + dir.y * deltaV,
+        });
       }
     }
   }
@@ -997,7 +1064,7 @@ export class GameWorld {
             id,
             owner: 'enemy',
             position: origin,
-            velocity: scale(direction, ENEMY_PROJECTILE_SPEED),
+            velocity: scale(direction, ENEMY_PROJECTILE_SPEED * this.devParams.projectileSpeedScale),
             radius: ENEMY_PROJECTILE_RADIUS,
             damage: ENEMY_PROJECTILE_DAMAGE,
             pushMultiplier: 0,
@@ -1379,16 +1446,6 @@ export class GameWorld {
     return false;
   }
 
-  private getOobMargins(): OobMargins {
-    const extra = this.devParams.oobExtraMargin;
-    return {
-      left: OOB_MARGIN_LEFT + extra,
-      right: OOB_MARGIN_RIGHT + extra,
-      top: OOB_MARGIN_TOP + extra,
-      bottom: OOB_MARGIN_BOTTOM + extra,
-    };
-  }
-
   private getEffectiveScrollSpeed(): number {
     return this.stage.scrollSpeed * this.devParams.scrollSpeedScale;
   }
@@ -1409,9 +1466,7 @@ export class GameWorld {
 
     if (boundary !== null) {
       this.signalDrainingBoundary = boundary;
-      const baseGraceMs = boundary === 'left' ? SIGNAL_GRACE_LEFT_MS : SIGNAL_GRACE_OTHER_MS;
-      const graceScale = 1 + this.devParams.oobExtraMargin / 240;
-      const graceDurationMs = baseGraceMs * graceScale;
+      const graceDurationMs = boundary === 'left' ? SIGNAL_GRACE_LEFT_MS : SIGNAL_GRACE_OTHER_MS;
       this.signalStrength = Math.max(0, this.signalStrength - dtMs / graceDurationMs);
 
       if (this.signalStrength <= 0) {
