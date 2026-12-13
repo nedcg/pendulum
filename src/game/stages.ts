@@ -1,0 +1,216 @@
+import {
+  ROBOT_RADIUS,
+  STAGE_SPAWN_CLEARANCE,
+  VIEWPORT_HEIGHT,
+  VIEWPORT_WIDTH,
+} from './config';
+import { distance } from './math';
+import {
+  createAsteroidId,
+  type AsteroidConfig,
+  type StageDefinition,
+} from './types';
+
+function anchor(id: string, x: number, y: number, radius: number): AsteroidConfig {
+  return {
+    id: createAsteroidId(id),
+    kind: 'anchor',
+    x,
+    y,
+    radius,
+  };
+}
+
+function breakable(
+  id: string,
+  x: number,
+  y: number,
+  radius: number,
+  hp: number,
+): AsteroidConfig {
+  return {
+    id: createAsteroidId(id),
+    kind: 'breakable',
+    x,
+    y,
+    radius,
+    hp,
+  };
+}
+
+export const STAGES: readonly StageDefinition[] = [
+  {
+    id: 'stage-1-drift-yard',
+    name: 'Drift Yard',
+    length: 3600,
+    scrollSpeed: 65,
+    robotSpawn: { x: 220, y: 360 },
+    finishPortal: { x: 3440, y: 360, radius: 56 },
+    asteroids: [
+      anchor('s1-a1', 420, 210, 46),
+      anchor('s1-a2', 490, 520, 44),
+      breakable('s1-b1', 700, 360, 30, 1),
+      anchor('s1-a3', 820, 190, 48),
+      anchor('s1-a4', 1020, 510, 46),
+      breakable('s1-b2', 1180, 310, 28, 1),
+      anchor('s1-a5', 1340, 220, 50),
+      anchor('s1-a6', 1560, 500, 44),
+      breakable('s1-b3', 1730, 360, 32, 1),
+      anchor('s1-a7', 1900, 200, 46),
+      anchor('s1-a8', 2140, 520, 48),
+      breakable('s1-b4', 2290, 340, 30, 1),
+      anchor('s1-a9', 2460, 210, 46),
+      anchor('s1-a10', 2700, 500, 46),
+      breakable('s1-b5', 2860, 360, 30, 1),
+      anchor('s1-a11', 3020, 230, 44),
+      anchor('s1-a12', 3180, 500, 42),
+    ],
+  },
+  {
+    id: 'stage-2-debris-chokepoint',
+    name: 'Debris Chokepoint',
+    length: 4400,
+    scrollSpeed: 80,
+    robotSpawn: { x: 220, y: 360 },
+    finishPortal: { x: 4240, y: 360, radius: 56 },
+    asteroids: [
+      anchor('s2-a1', 430, 200, 46),
+      anchor('s2-a2', 460, 530, 46),
+      breakable('s2-b1', 680, 310, 34, 2),
+      breakable('s2-b2', 690, 420, 30, 1),
+      anchor('s2-a3', 900, 190, 50),
+      anchor('s2-a4', 960, 540, 48),
+      breakable('s2-b3', 1200, 360, 36, 2),
+      anchor('s2-a5', 1420, 220, 48),
+      anchor('s2-a6', 1480, 510, 46),
+      breakable('s2-b4', 1710, 290, 32, 1),
+      breakable('s2-b5', 1740, 430, 34, 2),
+      anchor('s2-a7', 1980, 180, 46),
+      anchor('s2-a8', 2060, 530, 48),
+      breakable('s2-b6', 2300, 355, 38, 2),
+      anchor('s2-a9', 2540, 210, 50),
+      anchor('s2-a10', 2620, 515, 46),
+      breakable('s2-b7', 2860, 300, 32, 2),
+      breakable('s2-b8', 2890, 425, 30, 1),
+      anchor('s2-a11', 3140, 200, 46),
+      anchor('s2-a12', 3240, 520, 48),
+      breakable('s2-b9', 3500, 360, 36, 2),
+      anchor('s2-a13', 3760, 220, 46),
+      anchor('s2-a14', 3900, 510, 44),
+    ],
+  },
+  {
+    id: 'stage-3-slingshot-run',
+    name: 'Slingshot Run',
+    length: 5200,
+    scrollSpeed: 98,
+    robotSpawn: { x: 220, y: 360 },
+    finishPortal: { x: 5030, y: 360, radius: 56 },
+    asteroids: [
+      anchor('s3-a1', 450, 200, 44),
+      anchor('s3-a2', 780, 520, 44),
+      breakable('s3-b1', 980, 340, 32, 1),
+      anchor('s3-a3', 1140, 185, 46),
+      breakable('s3-b2', 1360, 390, 34, 2),
+      anchor('s3-a4', 1520, 530, 46),
+      anchor('s3-a5', 1880, 195, 44),
+      breakable('s3-b3', 2090, 350, 34, 2),
+      anchor('s3-a6', 2260, 520, 46),
+      breakable('s3-b4', 2480, 280, 30, 1),
+      anchor('s3-a7', 2640, 190, 44),
+      anchor('s3-a8', 2980, 525, 48),
+      breakable('s3-b5', 3200, 360, 36, 2),
+      anchor('s3-a9', 3380, 195, 44),
+      anchor('s3-a10', 3720, 515, 46),
+      breakable('s3-b6', 3940, 310, 32, 1),
+      breakable('s3-b7', 3960, 430, 32, 2),
+      anchor('s3-a11', 4160, 205, 46),
+      anchor('s3-a12', 4500, 510, 46),
+      anchor('s3-a13', 4740, 230, 42),
+    ],
+  },
+];
+
+export function validateStageDefinition(stage: StageDefinition): readonly string[] {
+  const errors: string[] = [];
+
+  if (stage.id.trim().length === 0) {
+    errors.push('Stage id must be non-empty');
+  }
+  if (stage.name.trim().length === 0) {
+    errors.push('Stage name must be non-empty');
+  }
+  if (stage.length < VIEWPORT_WIDTH) {
+    errors.push(`Stage length (${stage.length}) must be >= ${VIEWPORT_WIDTH}`);
+  }
+  if (stage.scrollSpeed <= 0) {
+    errors.push(`Stage scrollSpeed (${stage.scrollSpeed}) must be positive`);
+  }
+
+  if (
+    stage.robotSpawn.x <= ROBOT_RADIUS ||
+    stage.robotSpawn.x >= VIEWPORT_WIDTH - ROBOT_RADIUS ||
+    stage.robotSpawn.y <= ROBOT_RADIUS ||
+    stage.robotSpawn.y >= VIEWPORT_HEIGHT - ROBOT_RADIUS
+  ) {
+    errors.push('Robot spawn must be inside the initial viewport with radius margin');
+  }
+
+  const finalCameraX = stage.length - VIEWPORT_WIDTH;
+  const portal = stage.finishPortal;
+  if (portal.radius <= 0) {
+    errors.push('Finish portal radius must be positive');
+  }
+  if (
+    portal.x - portal.radius < finalCameraX ||
+    portal.x + portal.radius > stage.length ||
+    portal.y - portal.radius < 0 ||
+    portal.y + portal.radius > VIEWPORT_HEIGHT
+  ) {
+    errors.push('Finish portal must lie inside the final viewport');
+  }
+
+  const seenIds = new Set<string>();
+  for (let i = 0; i < stage.asteroids.length; i++) {
+    const ast = stage.asteroids[i];
+    if (!ast) continue;
+
+    if (seenIds.has(ast.id)) {
+      errors.push(`Duplicate asteroid id: ${ast.id}`);
+    }
+    seenIds.add(ast.id);
+
+    if (ast.radius <= 0) {
+      errors.push(`Asteroid ${ast.id} must have positive radius`);
+    }
+    if (ast.kind === 'breakable' && ast.hp <= 0) {
+      errors.push(`Breakable asteroid ${ast.id} must have positive hp`);
+    }
+
+    const distToSpawn = distance(stage.robotSpawn, { x: ast.x, y: ast.y });
+    const minSpawnDist = ROBOT_RADIUS + ast.radius + STAGE_SPAWN_CLEARANCE;
+    if (distToSpawn < minSpawnDist) {
+      errors.push(
+        `Asteroid ${ast.id} is too close to robot spawn (${distToSpawn.toFixed(1)} < ${minSpawnDist})`,
+      );
+    }
+
+    if (ast.kind === 'anchor') {
+      const distToPortal = distance(portal, { x: ast.x, y: ast.y });
+      if (distToPortal < portal.radius + ast.radius) {
+        errors.push(`Anchor asteroid ${ast.id} overlaps finish portal`);
+      }
+    }
+
+    for (let j = i + 1; j < stage.asteroids.length; j++) {
+      const other = stage.asteroids[j];
+      if (!other) continue;
+      const centerDist = distance({ x: ast.x, y: ast.y }, { x: other.x, y: other.y });
+      if (centerDist < ast.radius + other.radius) {
+        errors.push(`Asteroids ${ast.id} and ${other.id} overlap`);
+      }
+    }
+  }
+
+  return errors;
+}
