@@ -624,7 +624,7 @@ export class PlayScene extends Phaser.Scene {
   private createOverlay(): void {
     const panel = this.add.graphics();
     const title = this.add
-      .text(0, -56, '', {
+      .text(0, -66, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '32px',
         fontStyle: 'bold',
@@ -646,7 +646,7 @@ export class PlayScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const prompt = this.add
-      .text(0, 62, '', {
+      .text(0, 72, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '14px',
         fontStyle: 'bold',
@@ -692,7 +692,8 @@ export class PlayScene extends Phaser.Scene {
         this.overlay.title.setText('THE PENDULUM');
         this.overlay.body.setText(
           `Stage ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName}\n` +
-            'Q/LMB & E/RMB toggle hooks (hold to reel) · SPACE cannon (hold to charge, dual-hook overload)',
+            'Q/LMB & E/RMB toggle hooks (hold to reel)\n' +
+            'SPACE fires cannon (hold to charge · dual-hook overload)',
         );
         this.overlay.prompt.setText('Fire cannon or launch either hook to begin');
         break;
@@ -734,7 +735,7 @@ export class PlayScene extends Phaser.Scene {
     this.overlay.prompt.setColor(promptColor);
 
     const cardW = 740;
-    const cardH = 204;
+    const cardH = 224;
     const panel = this.overlay.panel;
     panel.clear();
     panel.fillStyle(0x09101f, 0.9);

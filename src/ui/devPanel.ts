@@ -129,6 +129,7 @@ export class DevPanel {
     toggleButton.setAttribute('aria-controls', 'dev-panel');
     toggleButton.addEventListener('click', () => {
       this.toggle();
+      toggleButton.blur();
     });
 
     const panelBody = document.createElement('div');
@@ -183,6 +184,7 @@ export class DevPanel {
     resetButton.textContent = 'Reset Defaults';
     resetButton.addEventListener('click', () => {
       options.onReset();
+      resetButton.blur();
     });
 
     panelBody.append(title, densityRow.row, oobRow.row, scrollRow.row, resetButton);
@@ -208,6 +210,9 @@ export class DevPanel {
     if (this.toggleButton) {
       this.toggleButton.setAttribute('aria-expanded', String(this.open));
       this.toggleButton.classList.toggle('is-open', this.open);
+    }
+    if (!this.open && this.root && document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
+      document.activeElement.blur();
     }
   }
 
