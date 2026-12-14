@@ -1,3 +1,11 @@
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_TOUCH_CONTROLS_MODE,
+  parseTouchControlsMode,
+  sanitizeLocaleCode,
+  type TouchControlsMode,
+} from '../i18n/types';
+
 export interface SaveRunData {
   readonly stageIndex: number;
   readonly score: number;
@@ -7,11 +15,15 @@ export interface SaveRunData {
 export interface GameOptions {
   readonly muted: boolean;
   readonly screenShake: boolean;
+  readonly locale: string;
+  readonly touchControls: TouchControlsMode;
 }
 
 export const DEFAULT_GAME_OPTIONS: GameOptions = {
   muted: false,
   screenShake: true,
+  locale: DEFAULT_LOCALE,
+  touchControls: DEFAULT_TOUCH_CONTROLS_MODE,
 };
 
 const SAVE_RUN_KEY = 'pendulum:saveRun:v1';
@@ -83,6 +95,8 @@ function parseGameOptions(raw: unknown): GameOptions {
       typeof raw.screenShake === 'boolean'
         ? raw.screenShake
         : DEFAULT_GAME_OPTIONS.screenShake,
+    locale: sanitizeLocaleCode(raw.locale),
+    touchControls: parseTouchControlsMode(raw.touchControls),
   };
 }
 
@@ -148,19 +162,24 @@ export function loadOptions(): GameOptions {
   }
 }
 
-export function saveOptions(options: GameOptions): void {
+export function saveOptions(options: Partial<GameOptions>): void {
   const storage = getStorage();
   if (!storage) {
     return;
   }
+  const current = loadOptions();
+  const next: GameOptions = {
+    muted: typeof options.muted === 'boolean' ? options.muted : current.muted,
+    screenShake:
+      typeof options.screenShake === 'boolean' ? options.screenShake : current.screenShake,
+    locale: options.locale !== undefined ? sanitizeLocaleCode(options.locale) : current.locale,
+    touchControls:
+      options.touchControls !== undefined
+        ? parseTouchControlsMode(options.touchControls)
+        : current.touchControls,
+  };
   try {
-    storage.setItem(
-      GAME_OPTIONS_KEY,
-      JSON.stringify({
-        muted: Boolean(options.muted),
-        screenShake: Boolean(options.screenShake),
-      }),
-    );
+    storage.setItem(GAME_OPTIONS_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota or security errors
   }

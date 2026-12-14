@@ -3069,7 +3069,11 @@ describe('GameWorld', () => {
       expect(loadSaveRun()).toBeNull();
 
       saveOptions({ muted: true, screenShake: false });
-      expect(loadOptions()).toEqual({ muted: true, screenShake: false });
+      expect(loadOptions()).toEqual({
+        ...DEFAULT_GAME_OPTIONS,
+        muted: true,
+        screenShake: false,
+      });
 
       // Corrupt JSON falls back cleanly
       store.set('pendulum:saveRun:v1', '{not valid json');
