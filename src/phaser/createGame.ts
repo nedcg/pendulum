@@ -20,6 +20,9 @@ export function createGame(parent: string | HTMLElement): Phaser.Game {
       width: VIEWPORT_WIDTH,
       height: VIEWPORT_HEIGHT,
     },
+    input: {
+      activePointers: 4,
+    },
     scene: [TitleScene, PlayScene],
   };
 

@@ -15,6 +15,8 @@ import {
   MIN_SCROLL_SPEED_SCALE,
 } from '../game/config';
 import type { DevParams } from '../game/types';
+import type { TranslationKey } from '../i18n/defaultEn';
+import { i18n } from '../i18n/i18n';
 
 export interface DevPanelMeta {
   readonly asteroidCount: number;
@@ -49,6 +51,7 @@ function createSliderRow(config: {
   readonly onInput: (value: number) => void;
 }): {
   readonly row: HTMLDivElement;
+  readonly labelEl: HTMLLabelElement;
   readonly input: HTMLInputElement;
   readonly readout: HTMLSpanElement;
 } {
@@ -85,7 +88,12 @@ function createSliderRow(config: {
   });
 
   row.append(header, input);
-  return { row, input, readout };
+  return { row, labelEl, input, readout };
+}
+
+interface LocalizedElement {
+  readonly element: HTMLElement;
+  readonly key: TranslationKey;
 }
 
 export class DevPanel {
@@ -106,6 +114,8 @@ export class DevPanel {
   private readonly projectileSpeedReadout: HTMLSpanElement | null;
   private readonly scrollInput: HTMLInputElement | null;
   private readonly scrollReadout: HTMLSpanElement | null;
+  private readonly localizedElements: readonly LocalizedElement[];
+  private readonly unsubscribeI18n: (() => void) | null;
 
   private open = false;
   private lastDensityText = '';
@@ -135,6 +145,8 @@ export class DevPanel {
       this.projectileSpeedReadout = null;
       this.scrollInput = null;
       this.scrollReadout = null;
+      this.localizedElements = [];
+      this.unsubscribeI18n = null;
       return;
     }
 
@@ -154,7 +166,7 @@ export class DevPanel {
     toggleButton.type = 'button';
     toggleButton.id = 'dev-panel-toggle';
     toggleButton.className = 'dev-panel-toggle';
-    toggleButton.textContent = 'DEV';
+    toggleButton.textContent = i18n.t('dev.toggle');
     toggleButton.setAttribute('aria-expanded', 'false');
     toggleButton.setAttribute('aria-controls', 'dev-panel');
     toggleButton.addEventListener('click', () => {
@@ -169,11 +181,11 @@ export class DevPanel {
 
     const title = document.createElement('div');
     title.className = 'dev-panel-title';
-    title.textContent = 'DEV PARAMETERS';
+    title.textContent = i18n.t('dev.title');
 
     const densityRow = createSliderRow({
       id: 'dev-asteroid-density',
-      label: 'Asteroid Density',
+      label: i18n.t('dev.asteroidDensity'),
       min: MIN_ASTEROID_DENSITY,
       max: MAX_ASTEROID_DENSITY,
       step: 0.25,
@@ -185,7 +197,7 @@ export class DevPanel {
 
     const enemyRow = createSliderRow({
       id: 'dev-enemy-density',
-      label: 'Enemy Count',
+      label: i18n.t('dev.enemyCount'),
       min: MIN_ENEMY_DENSITY,
       max: MAX_ENEMY_DENSITY,
       step: 0.25,
@@ -197,7 +209,7 @@ export class DevPanel {
 
     const hookChainLengthRow = createSliderRow({
       id: 'dev-hook-chain-length',
-      label: 'Hook Chain Length',
+      label: i18n.t('dev.hookChainLength'),
       min: MIN_HOOK_MAX_CHAIN_LENGTH,
       max: MAX_HOOK_MAX_CHAIN_LENGTH,
       step: 10,
@@ -209,7 +221,7 @@ export class DevPanel {
 
     const hookReelRow = createSliderRow({
       id: 'dev-hook-reel-speed',
-      label: 'Hook Hold Speed',
+      label: i18n.t('dev.hookHoldSpeed'),
       min: MIN_HOOK_REEL_SPEED,
       max: MAX_HOOK_REEL_SPEED,
       step: 10,
@@ -221,7 +233,7 @@ export class DevPanel {
 
     const hookRepairRow = createSliderRow({
       id: 'dev-hook-repair-time',
-      label: 'Hook Repair Time',
+      label: i18n.t('dev.hookRepairTime'),
       min: MIN_HOOK_REPAIR_TIME_MS,
       max: MAX_HOOK_REPAIR_TIME_MS,
       step: 250,
@@ -233,7 +245,7 @@ export class DevPanel {
 
     const projectileSpeedRow = createSliderRow({
       id: 'dev-projectile-speed',
-      label: 'Projectile Speed',
+      label: i18n.t('dev.projectileSpeed'),
       min: MIN_PROJECTILE_SPEED_SCALE,
       max: MAX_PROJECTILE_SPEED_SCALE,
       step: 0.1,
@@ -245,7 +257,7 @@ export class DevPanel {
 
     const scrollRow = createSliderRow({
       id: 'dev-scroll-speed',
-      label: 'Scroll Speed Scale',
+      label: i18n.t('dev.scrollSpeedScale'),
       min: MIN_SCROLL_SPEED_SCALE,
       max: MAX_SCROLL_SPEED_SCALE,
       step: 0.1,
@@ -259,7 +271,7 @@ export class DevPanel {
     resetButton.type = 'button';
     resetButton.id = 'dev-reset-defaults';
     resetButton.className = 'dev-panel-reset';
-    resetButton.textContent = 'Reset Defaults';
+    resetButton.textContent = i18n.t('dev.resetDefaults');
     resetButton.addEventListener('click', () => {
       options.onReset();
       resetButton.blur();
@@ -296,6 +308,27 @@ export class DevPanel {
     this.projectileSpeedReadout = projectileSpeedRow.readout;
     this.scrollInput = scrollRow.input;
     this.scrollReadout = scrollRow.readout;
+    this.localizedElements = [
+      { element: toggleButton, key: 'dev.toggle' },
+      { element: title, key: 'dev.title' },
+      { element: densityRow.labelEl, key: 'dev.asteroidDensity' },
+      { element: enemyRow.labelEl, key: 'dev.enemyCount' },
+      { element: hookChainLengthRow.labelEl, key: 'dev.hookChainLength' },
+      { element: hookReelRow.labelEl, key: 'dev.hookHoldSpeed' },
+      { element: hookRepairRow.labelEl, key: 'dev.hookRepairTime' },
+      { element: projectileSpeedRow.labelEl, key: 'dev.projectileSpeed' },
+      { element: scrollRow.labelEl, key: 'dev.scrollSpeedScale' },
+      { element: resetButton, key: 'dev.resetDefaults' },
+    ];
+    this.unsubscribeI18n = i18n.onChange(() => {
+      this.refreshLabels();
+    });
+  }
+
+  refreshLabels(): void {
+    for (const item of this.localizedElements) {
+      item.element.textContent = i18n.t(item.key);
+    }
   }
 
   toggle(): void {
@@ -407,6 +440,7 @@ export class DevPanel {
   }
 
   destroy(): void {
+    this.unsubscribeI18n?.();
     this.root?.remove();
   }
 }

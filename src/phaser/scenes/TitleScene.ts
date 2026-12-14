@@ -7,6 +7,9 @@ import {
   type GameOptions,
   type SaveRunData,
 } from '../../game/storage';
+import type { TranslationKey } from '../../i18n/defaultEn';
+import { i18n } from '../../i18n/i18n';
+import type { TouchControlsMode } from '../../i18n/types';
 
 const FONT_FAMILY = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 const TEXT_RESOLUTION =
@@ -50,7 +53,9 @@ const TEXT_COLORS = {
 } as const;
 
 type MainMenuAction = 'newGame' | 'continueGame' | 'options' | 'history';
-type OptionRowId = 'audio' | 'screenShake' | 'clearSave' | 'back';
+type OptionRowId = 'audio' | 'screenShake' | 'language' | 'touchControls' | 'clearSave' | 'back';
+
+const TOUCH_CONTROLS_CYCLE: readonly TouchControlsMode[] = ['auto', 'on', 'off'];
 
 type TitleModalState =
   | { readonly kind: 'main' }
@@ -59,6 +64,7 @@ type TitleModalState =
 
 interface MenuRowElements {
   readonly action: MainMenuAction;
+  readonly labelKey: TranslationKey;
   readonly hitArea: Phaser.GameObjects.Rectangle;
   readonly accentBar: Phaser.GameObjects.Rectangle;
   readonly indexText: Phaser.GameObjects.Text;
@@ -68,6 +74,7 @@ interface MenuRowElements {
 
 interface OptionRowElements {
   readonly id: OptionRowId;
+  readonly labelKey: TranslationKey;
   readonly hitArea: Phaser.GameObjects.Rectangle;
   readonly accentBar: Phaser.GameObjects.Rectangle;
   readonly labelText: Phaser.GameObjects.Text;
@@ -83,34 +90,11 @@ interface DustMote {
   readonly tint: number;
 }
 
-interface HistorySection {
-  readonly heading: string;
-  readonly body: string;
+interface HistoryModalLayout {
+  readonly modalX: number;
+  readonly modalY: number;
+  readonly modalW: number;
 }
-
-const HISTORY_SECTIONS: readonly HistorySection[] = [
-  {
-    heading: '01 // COMMISSIONING',
-    body:
-      'Built in the Orbital Works Era as a deep-void concrete-ring maintenance bathyscaphe. ' +
-      'Bulbous riveted shell, twin salvage winches, and a stubby heavy-bore demolition cannon ' +
-      'for clearing masonry drift from the Colosseum-arched orbital silos.',
-  },
-  {
-    heading: '02 // THE SILENCE',
-    body:
-      'Decades after the original builders vanished, the automated sectors decayed into drifting ' +
-      'concrete rubble, rogue mining crawlers, and derelict patrol tugs. RIG-09 outlived its ' +
-      'foundry through weld-patched heat plates and salvaged brass fittings.',
-  },
-  {
-    heading: '03 // THE PASSAGE',
-    body:
-      'Now running the outer megastructure lanes toward the Sector 03 Oculus, Pendulum faces ' +
-      'older rebel rigs that never stood down — foremost among them RIG-04 "BALLAST", sealed ' +
-      'behind Civic Order 44.',
-  },
-];
 
 export class TitleScene extends Phaser.Scene {
   private modalState: TitleModalState = { kind: 'main' };
@@ -129,8 +113,25 @@ export class TitleScene extends Phaser.Scene {
   private optionsContainer: Phaser.GameObjects.Container | null = null;
   private optionRows: OptionRowElements[] = [];
   private historyContainer: Phaser.GameObjects.Container | null = null;
+  private historyRulesGraphics: Phaser.GameObjects.Graphics | null = null;
+  private historyHeaderText: Phaser.GameObjects.Text | null = null;
+  private historySubheaderText: Phaser.GameObjects.Text | null = null;
+  private historyBackText: Phaser.GameObjects.Text | null = null;
+  private historyDynamicTexts: Phaser.GameObjects.Text[] = [];
+  private historyLayout: HistoryModalLayout | null = null;
+
+  private oculusGateText: Phaser.GameObjects.Text | null = null;
+  private civicOrderText: Phaser.GameObjects.Text | null = null;
+  private rigBadgeText: Phaser.GameObjects.Text | null = null;
+  private archiveTagText: Phaser.GameObjects.Text | null = null;
+  private gameTitleText: Phaser.GameObjects.Text | null = null;
+  private rigSubtitleText: Phaser.GameObjects.Text | null = null;
+  private footerHintText: Phaser.GameObjects.Text | null = null;
+  private optionsHeaderText: Phaser.GameObjects.Text | null = null;
+  private optionsSubheaderText: Phaser.GameObjects.Text | null = null;
 
   private onKeyDownBound: ((event: KeyboardEvent) => void) | null = null;
+  private unsubscribeI18n: (() => void) | null = null;
 
   constructor() {
     super('TitleScene');
@@ -170,16 +171,39 @@ export class TitleScene extends Phaser.Scene {
     };
     this.input.keyboard?.on(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, this.onKeyDownBound);
 
+    this.unsubscribeI18n = i18n.onChange(() => {
+      this.refreshLocalizedTexts();
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       if (this.onKeyDownBound) {
         this.input.keyboard?.off(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, this.onKeyDownBound);
         this.onKeyDownBound = null;
+      }
+      if (this.unsubscribeI18n) {
+        this.unsubscribeI18n();
+        this.unsubscribeI18n = null;
       }
       this.backdropGraphics = null;
       this.ambientGraphics = null;
       this.rigContainer = null;
       this.optionsContainer = null;
       this.historyContainer = null;
+      this.historyRulesGraphics = null;
+      this.historyHeaderText = null;
+      this.historySubheaderText = null;
+      this.historyBackText = null;
+      this.historyDynamicTexts = [];
+      this.historyLayout = null;
+      this.oculusGateText = null;
+      this.civicOrderText = null;
+      this.rigBadgeText = null;
+      this.archiveTagText = null;
+      this.gameTitleText = null;
+      this.rigSubtitleText = null;
+      this.footerHintText = null;
+      this.optionsHeaderText = null;
+      this.optionsSubheaderText = null;
       this.menuRows = [];
       this.optionRows = [];
       this.dustMotes = [];
@@ -336,8 +360,8 @@ export class TitleScene extends Phaser.Scene {
     g.strokeCircle(oculusX, oculusY, innerRadius - 5);
 
     // Subtle civic stencil markings near the oculus rim
-    this.add
-      .text(oculusX, oculusY - outerRadius - 22, 'SECTOR 03 // OCULUS GATE', {
+    this.oculusGateText = this.add
+      .text(oculusX, oculusY - outerRadius - 22, i18n.t('title.oculusGate'), {
         fontFamily: FONT_FAMILY,
         fontSize: '11px',
         color: '#6e6559',
@@ -347,8 +371,8 @@ export class TitleScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION)
       .setDepth(2);
 
-    this.add
-      .text(oculusX, oculusY + outerRadius + 24, 'CIVIC ORDER 44 · CLEARANCE PENDING', {
+    this.civicOrderText = this.add
+      .text(oculusX, oculusY + outerRadius + 24, i18n.t('title.civicOrder'), {
         fontFamily: FONT_FAMILY,
         fontSize: '10px',
         color: '#5c544a',
@@ -539,7 +563,7 @@ export class TitleScene extends Phaser.Scene {
     stencilBg.strokeRect(-66, -34, 52, 20);
 
     const stencilText = this.add
-      .text(-40, -24, 'RIG-09', {
+      .text(-40, -24, i18n.t('title.rigBadge'), {
         fontFamily: FONT_FAMILY,
         fontSize: '11px',
         fontStyle: 'bold',
@@ -548,6 +572,7 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setResolution(TEXT_RESOLUTION);
+    this.rigBadgeText = stencilText;
 
     container.add([g, stencilBg, stencilText]);
     this.rigContainer = container;
@@ -586,8 +611,8 @@ export class TitleScene extends Phaser.Scene {
     frame.lineBetween(panelX + 28, panelY + 154, panelX + panelW - 28, panelY + 154);
 
     // Header copy
-    this.add
-      .text(panelX + 28, panelY + 26, 'ORBITAL WORKS ARCHIVE // SECTOR 01–03', {
+    this.archiveTagText = this.add
+      .text(panelX + 28, panelY + 26, i18n.t('title.archiveTag'), {
         fontFamily: FONT_FAMILY,
         fontSize: '12px',
         fontStyle: 'bold',
@@ -597,8 +622,8 @@ export class TitleScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION)
       .setDepth(6);
 
-    this.add
-      .text(panelX + 28, panelY + 52, 'IRON HULL', {
+    this.gameTitleText = this.add
+      .text(panelX + 28, panelY + 52, i18n.t('title.gameTitle'), {
         fontFamily: FONT_FAMILY,
         fontSize: '46px',
         fontStyle: 'bold',
@@ -608,8 +633,8 @@ export class TitleScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION)
       .setDepth(6);
 
-    this.add
-      .text(panelX + 28, panelY + 114, 'RIG-09 "PENDULUM" — HEAVY SALVAGE BATHYSCAPHE', {
+    this.rigSubtitleText = this.add
+      .text(panelX + 28, panelY + 114, i18n.t('title.rigSubtitle'), {
         fontFamily: FONT_FAMILY,
         fontSize: '12px',
         color: TEXT_COLORS.parchmentMuted,
@@ -619,11 +644,15 @@ export class TitleScene extends Phaser.Scene {
       .setDepth(6);
 
     // Four menu entries
-    const entries: readonly { readonly action: MainMenuAction; readonly index: string; readonly label: string }[] = [
-      { action: 'newGame', index: '01', label: 'NEW GAME' },
-      { action: 'continueGame', index: '02', label: 'CONTINUE GAME' },
-      { action: 'options', index: '03', label: 'OPTIONS' },
-      { action: 'history', index: '04', label: 'HISTORY' },
+    const entries: readonly {
+      readonly action: MainMenuAction;
+      readonly index: string;
+      readonly labelKey: TranslationKey;
+    }[] = [
+      { action: 'newGame', index: '01', labelKey: 'title.menuNewGame' },
+      { action: 'continueGame', index: '02', labelKey: 'title.menuContinueGame' },
+      { action: 'options', index: '03', labelKey: 'title.menuOptions' },
+      { action: 'history', index: '04', labelKey: 'title.menuHistory' },
     ];
 
     const rowStartY = panelY + 186;
@@ -656,7 +685,7 @@ export class TitleScene extends Phaser.Scene {
         .setDepth(7);
 
       const labelText = this.add
-        .text(rowX + 52, y + 12, entry.label, {
+        .text(rowX + 52, y + 12, i18n.t(entry.labelKey), {
           fontFamily: FONT_FAMILY,
           fontSize: '20px',
           fontStyle: 'bold',
@@ -701,6 +730,7 @@ export class TitleScene extends Phaser.Scene {
 
       this.menuRows.push({
         action: entry.action,
+        labelKey: entry.labelKey,
         hitArea,
         accentBar,
         indexText,
@@ -710,17 +740,12 @@ export class TitleScene extends Phaser.Scene {
     });
 
     // Bottom footer hint
-    this.add
-      .text(
-        panelX + 28,
-        panelY + panelH - 32,
-        'UP/DOWN or CLICK Select  |  ENTER/SPACE Confirm  |  ESC Back',
-        {
-          fontFamily: FONT_FAMILY,
-          fontSize: '11px',
-          color: TEXT_COLORS.parchmentMuted,
-        },
-      )
+    this.footerHintText = this.add
+      .text(panelX + 28, panelY + panelH - 32, i18n.t('title.footerHint'), {
+        fontFamily: FONT_FAMILY,
+        fontSize: '11px',
+        color: TEXT_COLORS.parchmentMuted,
+      })
       .setResolution(TEXT_RESOLUTION)
       .setDepth(6);
   }
@@ -733,7 +758,7 @@ export class TitleScene extends Phaser.Scene {
       .setInteractive();
 
     const modalW = 600;
-    const modalH = 420;
+    const modalH = 520;
     const modalX = (width - modalW) * 0.5;
     const modalY = (height - modalH) * 0.5;
 
@@ -747,7 +772,7 @@ export class TitleScene extends Phaser.Scene {
     frame.lineBetween(modalX + 28, modalY + 72, modalX + modalW - 28, modalY + 72);
 
     const header = this.add
-      .text(modalX + 28, modalY + 24, 'SYSTEM OPTIONS // RIG-09 BULKHEAD CONFIG', {
+      .text(modalX + 28, modalY + 24, i18n.t('title.optionsHeader'), {
         fontFamily: FONT_FAMILY,
         fontSize: '13px',
         fontStyle: 'bold',
@@ -755,27 +780,31 @@ export class TitleScene extends Phaser.Scene {
         letterSpacing: 2,
       })
       .setResolution(TEXT_RESOLUTION);
+    this.optionsHeaderText = header;
 
     const subheader = this.add
-      .text(modalX + 28, modalY + 46, 'PERSISTED LOCALLY FOR THIS TERMINAL', {
+      .text(modalX + 28, modalY + 46, i18n.t('title.optionsSubheader'), {
         fontFamily: FONT_FAMILY,
         fontSize: '11px',
         color: TEXT_COLORS.parchmentMuted,
       })
       .setResolution(TEXT_RESOLUTION);
+    this.optionsSubheaderText = subheader;
 
     container.add([scrim, frame, header, subheader]);
 
-    const defs: readonly { readonly id: OptionRowId; readonly label: string }[] = [
-      { id: 'audio', label: 'AUDIO SFX' },
-      { id: 'screenShake', label: 'SCREEN SHAKE' },
-      { id: 'clearSave', label: 'CLEAR SAVED RUN' },
-      { id: 'back', label: 'BACK [ESC]' },
+    const defs: readonly { readonly id: OptionRowId; readonly labelKey: TranslationKey }[] = [
+      { id: 'audio', labelKey: 'title.optionAudio' },
+      { id: 'screenShake', labelKey: 'title.optionScreenShake' },
+      { id: 'language', labelKey: 'title.optionLanguage' },
+      { id: 'touchControls', labelKey: 'title.optionTouchControls' },
+      { id: 'clearSave', labelKey: 'title.optionClearSave' },
+      { id: 'back', labelKey: 'title.optionBack' },
     ];
 
     const rowW = modalW - 56;
-    const rowH = 56;
-    const rowGap = 14;
+    const rowH = 50;
+    const rowGap = 10;
     const rowX = modalX + 28;
     const rowStartY = modalY + 94;
 
@@ -797,7 +826,7 @@ export class TitleScene extends Phaser.Scene {
       );
 
       const labelText = this.add
-        .text(rowX + 22, y + rowH * 0.5, def.label, {
+        .text(rowX + 22, y + rowH * 0.5, i18n.t(def.labelKey), {
           fontFamily: FONT_FAMILY,
           fontSize: '17px',
           fontStyle: 'bold',
@@ -837,6 +866,7 @@ export class TitleScene extends Phaser.Scene {
       container.add([hitArea, accentBar, labelText, valueText]);
       this.optionRows.push({
         id: def.id,
+        labelKey: def.labelKey,
         hitArea,
         accentBar,
         labelText,
@@ -868,8 +898,10 @@ export class TitleScene extends Phaser.Scene {
     frame.strokeRect(modalX + 8, modalY + 8, modalW - 16, modalH - 16);
     frame.lineBetween(modalX + 32, modalY + 76, modalX + modalW - 32, modalY + 76);
 
+    const rulesGraphics = this.add.graphics();
+
     const header = this.add
-      .text(modalX + 32, modalY + 24, 'CIVIC ARCHIVE DOSSIER // RIG-09 "PENDULUM"', {
+      .text(modalX + 32, modalY + 24, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '15px',
         fontStyle: 'bold',
@@ -879,46 +911,12 @@ export class TitleScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION);
 
     const subheader = this.add
-      .text(modalX + 32, modalY + 48, 'CLASS: HEAVY SALVAGE BATHYSCAPHE  ·  STATUS: ACTIVE IN SECTOR LANES', {
+      .text(modalX + 32, modalY + 48, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '11px',
         color: TEXT_COLORS.parchmentMuted,
       })
       .setResolution(TEXT_RESOLUTION);
-
-    container.add([scrim, frame, header, subheader]);
-
-    let cursorY = modalY + 94;
-    HISTORY_SECTIONS.forEach((section, index) => {
-      const heading = this.add
-        .text(modalX + 32, cursorY, section.heading, {
-          fontFamily: FONT_FAMILY,
-          fontSize: '13px',
-          fontStyle: 'bold',
-          color: TEXT_COLORS.mint,
-          letterSpacing: 2,
-        })
-        .setResolution(TEXT_RESOLUTION);
-
-      const body = this.add
-        .text(modalX + 32, cursorY + heading.height + 6, section.body, {
-          fontFamily: FONT_FAMILY,
-          fontSize: '14px',
-          color: TEXT_COLORS.parchment,
-          lineSpacing: 6,
-          wordWrap: { width: modalW - 64 },
-        })
-        .setResolution(TEXT_RESOLUTION);
-
-      container.add([heading, body]);
-      cursorY += heading.height + 6 + body.height + 22;
-
-      if (index < HISTORY_SECTIONS.length - 1) {
-        const ruleY = cursorY - 11;
-        frame.lineStyle(1, COLORS.brassDark, 0.35);
-        frame.lineBetween(modalX + 32, ruleY, modalX + modalW - 32, ruleY);
-      }
-    });
 
     // Back button
     const btnW = 220;
@@ -932,7 +930,7 @@ export class TitleScene extends Phaser.Scene {
       .setInteractive({ useHandCursor: true });
 
     const backText = this.add
-      .text(btnX, btnY, 'BACK [ESC]', {
+      .text(btnX, btnY, i18n.t('title.historyBack'), {
         fontFamily: FONT_FAMILY,
         fontSize: '14px',
         fontStyle: 'bold',
@@ -954,8 +952,91 @@ export class TitleScene extends Phaser.Scene {
       this.closeModal();
     });
 
-    container.add([backButton, backText]);
+    container.add([scrim, frame, rulesGraphics, header, subheader, backButton, backText]);
     this.historyContainer = container;
+    this.historyRulesGraphics = rulesGraphics;
+    this.historyHeaderText = header;
+    this.historySubheaderText = subheader;
+    this.historyBackText = backText;
+    this.historyLayout = { modalX, modalY, modalW };
+
+    this.rebuildHistoryModalContent();
+  }
+
+  private rebuildHistoryModalContent(): void {
+    const container = this.historyContainer;
+    const rulesGraphics = this.historyRulesGraphics;
+    const layout = this.historyLayout;
+    if (!container || !rulesGraphics || !layout) {
+      return;
+    }
+
+    for (const textObj of this.historyDynamicTexts) {
+      container.remove(textObj, true);
+    }
+    this.historyDynamicTexts = [];
+    rulesGraphics.clear();
+
+    const history = i18n.getStoryContent().history;
+    this.historyHeaderText?.setText(history.title);
+    this.historySubheaderText?.setText(history.subtitle);
+    this.historyBackText?.setText(i18n.t('title.historyBack'));
+
+    let cursorY = layout.modalY + 94;
+    history.sections.forEach((section, index) => {
+      const heading = this.add
+        .text(layout.modalX + 32, cursorY, section.heading, {
+          fontFamily: FONT_FAMILY,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: TEXT_COLORS.mint,
+          letterSpacing: 2,
+        })
+        .setResolution(TEXT_RESOLUTION);
+
+      const body = this.add
+        .text(layout.modalX + 32, cursorY + heading.height + 6, section.body, {
+          fontFamily: FONT_FAMILY,
+          fontSize: '14px',
+          color: TEXT_COLORS.parchment,
+          lineSpacing: 6,
+          wordWrap: { width: layout.modalW - 64 },
+        })
+        .setResolution(TEXT_RESOLUTION);
+
+      container.add([heading, body]);
+      this.historyDynamicTexts.push(heading, body);
+      cursorY += heading.height + 6 + body.height + 22;
+
+      if (index < history.sections.length - 1) {
+        const ruleY = cursorY - 11;
+        rulesGraphics.lineStyle(1, COLORS.brassDark, 0.35);
+        rulesGraphics.lineBetween(layout.modalX + 32, ruleY, layout.modalX + layout.modalW - 32, ruleY);
+      }
+    });
+  }
+
+  private refreshLocalizedTexts(): void {
+    this.oculusGateText?.setText(i18n.t('title.oculusGate'));
+    this.civicOrderText?.setText(i18n.t('title.civicOrder'));
+    this.rigBadgeText?.setText(i18n.t('title.rigBadge'));
+    this.archiveTagText?.setText(i18n.t('title.archiveTag'));
+    this.gameTitleText?.setText(i18n.t('title.gameTitle'));
+    this.rigSubtitleText?.setText(i18n.t('title.rigSubtitle'));
+    this.footerHintText?.setText(i18n.t('title.footerHint'));
+    this.optionsHeaderText?.setText(i18n.t('title.optionsHeader'));
+    this.optionsSubheaderText?.setText(i18n.t('title.optionsSubheader'));
+
+    for (const row of this.menuRows) {
+      row.labelText.setText(i18n.t(row.labelKey));
+    }
+    for (const row of this.optionRows) {
+      row.labelText.setText(i18n.t(row.labelKey));
+    }
+
+    this.rebuildHistoryModalContent();
+    this.refreshMainMenuVisuals();
+    this.refreshOptionsVisuals();
   }
 
   private isMainRowSelectable(index: number): boolean {
@@ -981,18 +1062,28 @@ export class TitleScene extends Phaser.Scene {
       if (row.action === 'continueGame') {
         if (this.saveRun) {
           const stageNum = Math.min(this.saveRun.stageIndex + 1, TOTAL_STAGES);
-          row.statusText.setText(`[STAGE ${stageNum}/${TOTAL_STAGES} · SCORE ${this.saveRun.score}]`);
+          row.statusText.setText(
+            i18n.t('title.statusContinue', {
+              stage: stageNum,
+              total: TOTAL_STAGES,
+              score: this.saveRun.score,
+            }),
+          );
         } else {
-          row.statusText.setText('[NO ACTIVE RUN]');
+          row.statusText.setText(i18n.t('title.statusNoActiveRun'));
         }
       } else if (row.action === 'newGame') {
-        row.statusText.setText('LAUNCH FROM SECTOR 01 // FRESH LOG');
+        row.statusText.setText(i18n.t('title.statusNewGame'));
       } else if (row.action === 'options') {
         row.statusText.setText(
-          `SFX ${this.options.muted ? 'OFF' : 'ON'} · SHAKE ${this.options.screenShake ? 'ON' : 'OFF'}`,
+          i18n.t('title.statusOptions', {
+            sfx: this.options.muted ? i18n.t('title.valueOff') : i18n.t('title.valueOn'),
+            shake: this.options.screenShake ? i18n.t('title.valueOn') : i18n.t('title.valueOff'),
+            lang: i18n.getLocaleLabel(),
+          }),
         );
       } else if (row.action === 'history') {
-        row.statusText.setText('ARCHIVE DOSSIER // RIG-09 "PENDULUM"');
+        row.statusText.setText(i18n.t('title.statusHistory'));
       }
 
       if (!selectable) {
@@ -1040,24 +1131,50 @@ export class TitleScene extends Phaser.Scene {
 
       switch (row.id) {
         case 'audio':
-          row.valueText.setText(this.options.muted ? 'OFF' : 'ON');
+          row.valueText.setText(
+            this.options.muted ? i18n.t('title.valueOff') : i18n.t('title.valueOn'),
+          );
           row.valueText.setColor(this.options.muted ? TEXT_COLORS.dimmed : TEXT_COLORS.mint);
           break;
         case 'screenShake':
-          row.valueText.setText(this.options.screenShake ? 'ON' : 'OFF');
+          row.valueText.setText(
+            this.options.screenShake ? i18n.t('title.valueOn') : i18n.t('title.valueOff'),
+          );
           row.valueText.setColor(
             this.options.screenShake ? TEXT_COLORS.mint : TEXT_COLORS.dimmed,
           );
           break;
+        case 'language':
+          row.valueText.setText(i18n.getLocaleLabel());
+          row.valueText.setColor(TEXT_COLORS.ochre);
+          break;
+        case 'touchControls': {
+          const modeLabel =
+            this.options.touchControls === 'auto'
+              ? i18n.t('title.valueAuto')
+              : this.options.touchControls === 'on'
+                ? i18n.t('title.valueOn')
+                : i18n.t('title.valueOff');
+          row.valueText.setText(modeLabel);
+          row.valueText.setColor(
+            this.options.touchControls === 'off' ? TEXT_COLORS.dimmed : TEXT_COLORS.mint,
+          );
+          break;
+        }
         case 'clearSave':
           if (this.saveClearedNotice) {
-            row.valueText.setText('CLEARED');
+            row.valueText.setText(i18n.t('title.valueCleared'));
             row.valueText.setColor(TEXT_COLORS.ochre);
           } else if (this.saveRun) {
-            row.valueText.setText(`STAGE ${this.saveRun.stageIndex + 1}/${TOTAL_STAGES}`);
+            row.valueText.setText(
+              i18n.t('title.saveStageStatus', {
+                stage: this.saveRun.stageIndex + 1,
+                total: TOTAL_STAGES,
+              }),
+            );
             row.valueText.setColor(TEXT_COLORS.ochre);
           } else {
-            row.valueText.setText('NONE');
+            row.valueText.setText(i18n.t('title.valueNone'));
             row.valueText.setColor(TEXT_COLORS.dimmed);
           }
           break;
@@ -1143,6 +1260,31 @@ export class TitleScene extends Phaser.Scene {
         this.refreshOptionsVisuals();
         this.refreshMainMenuVisuals();
         return;
+      case 'language': {
+        const locales = i18n.getAvailableLocales();
+        if (locales.length > 0) {
+          const currentCode = i18n.getLocale();
+          const currentIndex = locales.findIndex((entry) => entry.code === currentCode);
+          const nextEntry = locales[(currentIndex + 1 + locales.length) % locales.length];
+          if (nextEntry) {
+            this.options = { ...this.options, locale: nextEntry.code };
+            saveOptions({ locale: nextEntry.code });
+            void i18n.setLocale(nextEntry.code);
+          }
+        }
+        this.refreshOptionsVisuals();
+        this.refreshMainMenuVisuals();
+        return;
+      }
+      case 'touchControls': {
+        const currentIndex = TOUCH_CONTROLS_CYCLE.indexOf(this.options.touchControls);
+        const nextMode =
+          TOUCH_CONTROLS_CYCLE[(currentIndex + 1) % TOUCH_CONTROLS_CYCLE.length] ?? 'auto';
+        this.options = { ...this.options, touchControls: nextMode };
+        saveOptions({ touchControls: nextMode });
+        this.refreshOptionsVisuals();
+        return;
+      }
       case 'clearSave':
         clearSaveRun();
         this.saveRun = loadSaveRun();

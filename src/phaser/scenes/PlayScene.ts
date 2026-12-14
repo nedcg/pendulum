@@ -28,7 +28,9 @@ import type {
   WorldSnapshot,
 } from '../../game/types';
 import { GameWorld } from '../../game/world';
+import { i18n } from '../../i18n/i18n';
 import { DevPanel } from '../../ui/devPanel';
+import { TouchControls } from '../../ui/touchControls';
 import { GameAudio } from '../audio';
 import { WorldRenderer } from '../renderer';
 
@@ -190,6 +192,7 @@ interface HudElements {
 
 interface OverlayElements {
   readonly container: Phaser.GameObjects.Container;
+  readonly hitArea: Phaser.GameObjects.Rectangle;
   readonly panel: Phaser.GameObjects.Graphics;
   readonly title: Phaser.GameObjects.Text;
   readonly body: Phaser.GameObjects.Text;
@@ -199,20 +202,23 @@ interface OverlayElements {
 function formatHookStatus(hook: HookState): { readonly label: string; readonly color: string } {
   switch (hook.kind) {
     case 'stowed':
-      return { label: 'STOWED', color: '#94a3b8' };
+      return { label: i18n.t('hook.stowed'), color: '#94a3b8' };
     case 'flying':
-      return { label: 'FLYING', color: '#e2e8f0' };
+      return { label: i18n.t('hook.flying'), color: '#e2e8f0' };
     case 'retracting':
-      return { label: 'RETRACT', color: '#94a3b8' };
+      return { label: i18n.t('hook.retract'), color: '#94a3b8' };
     case 'damaged':
-      return { label: `REPAIR ${(hook.remainingMs / 1000).toFixed(1)}s`, color: '#f87171' };
+      return {
+        label: i18n.t('hook.repair', { seconds: (hook.remainingMs / 1000).toFixed(1) }),
+        color: '#f87171',
+      };
     case 'anchored':
       if (hook.reeling) {
-        return { label: 'REELING', color: '#22d3ee' };
+        return { label: i18n.t('hook.reeling'), color: '#22d3ee' };
       }
       return hook.taut
-        ? { label: 'TAUT', color: '#fef08a' }
-        : { label: 'ANCHORED', color: '#4ade80' };
+        ? { label: i18n.t('hook.taut'), color: '#fef08a' }
+        : { label: i18n.t('hook.anchored'), color: '#4ade80' };
     default: {
       const _exhaustive: never = hook;
       return _exhaustive;
@@ -223,13 +229,13 @@ function formatHookStatus(hook: HookState): { readonly label: string; readonly c
 function formatBoundaryReason(boundary: DeathBoundary): string {
   switch (boundary) {
     case 'left':
-      return 'Consumed by the left hazard wall';
+      return i18n.t('overlay.boundaryLeft');
     case 'right':
-      return 'Drifted past the far-right sector boundary';
+      return i18n.t('overlay.boundaryRight');
     case 'top':
-      return 'Lost above the upper drift boundary';
+      return i18n.t('overlay.boundaryTop');
     case 'bottom':
-      return 'Lost below the lower drift boundary';
+      return i18n.t('overlay.boundaryBottom');
     default: {
       const _exhaustive: never = boundary;
       return _exhaustive;
@@ -255,22 +261,22 @@ function formatCannonStatus(
 ): { readonly label: string; readonly color: string } {
   const { cannonCharge, cannonCooldownMs } = robot;
   if (cannonCharge.tier === 'overload') {
-    return { label: 'CANNON OVERLOAD!', color: '#f472b6' };
+    return { label: i18n.t('cannon.overload'), color: '#f472b6' };
   }
   if (cannonCharge.canOverload && cannonCharge.overloadRatio > 0) {
-    return { label: 'OVERLOADING...', color: '#22d3ee' };
+    return { label: i18n.t('cannon.overloading'), color: '#22d3ee' };
   }
   if (cannonCharge.tier === 'charged') {
-    return { label: 'CANNON CHARGED', color: '#fef08a' };
+    return { label: i18n.t('cannon.charged'), color: '#fef08a' };
   }
   if (cannonCharge.tier === 'charging') {
     const pct = Math.round(cannonCharge.normalRatio * 100);
-    return { label: `CHARGING ${pct}%`, color: '#fbbf24' };
+    return { label: i18n.t('cannon.charging', { pct }), color: '#fbbf24' };
   }
   if (cannonCooldownMs > 0) {
-    return { label: 'CANNON RELOAD', color: '#fbbf24' };
+    return { label: i18n.t('cannon.reload'), color: '#fbbf24' };
   }
-  return { label: 'CANNON READY', color: '#4ade80' };
+  return { label: i18n.t('cannon.ready'), color: '#4ade80' };
 }
 
 function cannonShakeForTier(tier: CannonChargeTier): number {
@@ -308,8 +314,10 @@ export class PlayScene extends Phaser.Scene {
   private worldRenderer!: WorldRenderer;
   private audio!: GameAudio;
   private devPanel!: DevPanel;
+  private touchControls!: TouchControls;
   private hud!: HudElements;
   private overlay!: OverlayElements;
+  private unsubscribeI18n: (() => void) | null = null;
 
   private initialStageIndex = 0;
   private screenShakeEnabled = true;
@@ -378,9 +386,38 @@ export class PlayScene extends Phaser.Scene {
       },
     });
 
+    this.touchControls = new TouchControls({
+      mode: options.touchControls,
+      onLeftHookDown: () => this.triggerLeftHookDown(),
+      onLeftHookUp: () => this.triggerLeftHookUp(),
+      onRightHookDown: () => this.triggerRightHookDown(),
+      onRightHookUp: () => this.triggerRightHookUp(),
+      onShieldChange: (held) => this.setShieldHeld(held),
+      onCannonDown: () => this.triggerCannonDown(),
+      onCannonUp: () => this.triggerCannonUp(),
+      onPauseToggle: () => this.togglePause(),
+      onPhaseAction: () => this.handlePhaseAction(),
+      onRestart: () => {
+        this.audio.unlock();
+        this.resetStage();
+      },
+      onTitle: () => this.returnToTitle(),
+      onMuteToggle: () => this.toggleMute(),
+      onVisibilityChange: () => {
+        this.lastOverlaySignature = '';
+      },
+    });
+
     this.createHud();
     this.createOverlay();
     this.bindInput();
+
+    this.unsubscribeI18n = i18n.onChange(() => {
+      this.lastOverlaySignature = '';
+      const current = this.world.getSnapshot();
+      this.updateHud(current);
+      this.updateOverlay(current);
+    });
 
     if (typeof window !== 'undefined') {
       window.addEventListener('blur', this.handleWindowBlur);
@@ -390,6 +427,11 @@ export class PlayScene extends Phaser.Scene {
       if (typeof window !== 'undefined') {
         window.removeEventListener('blur', this.handleWindowBlur);
       }
+      if (this.unsubscribeI18n) {
+        this.unsubscribeI18n();
+        this.unsubscribeI18n = null;
+      }
+      this.touchControls.destroy();
       this.devPanel.destroy();
       this.worldRenderer.destroy();
       this.audio.destroy();
@@ -402,6 +444,7 @@ export class PlayScene extends Phaser.Scene {
     this.worldRenderer.render(initial, aimWorld, 0);
     this.updateHud(initial);
     this.updateOverlay(initial);
+    this.touchControls.sync(initial, this.audio.isMuted());
     this.devPanel.sync(initial.devParams, {
       asteroidCount: initial.asteroids.length,
       enemyCount: initial.enemies.length,
@@ -476,6 +519,7 @@ export class PlayScene extends Phaser.Scene {
     this.worldRenderer.render(snapshot, aimWorld, time);
     this.updateHud(snapshot);
     this.updateOverlay(snapshot);
+    this.touchControls.sync(snapshot, this.audio.isMuted());
     this.devPanel.sync(snapshot.devParams, {
       asteroidCount: snapshot.asteroids.length,
       enemyCount: snapshot.enemies.length,
@@ -605,6 +649,114 @@ export class PlayScene extends Phaser.Scene {
     }
   }
 
+  private isControlBlockedPhase(phaseKind: WorldSnapshot['phase']['kind']): boolean {
+    return (
+      phaseKind === 'paused' ||
+      phaseKind === 'propelling' ||
+      phaseKind === 'bossIntro' ||
+      phaseKind === 'dying' ||
+      phaseKind === 'bossDying'
+    );
+  }
+
+  private triggerLeftHookDown(): void {
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (this.isControlBlockedPhase(phaseKind)) {
+      return;
+    }
+    this.audio.unlock();
+    this.pendingLeftHook = true;
+    this.leftHookHeld = true;
+  }
+
+  private triggerLeftHookUp(): void {
+    this.leftHookHeld = false;
+  }
+
+  private triggerRightHookDown(): void {
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (this.isControlBlockedPhase(phaseKind)) {
+      return;
+    }
+    this.audio.unlock();
+    this.pendingRightHook = true;
+    this.rightHookHeld = true;
+  }
+
+  private triggerRightHookUp(): void {
+    this.rightHookHeld = false;
+  }
+
+  private setShieldHeld(held: boolean): void {
+    if (!held) {
+      this.shieldHeld = false;
+      return;
+    }
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (this.isControlBlockedPhase(phaseKind)) {
+      return;
+    }
+    this.audio.unlock();
+    this.shieldHeld = true;
+  }
+
+  private triggerCannonDown(): void {
+    this.audio.unlock();
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (
+      phaseKind === 'paused' ||
+      phaseKind === 'propelling' ||
+      phaseKind === 'dying' ||
+      phaseKind === 'bossDying'
+    ) {
+      return;
+    }
+    if (phaseKind === 'cleared' || phaseKind === 'dead' || phaseKind === 'bossIntro') {
+      this.advanceOrRetryOnConfirm(false);
+      return;
+    }
+    this.cannonHeld = true;
+    this.pendingCannonTap = true;
+  }
+
+  private triggerCannonUp(): void {
+    this.cannonHeld = false;
+  }
+
+  private togglePause(): void {
+    const paused = this.world.togglePause();
+    if (paused) {
+      this.clearHeldInputs();
+      this.pendingLeftHook = false;
+      this.pendingRightHook = false;
+    }
+  }
+
+  private handlePhaseAction(): void {
+    this.audio.unlock();
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (phaseKind === 'paused') {
+      this.togglePause();
+      return;
+    }
+    if (phaseKind === 'bossIntro' || phaseKind === 'dead' || phaseKind === 'cleared') {
+      this.advanceOrRetryOnConfirm(false);
+    }
+  }
+
+  private returnToTitle(): void {
+    this.scene.start('TitleScene');
+  }
+
+  private toggleMute(): void {
+    this.audio.unlock();
+    const muted = this.audio.toggleMute();
+    saveOptions({
+      muted,
+      screenShake: this.screenShakeEnabled,
+    });
+  }
+
   private bindInput(): void {
     this.input.on(Phaser.Input.Events.POINTER_MOVE, (pointer: Phaser.Input.Pointer) => {
       this.pointerScreen = { x: pointer.x, y: pointer.y };
@@ -613,30 +765,25 @@ export class PlayScene extends Phaser.Scene {
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       this.audio.unlock();
       this.pointerScreen = { x: pointer.x, y: pointer.y };
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (
-        phaseKind === 'paused' ||
-        phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro' ||
-        phaseKind === 'dying' ||
-        phaseKind === 'bossDying'
-      ) {
+      const isTouchAim = pointer.wasTouch && this.touchControls.isVisible();
+      if (isTouchAim) {
         return;
       }
       if (pointer.button === 0) {
-        this.pendingLeftHook = true;
-        this.leftHookHeld = true;
+        this.triggerLeftHookDown();
       } else if (pointer.button === 2) {
-        this.pendingRightHook = true;
-        this.rightHookHeld = true;
+        this.triggerRightHookDown();
       }
     });
 
     const handlePointerUp = (pointer: Phaser.Input.Pointer): void => {
+      if (pointer.wasTouch && this.touchControls.isVisible()) {
+        return;
+      }
       if (pointer.button === 0) {
-        this.leftHookHeld = false;
+        this.triggerLeftHookUp();
       } else if (pointer.button === 2) {
-        this.rightHookHeld = false;
+        this.triggerRightHookUp();
       }
     };
     this.input.on(Phaser.Input.Events.POINTER_UP, handlePointerUp);
@@ -651,103 +798,54 @@ export class PlayScene extends Phaser.Scene {
     const ku = Phaser.Input.Keyboard.Events.KEY_UP;
 
     keyboard.on(`${kd}Q`, (event: KeyboardEvent) => {
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (
-        event.repeat ||
-        phaseKind === 'paused' ||
-        phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro' ||
-        phaseKind === 'dying' ||
-        phaseKind === 'bossDying'
-      ) {
+      if (event.repeat) {
         return;
       }
-      this.audio.unlock();
-      this.pendingLeftHook = true;
-      this.leftHookHeld = true;
+      this.triggerLeftHookDown();
     });
 
     keyboard.on(`${ku}Q`, () => {
-      this.leftHookHeld = false;
+      this.triggerLeftHookUp();
     });
 
     keyboard.on(`${kd}E`, (event: KeyboardEvent) => {
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (
-        event.repeat ||
-        phaseKind === 'paused' ||
-        phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro' ||
-        phaseKind === 'dying' ||
-        phaseKind === 'bossDying'
-      ) {
+      if (event.repeat) {
         return;
       }
-      this.audio.unlock();
-      this.pendingRightHook = true;
-      this.rightHookHeld = true;
+      this.triggerRightHookDown();
     });
 
     keyboard.on(`${ku}E`, () => {
-      this.rightHookHeld = false;
+      this.triggerRightHookUp();
     });
 
     keyboard.on(`${kd}SPACE`, (event: KeyboardEvent) => {
       if (event.repeat) {
         return;
       }
-      this.audio.unlock();
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (
-        phaseKind === 'paused' ||
-        phaseKind === 'propelling' ||
-        phaseKind === 'dying' ||
-        phaseKind === 'bossDying'
-      ) {
-        return;
-      }
-      if (phaseKind === 'cleared' || phaseKind === 'dead' || phaseKind === 'bossIntro') {
-        this.advanceOrRetryOnConfirm(false);
-        return;
-      }
-      this.cannonHeld = true;
-      this.pendingCannonTap = true;
+      this.triggerCannonDown();
     });
 
     keyboard.on(`${ku}SPACE`, () => {
-      this.cannonHeld = false;
+      this.triggerCannonUp();
     });
 
     keyboard.on(`${kd}W`, (event: KeyboardEvent) => {
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (
-        event.repeat ||
-        phaseKind === 'paused' ||
-        phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro' ||
-        phaseKind === 'dying' ||
-        phaseKind === 'bossDying'
-      ) {
+      if (event.repeat) {
         return;
       }
-      this.audio.unlock();
-      this.shieldHeld = true;
+      this.setShieldHeld(true);
     });
 
     keyboard.on(`${ku}W`, () => {
-      this.shieldHeld = false;
+      this.setShieldHeld(false);
     });
 
     const handlePauseToggle = (event: KeyboardEvent): void => {
       if (event.repeat) {
         return;
       }
-      const paused = this.world.togglePause();
-      if (paused) {
-        this.clearHeldInputs();
-        this.pendingLeftHook = false;
-        this.pendingRightHook = false;
-      }
+      this.togglePause();
     };
 
     keyboard.on(`${kd}P`, handlePauseToggle);
@@ -787,12 +885,7 @@ export class PlayScene extends Phaser.Scene {
       if (event.repeat) {
         return;
       }
-      this.audio.unlock();
-      const muted = this.audio.toggleMute();
-      saveOptions({
-        muted,
-        screenShake: this.screenShakeEnabled,
-      });
+      this.toggleMute();
     });
 
     keyboard.on(`${kd}T`, (event: KeyboardEvent) => {
@@ -806,7 +899,7 @@ export class PlayScene extends Phaser.Scene {
         phaseKind === 'dead' ||
         phaseKind === 'cleared'
       ) {
-        this.scene.start('TitleScene');
+        this.returnToTitle();
       }
     });
 
@@ -952,7 +1045,7 @@ export class PlayScene extends Phaser.Scene {
       .text(
         VIEWPORT_WIDTH / 2,
         VIEWPORT_HEIGHT - 16,
-        'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge) | W Shield | P/ESC Pause | R Restart | T Title | 1-3 Stage | M Mute | `/F2 Dev',
+        this.touchControls.isVisible() ? i18n.t('hud.touchHint') : i18n.t('hud.desktopHint'),
         {
           fontFamily: FONT_FAMILY,
           fontSize: '12px',
@@ -1057,34 +1150,56 @@ export class PlayScene extends Phaser.Scene {
       this.hud.bossHudText.setVisible(true);
       syncText(
         this.hud.bossHudText,
-        `${boss.designation} "${boss.callsign}" · HULL ${bossPct}%`,
+        i18n.t('hud.bossHud', {
+          designation: boss.designation,
+          callsign: boss.callsign,
+          pct: bossPct,
+        }),
         boss.phaseNumber === 2 ? '#fca5a5' : '#f6cf88',
       );
     } else {
       this.hud.bossHudText.setVisible(false);
     }
 
+    const stageId = STAGES[snapshot.stageIndex]?.id ?? '';
+    const localizedStageName = i18n.tStageName(stageId, snapshot.stageName);
     syncText(
       this.hud.stageText,
-      `STAGE ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName.toUpperCase()}`,
+      i18n.t('hud.stageFormat', {
+        current: snapshot.stageIndex + 1,
+        total: snapshot.stageCount,
+        name: localizedStageName.toUpperCase(),
+      }),
     );
 
-    syncText(this.hud.sectText, `SECT\n${Math.round(sectRatio * 100)}%`, '#c2a162');
-    syncText(this.hud.hpText, `HULL\nHP ${Math.ceil(snapshot.robot.hp)}`, hpColorCss);
-    syncText(this.hud.shieldText, 'SHLD\nSHD [W]', shieldColorCss);
-    syncText(this.hud.scoreText, `SCORE ${snapshot.score}`);
+    syncText(
+      this.hud.sectText,
+      `${i18n.t('hud.sectLabel')}\n${Math.round(sectRatio * 100)}%`,
+      '#c2a162',
+    );
+    syncText(
+      this.hud.hpText,
+      `${i18n.t('hud.hullLabel')}\n${i18n.t('hud.hullHp', { hp: Math.ceil(snapshot.robot.hp) })}`,
+      hpColorCss,
+    );
+    syncText(
+      this.hud.shieldText,
+      `${i18n.t('hud.shldLabel')}\n${i18n.t('hud.shldKey')}`,
+      shieldColorCss,
+    );
+    syncText(this.hud.scoreText, i18n.t('hud.score', { score: snapshot.score }));
 
     const leftStatus = formatHookStatus(snapshot.robot.hooks.left);
     syncText(
       this.hud.leftHookText,
-      `L [Q/LMB] ${leftStatus.label}`,
+      i18n.t('hud.leftHook', { status: leftStatus.label }),
       snapshot.robot.hooks.left.kind === 'stowed' ? '#4cb8d8' : leftStatus.color,
     );
 
     const rightStatus = formatHookStatus(snapshot.robot.hooks.right);
     syncText(
       this.hud.rightHookText,
-      `R [E/RMB] ${rightStatus.label}`,
+      i18n.t('hud.rightHook', { status: rightStatus.label }),
       snapshot.robot.hooks.right.kind === 'stowed' ? '#e59532' : rightStatus.color,
     );
 
@@ -1093,22 +1208,43 @@ export class PlayScene extends Phaser.Scene {
 
     syncText(
       this.hud.muteText,
-      this.audio.isMuted() ? 'SFX OFF [M]' : 'SFX ON [M]',
+      this.audio.isMuted() ? i18n.t('hud.sfxOff') : i18n.t('hud.sfxOn'),
       this.audio.isMuted() ? '#f87171' : '#aba193',
     );
 
-    this.hud.hintText.setAlpha(
-      snapshot.phase.kind === 'playing' ||
-        snapshot.phase.kind === 'propelling' ||
-        snapshot.phase.kind === 'bossFight' ||
-        snapshot.phase.kind === 'dying' ||
-        snapshot.phase.kind === 'bossDying'
-        ? 0.35
-        : 0.88,
+    const isTouchVisible = this.touchControls.isVisible();
+    syncText(
+      this.hud.hintText,
+      isTouchVisible ? i18n.t('hud.touchHint') : i18n.t('hud.desktopHint'),
     );
+    const isActivePhase =
+      snapshot.phase.kind === 'playing' ||
+      snapshot.phase.kind === 'propelling' ||
+      snapshot.phase.kind === 'bossFight' ||
+      snapshot.phase.kind === 'dying' ||
+      snapshot.phase.kind === 'bossDying';
+    this.hud.hintText.setVisible(!isTouchVisible);
+    this.hud.hintText.setAlpha(isActivePhase ? 0.35 : 0.88);
   }
 
   private createOverlay(): void {
+    const hitArea = this.add
+      .rectangle(0, 0, 740, 220, 0x000000, 0.001)
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+
+    hitArea.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => {
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (
+        phaseKind === 'paused' ||
+        phaseKind === 'bossIntro' ||
+        phaseKind === 'dead' ||
+        phaseKind === 'cleared'
+      ) {
+        this.handlePhaseAction();
+      }
+    });
+
     const panel = this.add.graphics();
     const title = this.add
       .text(0, -66, '', {
@@ -1145,21 +1281,22 @@ export class PlayScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const container = this.add
-      .container(VIEWPORT_WIDTH / 2, VIEWPORT_HEIGHT / 2, [panel, title, body, prompt])
+      .container(VIEWPORT_WIDTH / 2, VIEWPORT_HEIGHT / 2, [hitArea, panel, title, body, prompt])
       .setScrollFactor(0)
       .setDepth(40);
 
-    this.overlay = { container, panel, title, body, prompt };
+    this.overlay = { container, hitArea, panel, title, body, prompt };
   }
 
   private updateOverlay(snapshot: WorldSnapshot): void {
     const phase = snapshot.phase;
+    const isTouch = this.touchControls.isVisible();
     const signature =
       phase.kind === 'dead'
-        ? `dead:${formatDeathReasonKey(phase.reason)}:${snapshot.boss !== null}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
+        ? `dead:${formatDeathReasonKey(phase.reason)}:${snapshot.boss !== null}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
         : phase.kind === 'cleared'
-          ? `cleared:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
-          : `${phase.kind}:${snapshot.stageIndex}`;
+          ? `cleared:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
+          : `${phase.kind}:${snapshot.stageIndex}:${isTouch}`;
 
     if (signature === this.lastOverlaySignature) {
       return;
@@ -1182,58 +1319,81 @@ export class PlayScene extends Phaser.Scene {
     let borderColor = 0x8f7244;
     let titleColor = '#e5dfd3';
     let promptColor = '#c2a162';
+    const stageId = STAGES[snapshot.stageIndex]?.id ?? '';
+    const localizedStageName = i18n.tStageName(stageId, snapshot.stageName);
 
     switch (phase.kind) {
       case 'ready': {
-        this.overlay.title.setText('RIG-09 "PENDULUM"');
+        this.overlay.title.setText(i18n.t('overlay.readyTitle'));
         this.overlay.body.setText(
-          `Stage ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName}\n` +
-            'Q/LMB & E/RMB toggle hooks (hold to reel) · W Shield\n' +
-            'SPACE fires cannon (hold to charge · dual-hook overload)',
+          i18n.t('overlay.readyBody', {
+            current: snapshot.stageIndex + 1,
+            total: snapshot.stageCount,
+            name: localizedStageName,
+          }),
         );
-        this.overlay.prompt.setText('Fire cannon or launch either hook to begin · [T] Title');
+        this.overlay.prompt.setText(
+          isTouch ? i18n.t('overlay.readyPromptTouch') : i18n.t('overlay.readyPrompt'),
+        );
         break;
       }
       case 'paused': {
         borderColor = 0x8f7244;
         titleColor = '#e5dfd3';
         promptColor = '#c2a162';
-        this.overlay.title.setText('PAUSED');
-        this.overlay.body.setText('Simulation paused');
-        this.overlay.prompt.setText('Press P or ESC to Resume · R Restart · [T] Title');
+        this.overlay.title.setText(i18n.t('overlay.pausedTitle'));
+        this.overlay.body.setText(i18n.t('overlay.pausedBody'));
+        this.overlay.prompt.setText(
+          isTouch ? i18n.t('overlay.pausedPromptTouch') : i18n.t('overlay.pausedPrompt'),
+        );
         break;
       }
       case 'bossIntro': {
         borderColor = 0xd4943a;
         titleColor = '#f6cf88';
         promptColor = '#e59532';
+        const bossStory = i18n.getStoryContent().bossRig04;
         this.overlay.title.setText(`${phase.designation} "${phase.callsign}"`);
         this.overlay.body.setText(
-          `${phase.title.toUpperCase()}\n\n${phase.storyLines.join('\n')}`,
+          `${bossStory.title.toUpperCase()}\n\n${bossStory.lines.join('\n')}`,
         );
-        this.overlay.prompt.setText('PRESS SPACE OR ENTER TO ENGAGE');
+        this.overlay.prompt.setText(
+          isTouch ? i18n.t('overlay.bossIntroPromptTouch') : i18n.t('overlay.bossIntroPrompt'),
+        );
         break;
       }
       case 'dead': {
         borderColor = 0xd9483b;
         titleColor = '#fca5a5';
         promptColor = '#e59532';
+        const timeText = formatElapsedTime(snapshot.elapsedMs);
         if (phase.reason.kind === 'hullDestroyed') {
-          this.overlay.title.setText('HULL DESTROYED');
+          this.overlay.title.setText(i18n.t('overlay.deadHullTitle'));
           this.overlay.body.setText(
-            `Destroyed by hostile fire\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
+            i18n.t('overlay.deadHullBody', {
+              time: timeText,
+              score: snapshot.score,
+            }),
           );
         } else {
-          this.overlay.title.setText('SIGNAL LOST');
+          this.overlay.title.setText(i18n.t('overlay.deadSignalTitle'));
           this.overlay.body.setText(
-            `${formatBoundaryReason(phase.reason.boundary)}\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
+            i18n.t('overlay.deadSignalBody', {
+              reason: formatBoundaryReason(phase.reason.boundary),
+              time: timeText,
+              score: snapshot.score,
+            }),
           );
         }
-        this.overlay.prompt.setText(
+        const retryPrompt =
           snapshot.boss !== null
-            ? 'Press R or SPACE to Retry Boss · [T] Title'
-            : 'Press R or SPACE to Retry · [T] Title',
-        );
+            ? isTouch
+              ? i18n.t('overlay.retryBossPromptTouch')
+              : i18n.t('overlay.retryBossPrompt')
+            : isTouch
+              ? i18n.t('overlay.retryPromptTouch')
+              : i18n.t('overlay.retryPrompt');
+        this.overlay.prompt.setText(retryPrompt);
         break;
       }
       case 'cleared': {
@@ -1243,24 +1403,36 @@ export class PlayScene extends Phaser.Scene {
         const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
         const b = snapshot.scoreBreakdown;
         const totalAsteroids = b.breakablesDestroyed + b.heavyBreakablesDestroyed;
-        const epiloguePrefix = isFinal
-          ? 'RIG-04 "BALLAST" has fallen. The Sector 03 bulkhead unseals.\n' +
-            'Passive radar pings another rig in the proximities of the Foundry Ring...\n' +
-            'TRANSPONDER MATCH: RIG-12 "OCULUS" · TO BE CONTINUED...\n\n'
-          : '';
-        this.overlay.title.setText(isFinal ? 'OUTER OCULUS BREACHED' : 'STAGE CLEARED');
+        const epilogue = i18n.getStoryContent().epilogue;
+        const epiloguePrefix = isFinal ? `${epilogue.lines.join('\n')}\n\n` : '';
+        this.overlay.title.setText(isFinal ? epilogue.title : i18n.t('overlay.clearedTitle'));
         this.overlay.body.setText(
           `${epiloguePrefix}` +
-            `${snapshot.stageName} complete in ${formatElapsedTime(b.elapsedMs)} · Time Bonus +${b.timeBonus}\n` +
-            `Asteroids Destroyed: ${totalAsteroids} (+${b.asteroidPoints}) · Enemies: ${b.enemiesDestroyed} (+${b.enemyPoints})\n` +
-            `Overload Kills: ${b.overloadKills} (+${b.overloadBonusPoints})\n` +
-            `FINAL SCORE: ${b.totalScore}`,
+            `${i18n.t('overlay.clearedSummary', {
+              name: localizedStageName,
+              time: formatElapsedTime(b.elapsedMs),
+              timeBonus: b.timeBonus,
+            })}\n` +
+            `${i18n.t('overlay.clearedAsteroids', {
+              asteroids: totalAsteroids,
+              asteroidPoints: b.asteroidPoints,
+              enemies: b.enemiesDestroyed,
+              enemyPoints: b.enemyPoints,
+            })}\n` +
+            `${i18n.t('overlay.clearedOverloadKills', {
+              kills: b.overloadKills,
+              bonus: b.overloadBonusPoints,
+            })}\n` +
+            `${i18n.t('overlay.clearedFinalScore', { score: b.totalScore })}`,
         );
-        this.overlay.prompt.setText(
-          isFinal
-            ? 'Press SPACE or ENTER to Loop to Stage 1 · [T] Title'
-            : 'Press SPACE or ENTER for Next Stage · [T] Title',
-        );
+        const clearedPrompt = isFinal
+          ? isTouch
+            ? i18n.t('overlay.clearedLoopPromptTouch')
+            : i18n.t('overlay.clearedLoopPrompt')
+          : isTouch
+            ? i18n.t('overlay.clearedNextPromptTouch')
+            : i18n.t('overlay.clearedNextPrompt');
+        this.overlay.prompt.setText(clearedPrompt);
         break;
       }
       default: {
@@ -1287,6 +1459,12 @@ export class PlayScene extends Phaser.Scene {
     this.overlay.title.setY(topY + titleH / 2);
     this.overlay.body.setY(topY + titleH + titleGap + bodyH / 2);
     this.overlay.prompt.setY(topY + titleH + titleGap + bodyH + promptGap + promptH / 2);
+
+    this.overlay.hitArea.setSize(cardW, cardH);
+    const hitRect = this.overlay.hitArea.input?.hitArea;
+    if (hitRect instanceof Phaser.Geom.Rectangle) {
+      hitRect.setSize(cardW, cardH);
+    }
 
     const panel = this.overlay.panel;
     panel.clear();
