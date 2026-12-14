@@ -31,6 +31,9 @@ export const BOSS_PHASE2_MOVE_SPEED = 215;
 export const BOSS_BASE_FIRE_INTERVAL_MS = 2100;
 export const BOSS_PHASE2_FIRE_INTERVAL_MS = 1450;
 export const BOSS_ARENA_CAMERA_LERP_RATE = 7;
+export const BOSS_DEATH_EXPLOSION_MS = 1800;
+export const BOSS_DEATH_CLIMAX_MS = 1150;
+export const ROBOT_DEATH_EXPLOSION_MS = 1100;
 
 export interface EnemyTierSpec {
   readonly radius: number;
@@ -133,8 +136,8 @@ export const SIGNAL_RECOVER_RATE = 1.6;
 
 export const STAGE_SPAWN_CLEARANCE = 24;
 
-export const PROPULSION_DURATION_MS = 2600;
-export const PROPULSION_CONVERT_MS = 750;
+export const PROPULSION_DURATION_MS = 2900;
+export const PROPULSION_CONVERT_MS = 1050;
 export const PROPULSION_IGNITE_MS = 350;
 export const PROPULSION_THRUST_ACCEL = 1450;
 export const PROPULSION_ROTATE_SPEED = 11;
@@ -146,6 +149,10 @@ export const MAX_ASTEROID_DENSITY = 2.5;
 export const DEFAULT_ENEMY_DENSITY = 1;
 export const MIN_ENEMY_DENSITY = 0;
 export const MAX_ENEMY_DENSITY = 3;
+
+export const DEFAULT_HOOK_MAX_CHAIN_LENGTH = HOOK_MAX_CHAIN_LENGTH;
+export const MIN_HOOK_MAX_CHAIN_LENGTH = 240;
+export const MAX_HOOK_MAX_CHAIN_LENGTH = 760;
 
 export const DEFAULT_HOOK_REEL_SPEED = HOOK_REEL_SPEED;
 export const MIN_HOOK_REEL_SPEED = 60;
@@ -166,6 +173,7 @@ export const MAX_SCROLL_SPEED_SCALE = 3.0;
 export const DEFAULT_DEV_PARAMS: DevParams = {
   asteroidDensity: DEFAULT_ASTEROID_DENSITY,
   enemyDensity: DEFAULT_ENEMY_DENSITY,
+  hookMaxChainLength: DEFAULT_HOOK_MAX_CHAIN_LENGTH,
   hookReelSpeed: DEFAULT_HOOK_REEL_SPEED,
   hookRepairTimeMs: DEFAULT_HOOK_REPAIR_TIME_MS,
   projectileSpeedScale: DEFAULT_PROJECTILE_SPEED_SCALE,

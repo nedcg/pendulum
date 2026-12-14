@@ -117,6 +117,9 @@ export class GameAudio {
         case 'bossDestroyed':
           this.playBossDestroyed(ctx);
           break;
+        case 'bossFinalDetonation':
+          this.playBossFinalDetonation(ctx);
+          break;
         case 'propulsionStarted':
           this.playPropulsionConvert(ctx);
           break;
@@ -127,7 +130,7 @@ export class GameAudio {
           this.playStageCleared(ctx);
           break;
         case 'robotDied':
-          this.playRobotDied(ctx);
+          this.playRobotDied(ctx, event.reason.kind === 'hullDestroyed');
           break;
         default: {
           const _exhaustive: never = event;
@@ -878,6 +881,79 @@ export class GameAudio {
     }
   }
 
+  private playBossFinalDetonation(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(98, now);
+    sub.frequency.exponentialRampToValueAtTime(19, now + 1.25);
+
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.38, now + 0.02);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.32);
+
+    const rumble = ctx.createOscillator();
+    const rumbleFilter = ctx.createBiquadFilter();
+    const rumbleGain = ctx.createGain();
+    rumble.type = 'sawtooth';
+    rumble.frequency.setValueAtTime(140, now);
+    rumble.frequency.exponentialRampToValueAtTime(28, now + 1.05);
+
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.setValueAtTime(620, now);
+    rumbleFilter.frequency.exponentialRampToValueAtTime(95, now + 1.05);
+
+    rumbleGain.gain.setValueAtTime(0.22, now);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+
+    rumble.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(ctx.destination);
+    rumble.start(now);
+    rumble.stop(now + 1.12);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 1.15,
+      peakGain: 0.34,
+      filterType: 'lowpass',
+      startFreq: 1900,
+      endFreq: 85,
+    });
+
+    this.playNoiseBurst(ctx, {
+      startTime: now + 0.03,
+      durationSec: 0.8,
+      peakGain: 0.22,
+      filterType: 'bandpass',
+      startFreq: 1100,
+      endFreq: 180,
+    });
+
+    const crackles: readonly [number, number, number][] = [
+      [0.05, 0.24, 0.16],
+      [0.2, 0.28, 0.14],
+      [0.42, 0.32, 0.12],
+    ];
+    for (const [offset, dur, peak] of crackles) {
+      this.playNoiseBurst(ctx, {
+        startTime: now + offset,
+        durationSec: dur,
+        peakGain: peak,
+        filterType: 'highpass',
+        startFreq: 2600 - offset * 1200,
+        endFreq: 750,
+      });
+    }
+  }
+
   private playPropulsionConvert(ctx: AudioContext): void {
     const now = ctx.currentTime;
 
@@ -1078,8 +1154,66 @@ export class GameAudio {
     }
   }
 
-  private playRobotDied(ctx: AudioContext): void {
+  private playRobotDied(ctx: AudioContext, isHullDestroyed: boolean): void {
     const now = ctx.currentTime;
+
+    if (isHullDestroyed) {
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(26, now + 0.65);
+
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.34, now + 0.015);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.7);
+
+      const rupture = ctx.createOscillator();
+      const ruptureFilter = ctx.createBiquadFilter();
+      const ruptureGain = ctx.createGain();
+      rupture.type = 'sawtooth';
+      rupture.frequency.setValueAtTime(420, now);
+      rupture.frequency.exponentialRampToValueAtTime(58, now + 0.34);
+
+      ruptureFilter.type = 'bandpass';
+      ruptureFilter.frequency.setValueAtTime(1250, now);
+      ruptureFilter.frequency.exponentialRampToValueAtTime(240, now + 0.34);
+      ruptureFilter.Q.setValueAtTime(2.2, now);
+
+      ruptureGain.gain.setValueAtTime(0.2, now);
+      ruptureGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      rupture.connect(ruptureFilter);
+      ruptureFilter.connect(ruptureGain);
+      ruptureGain.connect(ctx.destination);
+      rupture.start(now);
+      rupture.stop(now + 0.38);
+
+      this.playNoiseBurst(ctx, {
+        startTime: now,
+        durationSec: 0.62,
+        peakGain: 0.28,
+        filterType: 'lowpass',
+        startFreq: 1650,
+        endFreq: 110,
+      });
+
+      this.playNoiseBurst(ctx, {
+        startTime: now + 0.02,
+        durationSec: 0.24,
+        peakGain: 0.16,
+        filterType: 'highpass',
+        startFreq: 2500,
+        endFreq: 800,
+      });
+      return;
+    }
+
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();

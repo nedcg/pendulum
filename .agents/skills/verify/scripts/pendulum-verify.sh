@@ -104,7 +104,7 @@ EOF
         cat "$RUN_DIR/vite.log" >&2
         exit 1
       fi
-      if curl -fsS "$URL" 2>/dev/null | grep -q "<title>THE PENDULUM</title>"; then
+      if curl -fsS "$URL" 2>/dev/null | grep -q "<title>IRON HULL</title>"; then
         READY=1
         break
       fi
@@ -147,8 +147,8 @@ EOF
       exit 1
     fi
 
-    if ! curl -fsS "$URL" | grep -q "<title>THE PENDULUM</title>"; then
-      echo "FAIL: $URL did not serve <title>THE PENDULUM</title>" >&2
+    if ! curl -fsS "$URL" | grep -q "<title>IRON HULL</title>"; then
+      echo "FAIL: $URL did not serve <title>IRON HULL</title>" >&2
       exit 1
     fi
 
@@ -162,8 +162,8 @@ EOF
       echo "FAIL: Browser URL is '$ACTUAL_URL', expected '$URL'" >&2
       exit 1
     fi
-    if [[ "$ACTUAL_TITLE" != "THE PENDULUM" ]]; then
-      echo "FAIL: Page title is '$ACTUAL_TITLE', expected 'THE PENDULUM'" >&2
+    if [[ "$ACTUAL_TITLE" != "IRON HULL" ]]; then
+      echo "FAIL: Page title is '$ACTUAL_TITLE', expected 'IRON HULL'" >&2
       exit 1
     fi
     if [[ "$CANVAS_COUNT" -lt 1 ]]; then
@@ -176,7 +176,7 @@ EOF
       exit 1
     fi
 
-    echo "OK: The Pendulum verification instance is healthy"
+    echo "OK: IRON HULL verification instance is healthy"
     echo "  RUN_ID:       $RUN_ID"
     echo "  URL:          $ACTUAL_URL"
     echo "  TITLE:        $ACTUAL_TITLE"

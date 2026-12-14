@@ -1,6 +1,6 @@
 # Agent instructions
 
-This repository contains **The Pendulum**, a Phaser 4 and Matter.js browser game built with TypeScript and Vite. Follow the workflows, skills, and verification tools below when you change code.
+This repository contains **IRON HULL**, a Phaser 4 and Matter.js browser game built with TypeScript and Vite. Follow the workflows, skills, and verification tools below when you change code.
 
 ## Project commands
 
@@ -47,7 +47,7 @@ Verify every UI, rendering, input, HUD, or gameplay change in a real browser alo
 Use the project `verify` skill (`.agents/skills/verify/SKILL.md`) and its feature map (`.agents/skills/verify/features/README.md`). The harness drives the live app in headless Chromium through `agent-browser` against an isolated Vite instance.
 
 1. Launch an isolated server and browser session with `.agents/skills/verify/scripts/pendulum-verify.sh launch --run-id <run-id>`.
-2. Run `.agents/skills/verify/scripts/pendulum-verify.sh doctor --run-id <run-id>` and confirm `OK`, title `THE PENDULUM`, a `1280x720` canvas, and zero page errors.
+2. Run `.agents/skills/verify/scripts/pendulum-verify.sh doctor --run-id <run-id>` and confirm `OK`, title `IRON HULL`, a `1280x720` canvas, and zero page errors.
 3. Drive the feature recipes in `.agents/skills/verify/features/` with `agent-browser --session pendulum-<run-id>`, capture before and after screenshots into `/tmp/pendulum-verify-evidence/<run-id>/`, and check `agent-browser --session pendulum-<run-id> errors`.
 4. Tear down the run with `.agents/skills/verify/scripts/pendulum-verify.sh cleanup --run-id <run-id>`.
 

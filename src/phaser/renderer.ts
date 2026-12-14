@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import {
+  BOSS_DEATH_CLIMAX_MS,
   CANNON_MUZZLE_OFFSET,
   SHIELD_RADIUS,
   VIEWPORT_HEIGHT,
@@ -45,7 +46,6 @@ const COLOR_HEAVY_FILL = 0x261a2b;
 const COLOR_HEAVY_INNER = 0x3d2445;
 const COLOR_HEAVY_RIM = 0xb452c7;
 const COLOR_HEAVY_SEAM = 0xe89df5;
-const COLOR_ENEMY_FILL = 0x2e221d;
 const COLOR_ENEMY_INNER = 0x4a3529;
 const COLOR_ENEMY_RIM = 0xd9533b;
 const COLOR_BRASS_DARK = 0x6e5633;
@@ -397,17 +397,21 @@ export class WorldRenderer {
           });
           break;
         case 'robotDied':
-          this.spawnRadialSparks(event.position, COLOR_HAZARD, 18, 240, 0.55);
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: 10,
-            endRadius: 72,
-            color: COLOR_HAZARD,
-            age: 0,
-            maxAge: 0.45,
-          });
+          if (event.reason.kind === 'hullDestroyed') {
+            this.spawnHullExplosion(event.position);
+          } else {
+            this.spawnRadialSparks(event.position, COLOR_HAZARD, 18, 240, 0.55);
+            this.particles.push({
+              kind: 'ring',
+              x: event.position.x,
+              y: event.position.y,
+              startRadius: 10,
+              endRadius: 72,
+              color: COLOR_HAZARD,
+              age: 0,
+              maxAge: 0.45,
+            });
+          }
           break;
         case 'bossEncountered': {
           this.spawnRadialSparks(event.position, COLOR_BRASS_BRIGHT, 16, 220, 0.42);
@@ -458,6 +462,10 @@ export class WorldRenderer {
         }
         case 'bossDestroyed': {
           this.spawnBossExplosion(event.position, event.radius, event.overloadKill);
+          break;
+        }
+        case 'bossFinalDetonation': {
+          this.spawnBossFinalDetonation(event.position, event.radius);
           break;
         }
         case 'propulsionStarted': {
@@ -583,6 +591,96 @@ export class WorldRenderer {
     }
   }
 
+  emitHullExplosionParticles(position: Vec2, elapsedMs: number, durationMs: number): void {
+    const windowMs = Math.min(650, durationMs);
+    if (elapsedMs < 0 || elapsedMs > windowMs || windowMs <= 0) {
+      return;
+    }
+    const intensity = Phaser.Math.Clamp(1 - elapsedMs / windowMs, 0, 1);
+    const offsetAngle = Math.random() * Phaser.Math.TAU;
+    const offsetDist = Math.random() * 18;
+    const origin: Vec2 = {
+      x: position.x + Math.cos(offsetAngle) * offsetDist,
+      y: position.y + Math.sin(offsetAngle) * offsetDist,
+    };
+
+    if (Math.random() < 0.72 * intensity + 0.12) {
+      const color = Math.random() < 0.55 ? COLOR_RIGHT_HOOK : COLOR_HAZARD;
+      this.spawnRadialSparks(origin, color, 2, 130 + 140 * intensity, 0.26 + 0.14 * intensity);
+    }
+
+    if (Math.random() < 0.34 * intensity) {
+      const shardAngle = Math.random() * Phaser.Math.TAU;
+      const speed = 75 + Math.random() * 175;
+      const isOchre = Math.random() < 0.45;
+      this.particles.push({
+        kind: 'shard',
+        x: origin.x,
+        y: origin.y,
+        vx: Math.cos(shardAngle) * speed,
+        vy: Math.sin(shardAngle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 11,
+        size: 4 + Math.random() * 5,
+        color: isOchre ? 0x8c6430 : 0x382820,
+        rimColor: isOchre ? COLOR_BRASS_BRIGHT : COLOR_RIGHT_HOOK,
+        age: 0,
+        maxAge: 0.45 + Math.random() * 0.28,
+      });
+    }
+  }
+
+  emitBossDyingParticles(position: Vec2, radius: number, elapsedMs: number): void {
+    if (elapsedMs < 0 || elapsedMs >= BOSS_DEATH_CLIMAX_MS) {
+      return;
+    }
+    const progress = Phaser.Math.Clamp(elapsedMs / BOSS_DEATH_CLIMAX_MS, 0, 1);
+    const angle = Math.random() * Phaser.Math.TAU;
+    const dist = (0.15 + Math.random() * 0.8) * radius;
+    const breach: Vec2 = {
+      x: position.x + Math.cos(angle) * dist,
+      y: position.y + Math.sin(angle) * dist,
+    };
+
+    const sparkCount = progress > 0.6 ? 4 : 2;
+    const sparkColor =
+      Math.random() < 0.3 ? 0xfef08a : Math.random() < 0.65 ? COLOR_RIGHT_HOOK : COLOR_HAZARD;
+    this.spawnRadialSparks(breach, sparkColor, sparkCount, 170 + 180 * progress, 0.26 + 0.14 * progress);
+
+    if (Math.random() < 0.18 + 0.28 * progress) {
+      this.particles.push({
+        kind: 'ring',
+        x: breach.x,
+        y: breach.y,
+        startRadius: 4,
+        endRadius: 24 + 28 * progress,
+        color: Math.random() < 0.4 ? 0xf6cf88 : COLOR_HAZARD,
+        age: 0,
+        maxAge: 0.22 + 0.08 * progress,
+      });
+    }
+
+    if (Math.random() < 0.35 + 0.42 * progress) {
+      const shardAngle = Math.random() * Phaser.Math.TAU;
+      const speed = 90 + Math.random() * (180 + 120 * progress);
+      const isOchre = Math.random() < 0.45;
+      this.particles.push({
+        kind: 'shard',
+        x: breach.x,
+        y: breach.y,
+        vx: Math.cos(shardAngle) * speed,
+        vy: Math.sin(shardAngle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 12,
+        size: 5 + Math.random() * 7,
+        color: isOchre ? 0x8c6430 : 0x382820,
+        rimColor: isOchre ? COLOR_BRASS_BRIGHT : COLOR_RIGHT_HOOK,
+        age: 0,
+        maxAge: 0.52 + Math.random() * 0.3,
+      });
+    }
+  }
+
   render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): void {
     this.drawBackground(snapshot, timeMs);
 
@@ -590,7 +688,9 @@ export class WorldRenderer {
     g.clear();
 
     const inBossArena =
-      snapshot.phase.kind === 'bossFight' || snapshot.phase.kind === 'bossIntro';
+      snapshot.phase.kind === 'bossFight' ||
+      snapshot.phase.kind === 'bossIntro' ||
+      snapshot.phase.kind === 'bossDying';
 
     if (snapshot.arenaBounds !== null) {
       this.drawArenaBounds(g, snapshot.arenaBounds, timeMs);
@@ -612,13 +712,47 @@ export class WorldRenderer {
       this.drawBoss(g, snapshot.boss, timeMs);
     }
 
+    if (snapshot.phase.kind === 'bossDying') {
+      if (snapshot.phase.elapsedMs < BOSS_DEATH_CLIMAX_MS) {
+        this.drawDyingBoss(
+          g,
+          snapshot.phase.position,
+          snapshot.phase.radius,
+          snapshot.phase.elapsedMs,
+          timeMs,
+        );
+      } else {
+        this.drawBossFinalFlash(
+          g,
+          snapshot.phase.position,
+          snapshot.phase.radius,
+          snapshot.phase.elapsedMs - BOSS_DEATH_CLIMAX_MS,
+          Math.max(1, snapshot.phase.durationMs - BOSS_DEATH_CLIMAX_MS),
+        );
+      }
+    }
+
     this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left, timeMs);
     this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right, timeMs);
     this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
     if (snapshot.phase.kind === 'propelling') {
       this.drawPropulsionPlume(g, snapshot.robot, snapshot.phase, timeMs);
     }
-    this.drawRobot(g, snapshot.robot, snapshot.phase, timeMs);
+    const hideRobot =
+      (snapshot.phase.kind === 'dying' && snapshot.phase.elapsedMs >= 180) ||
+      (snapshot.phase.kind === 'dead' && snapshot.phase.reason.kind === 'hullDestroyed');
+    if (!hideRobot) {
+      this.drawRobot(g, snapshot.robot, snapshot.phase, timeMs);
+    }
+    if (snapshot.phase.kind === 'dying') {
+      this.drawHullExplosion(
+        g,
+        snapshot.phase.position,
+        snapshot.phase.elapsedMs,
+        snapshot.phase.durationMs,
+        timeMs,
+      );
+    }
 
     for (const proj of snapshot.projectiles) {
       this.drawProjectile(g, proj);
@@ -696,11 +830,51 @@ export class WorldRenderer {
 
     const { cameraX, cameraY } = snapshot;
 
+    // Deep soot-charcoal interior hull backing
     g.fillStyle(COLOR_BG, 1);
     g.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
 
-    // Muted dusty starfield (2D parallax for horizontal travel & vertical boss arena)
+    // Subtle interior bulkhead plating grid (parallax 0.14)
+    const oculusParallax = 0.14;
+    const oculusSpacing = 760;
+    const oculusOffsetX = positiveMod(-cameraX * oculusParallax + 340, oculusSpacing);
+    const oculusY = VIEWPORT_HEIGHT * 0.5 + Phaser.Math.Clamp(-cameraY * oculusParallax * 0.65, -135, 135);
+    const oculusInnerR = 176;
+    const oculusOuterR = 220;
+
+    // Collect visible oculus centers so starlight shines cleanly through the circular viewports
+    const oculusXs: number[] = [];
+    for (let ox = oculusOffsetX - oculusSpacing; ox < VIEWPORT_WIDTH + oculusSpacing; ox += oculusSpacing) {
+      oculusXs.push(ox);
+    }
+
+    // Far interior hull wall panels & horizontal seam lines
+    const wallSeamY = positiveMod(-cameraY * oculusParallax, 144);
+    g.fillStyle(0x151412, 0.94);
+    g.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    g.lineStyle(1, 0x1e1c19, 0.65);
+    for (let wy = wallSeamY; wy < VIEWPORT_HEIGHT; wy += 144) {
+      g.lineBetween(0, wy, VIEWPORT_WIDTH, wy);
+    }
+    const panelSpacing = 190;
+    const panelOffsetX = positiveMod(-cameraX * oculusParallax, panelSpacing);
+    for (let px = panelOffsetX - panelSpacing; px < VIEWPORT_WIDTH + panelSpacing; px += panelSpacing) {
+      g.lineBetween(px, 0, px, VIEWPORT_HEIGHT);
+    }
+
+    // Monumental circular oculus viewport openings exposing deep void & starlight
+    for (const ox of oculusXs) {
+      // Deep space aperture
+      g.fillStyle(0x0a0a0c, 1);
+      g.fillCircle(ox, oculusY, oculusInnerR);
+      // Faint starlight rim tint inside the viewport glass
+      g.fillStyle(0x181f22, 0.22);
+      g.fillCircle(ox, oculusY, oculusInnerR - 6);
+    }
+
+    // Deep starfield shining through the circular oculus viewport bulkheads (2D parallax)
     const twinklePhase = timeMs * 0.0022;
+    const starClipR2 = (oculusInnerR - 5) * (oculusInnerR - 5);
     for (let i = 0; i < this.stars.length; i++) {
       const star = this.stars[i];
       if (!star) {
@@ -708,115 +882,169 @@ export class WorldRenderer {
       }
       const sx = positiveMod(star.x - cameraX * star.parallax, VIEWPORT_WIDTH);
       const sy = positiveMod(star.y - cameraY * star.parallax, VIEWPORT_HEIGHT);
-      const twinkle = 0.84 + 0.16 * Math.sin(twinklePhase + i * 1.37);
-      g.fillStyle(star.color, star.alpha * twinkle);
+
+      let insideOculus = false;
+      for (const ox of oculusXs) {
+        const dx = sx - ox;
+        const dy = sy - oculusY;
+        if (dx * dx + dy * dy <= starClipR2) {
+          insideOculus = true;
+          break;
+        }
+      }
+      if (!insideOculus) {
+        continue;
+      }
+
+      const twinkle = 0.82 + 0.18 * Math.sin(twinklePhase + i * 1.37);
+      g.fillStyle(star.color, star.alpha * 1.15 * twinkle);
       g.fillCircle(sx, sy, star.radius);
     }
 
-    // Far layer (parallax 0.10): Silo-inspired brutalist amphitheater tiers, Colosseum arches, and circular oculus cutouts
-    const farParallax = 0.1;
-    const farYShift = -cameraY * farParallax;
-    const baySpacing = 220;
-    const farOffsetX = positiveMod(-cameraX * farParallax, baySpacing);
-
-    // Upper & lower monumental concrete amphitheater retaining bands
-    const topBandY = -40 + positiveMod(farYShift, 260) * 0.25;
-    const bottomBandY = VIEWPORT_HEIGHT - 125 + positiveMod(farYShift, 260) * 0.25;
-
-    g.fillStyle(0x181715, 0.92);
-    g.fillRect(0, 0, VIEWPORT_WIDTH, Math.max(85, 138 + topBandY));
-    g.fillRect(0, Math.min(VIEWPORT_HEIGHT - 80, bottomBandY), VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
-
-    // Colosseum-style arched bays along upper and lower tiers
-    for (let bx = farOffsetX - baySpacing; bx < VIEWPORT_WIDTH + baySpacing; bx += baySpacing) {
-      const archCenterX = bx + baySpacing * 0.5;
-      const archRadius = 64;
-      const topArchY = 120 + topBandY;
-      const botArchY = bottomBandY + 12;
-
-      // Recessed arch openings
-      g.fillStyle(0x131210, 0.95);
-      g.fillCircle(archCenterX, topArchY - 12, archRadius);
-      g.fillRect(archCenterX - archRadius, topArchY - 12, archRadius * 2, 56);
-
-      g.fillCircle(archCenterX, botArchY + 20, archRadius);
-      g.fillRect(archCenterX - archRadius, botArchY + 20, archRadius * 2, 95);
-
-      // Structural rib outlines around arches
-      g.lineStyle(2, 0x24221f, 0.72);
-      g.strokeCircle(archCenterX, topArchY - 12, archRadius);
-      g.strokeCircle(archCenterX, topArchY - 12, archRadius + 10);
-      g.strokeCircle(archCenterX, botArchY + 20, archRadius);
-      g.strokeCircle(archCenterX, botArchY + 20, archRadius + 10);
-
-      // Pier vertical concrete ribs between arches
-      g.fillStyle(0x1d1b18, 0.88);
-      g.fillRect(bx - 16, 0, 32, VIEWPORT_HEIGHT);
-      g.lineStyle(1.2, 0x282521, 0.55);
-      g.lineBetween(bx - 16, 0, bx - 16, VIEWPORT_HEIGHT);
-      g.lineBetween(bx + 16, 0, bx + 16, VIEWPORT_HEIGHT);
-    }
-
-    // Huge circular oculus cutouts every ~900px in the far concrete bulkhead
-    const oculusSpacing = 900;
-    const oculusOffsetX = positiveMod(-cameraX * farParallax + 320, oculusSpacing);
-    const oculusY = VIEWPORT_HEIGHT * 0.5 + Phaser.Math.Clamp(farYShift * 0.65, -140, 140);
-    for (let ox = oculusOffsetX - oculusSpacing; ox < VIEWPORT_WIDTH + oculusSpacing; ox += oculusSpacing) {
-      g.fillStyle(0x181715, 0.52);
-      g.fillCircle(ox, oculusY, 212);
-      g.fillStyle(0x12110f, 0.78);
-      g.fillCircle(ox, oculusY, 168);
-      g.lineStyle(8, 0x22201d, 0.68);
-      g.strokeCircle(ox, oculusY, 190);
-      g.lineStyle(2, 0x2b2824, 0.58);
-      g.strokeCircle(ox, oculusY, 168);
-      g.strokeCircle(ox, oculusY, 212);
-
-      // Radial recessed concrete rib ticks on the oculus ring
-      g.lineStyle(1.5, 0x262420, 0.52);
-      for (let t = 0; t < 12; t++) {
-        const a = (t / 12) * Phaser.Math.TAU;
+    // Thick riveted oculus ring collars, radial girder spokes, and bolted outer flange plates
+    for (const ox of oculusXs) {
+      // Subtle radial mullion girder spokes across viewport rim
+      g.lineStyle(2.2, 0x1d1b18, 0.78);
+      for (let s = 0; s < 8; s++) {
+        const a = (s / 8) * Phaser.Math.TAU + Math.PI / 8;
         g.lineBetween(
-          ox + Math.cos(a) * 168,
-          oculusY + Math.sin(a) * 168,
-          ox + Math.cos(a) * 212,
-          oculusY + Math.sin(a) * 212,
+          ox + Math.cos(a) * (oculusInnerR * 0.66),
+          oculusY + Math.sin(a) * (oculusInnerR * 0.66),
+          ox + Math.cos(a) * oculusOuterR,
+          oculusY + Math.sin(a) * oculusOuterR,
         );
       }
-    }
+      g.lineStyle(1.6, 0x22201c, 0.55);
+      g.strokeCircle(ox, oculusY, oculusInnerR * 0.66);
 
-    // Mid-far layer (parallax 0.22): heavy vertical concrete buttress ribs, recessed alcoves, and horizontal concrete seams
-    const midParallax = 0.22;
-    const buttressSpacing = 360;
-    const midOffsetX = positiveMod(-cameraX * midParallax, buttressSpacing);
-    const midOffsetY = positiveMod(-cameraY * midParallax, 180);
+      // Thick riveted outer collar
+      g.lineStyle(26, 0x1e1c19, 0.96);
+      g.strokeCircle(ox, oculusY, (oculusInnerR + oculusOuterR) * 0.5);
+      g.lineStyle(2.5, 0x2b2723, 0.85);
+      g.strokeCircle(ox, oculusY, oculusInnerR);
+      g.strokeCircle(ox, oculusY, oculusOuterR);
 
-    g.lineStyle(1, 0x24211d, 0.45);
-    for (let hy = midOffsetY; hy < VIEWPORT_HEIGHT; hy += 180) {
-      g.lineBetween(0, hy, VIEWPORT_WIDTH, hy);
-    }
+      // Bolted outer flange plates at 8 structural anchor points
+      for (let f = 0; f < 8; f++) {
+        const a = (f / 8) * Phaser.Math.TAU;
+        const fx = ox + Math.cos(a) * (oculusOuterR + 4);
+        const fy = oculusY + Math.sin(a) * (oculusOuterR + 4);
+        g.fillStyle(0x23201c, 0.95);
+        g.fillRect(fx - 10, fy - 7, 20, 14);
+        g.lineStyle(1.2, 0x2b2723, 0.78);
+        g.strokeRect(fx - 10, fy - 7, 20, 14);
+        // Flange bolts
+        g.fillStyle(0x2b2723, 0.9);
+        g.fillCircle(fx - 5, fy, 1.5);
+        g.fillCircle(fx + 5, fy, 1.5);
+      }
 
-    for (let mx = midOffsetX - buttressSpacing; mx < VIEWPORT_WIDTH + buttressSpacing; mx += buttressSpacing) {
-      // Heavy vertical concrete buttress column
-      g.fillStyle(0x1e1c19, 0.76);
-      g.fillRect(mx - 22, 0, 44, VIEWPORT_HEIGHT);
-      g.fillStyle(0x161412, 0.8);
-      g.fillRect(mx - 10, 0, 20, VIEWPORT_HEIGHT);
-
-      // Subtle edge highlight & concrete shadow seam
-      g.lineStyle(1.2, 0x2c2925, 0.62);
-      g.lineBetween(mx - 22, 0, mx - 22, VIEWPORT_HEIGHT);
-      g.lineStyle(1, 0x26231f, 0.5);
-      g.lineBetween(mx + 22, 0, mx + 22, VIEWPORT_HEIGHT);
-
-      // Recessed industrial alcoves along each buttress
-      for (let ay = midOffsetY - 180; ay < VIEWPORT_HEIGHT + 180; ay += 180) {
-        g.fillStyle(0x131210, 0.85);
-        g.fillRoundedRect(mx - 8, ay + 28, 16, 46, 3);
-        g.lineStyle(1, 0x2c2925, 0.55);
-        g.strokeRoundedRect(mx - 8, ay + 28, 16, 46, 3);
+      // Rivets around the oculus collar
+      const collarR = (oculusInnerR + oculusOuterR) * 0.5;
+      for (let rIdx = 0; rIdx < 24; rIdx++) {
+        const a = (rIdx / 24) * Phaser.Math.TAU;
+        const rx = ox + Math.cos(a) * collarR;
+        const ry = oculusY + Math.sin(a) * collarR;
+        g.fillStyle(0x2b2723, 0.82);
+        g.fillCircle(rx, ry, 1.9);
       }
     }
+
+    // Mid-bay architectural layer (parallax 0.24): vaulted curved hull ribs, diagonal truss girders,
+    // longitudinal conduit pipes, and recessed maintenance bay alcoves
+    const bayParallax = 0.24;
+    const ribSpacing = 340;
+    const bayOffsetX = positiveMod(-cameraX * bayParallax, ribSpacing);
+    const bayShiftY = Phaser.Math.Clamp(-cameraY * bayParallax * 0.35, -72, 72);
+    const midOffsetY = positiveMod(-cameraY * bayParallax, 180);
+
+    const ceilingY = 92 + bayShiftY * 0.45;
+    const floorY = VIEWPORT_HEIGHT - 88 + bayShiftY * 0.45;
+
+    // Upper vaulted ceiling & lower deck hull bands
+    g.fillStyle(0x161412, 0.92);
+    g.fillRect(0, 0, VIEWPORT_WIDTH, Math.max(54, ceilingY));
+    g.fillRect(0, Math.min(VIEWPORT_HEIGHT - 54, floorY), VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+
+    // Diagonal truss girders spanning ceiling and floor bays
+    const trussStep = 85;
+    const trussOffsetX = positiveMod(-cameraX * bayParallax, trussStep);
+    g.lineStyle(1.5, 0x24211d, 0.65);
+    for (let tx = trussOffsetX - trussStep; tx < VIEWPORT_WIDTH + trussStep; tx += trussStep) {
+      // Upper ceiling truss X-bracing
+      g.lineBetween(tx, Math.max(12, ceilingY - 46), tx + trussStep, ceilingY);
+      g.lineBetween(tx + trussStep, Math.max(12, ceilingY - 46), tx, ceilingY);
+      // Lower floor truss X-bracing
+      g.lineBetween(tx, floorY, tx + trussStep, Math.min(VIEWPORT_HEIGHT - 8, floorY + 46));
+      g.lineBetween(tx + trussStep, floorY, tx, Math.min(VIEWPORT_HEIGHT - 8, floorY + 46));
+    }
+
+    // Horizontal longitudinal conduit pipes & bolted pipe clamps along upper & lower hull
+    const pipeYs: readonly number[] = [
+      ceilingY - 12,
+      ceilingY + 8,
+      floorY - 8,
+      floorY + 12,
+    ];
+    for (const py of pipeYs) {
+      g.lineStyle(4.5, 0x191714, 0.92);
+      g.lineBetween(0, py, VIEWPORT_WIDTH, py);
+      g.lineStyle(1.4, 0x272420, 0.72);
+      g.lineBetween(0, py - 1.5, VIEWPORT_WIDTH, py - 1.5);
+    }
+
+    // Curved vaulted hull ribs & vertical structural columns with recessed maintenance alcoves
+    for (let mx = bayOffsetX - ribSpacing; mx < VIEWPORT_WIDTH + ribSpacing; mx += ribSpacing) {
+      // Curved ceiling & floor hull haunch arches between ribs
+      const archCenterX = mx + ribSpacing * 0.5;
+      g.lineStyle(6, 0x1c1a17, 0.85);
+      g.beginPath();
+      g.arc(archCenterX, ceilingY + 110, 152, Math.PI * 1.18, Math.PI * 1.82, false);
+      g.strokePath();
+      g.beginPath();
+      g.arc(archCenterX, floorY - 110, 152, Math.PI * 0.18, Math.PI * 0.82, false);
+      g.strokePath();
+
+      g.lineStyle(1.5, 0x2a2622, 0.58);
+      g.beginPath();
+      g.arc(archCenterX, ceilingY + 110, 146, Math.PI * 1.18, Math.PI * 1.82, false);
+      g.strokePath();
+      g.beginPath();
+      g.arc(archCenterX, floorY - 110, 146, Math.PI * 0.18, Math.PI * 0.82, false);
+      g.strokePath();
+
+      // Heavy vertical structural hull rib column
+      g.fillStyle(0x1b1916, 0.84);
+      g.fillRect(mx - 20, 0, 40, VIEWPORT_HEIGHT);
+      g.fillStyle(0x141311, 0.88);
+      g.fillRect(mx - 9, 0, 18, VIEWPORT_HEIGHT);
+
+      g.lineStyle(1.4, 0x292622, 0.68);
+      g.lineBetween(mx - 20, 0, mx - 20, VIEWPORT_HEIGHT);
+      g.lineStyle(1.2, 0x23201c, 0.55);
+      g.lineBetween(mx + 20, 0, mx + 20, VIEWPORT_HEIGHT);
+
+      // Pipe clamp collars where conduits cross the vertical rib
+      for (const py of pipeYs) {
+        g.fillStyle(0x24211d, 0.92);
+        g.fillRect(mx - 24, py - 4, 48, 8);
+        g.lineStyle(1, 0x2b2723, 0.65);
+        g.strokeRect(mx - 24, py - 4, 48, 8);
+      }
+
+      // Recessed maintenance bay alcoves & bolted deck plates along the rib
+      for (let ay = midOffsetY - 180; ay < VIEWPORT_HEIGHT + 180; ay += 180) {
+        g.fillStyle(0x12110f, 0.9);
+        g.fillRoundedRect(mx - 7, ay + 34, 14, 42, 3);
+        g.lineStyle(1, 0x2a2622, 0.6);
+        g.strokeRoundedRect(mx - 7, ay + 34, 14, 42, 3);
+      }
+    }
+
+    // Upper & lower main structural stringer rails
+    g.lineStyle(2, 0x292521, 0.78);
+    g.lineBetween(0, ceilingY, VIEWPORT_WIDTH, ceilingY);
+    g.lineBetween(0, floorY, VIEWPORT_WIDTH, floorY);
 
     if (snapshot.phase.kind === 'propelling' && snapshot.phase.thrustRatio > 0.02) {
       const thrust = Phaser.Math.Clamp(snapshot.phase.thrustRatio, 0, 1);
@@ -1494,205 +1722,303 @@ export class WorldRenderer {
 
     switch (enemy.tier) {
       case 'small': {
-        const flameLen = r * 0.65 * thrusterFlicker;
-        g.fillStyle(0xf97316, 0.52);
-        g.fillTriangle(-r * 0.88, -3.5, -r * 0.88, 3.5, -r * 0.88 - flameLen, 0);
-        g.fillStyle(0xfef08a, 0.9);
-        g.fillTriangle(-r * 0.88, -1.7, -r * 0.88, 1.7, -r * 0.88 - flameLen * 0.55, 0);
+        // Diving-Bell Patrol Pod: chunky rounded-ovoid riveted cast-iron pressure drum
+        // Stubby rear exhaust drum with warm amber glow
+        const exhaustLen = r * 0.42 * thrusterFlicker;
+        g.fillStyle(COLOR_RIGHT_HOOK, 0.48 * thrusterFlicker);
+        g.fillEllipse(-r * 0.98 - exhaustLen * 0.45, 0, exhaustLen, r * 0.46);
+        g.fillStyle(0xf6cf88, 0.85 * thrusterFlicker);
+        g.fillEllipse(-r * 0.96 - exhaustLen * 0.22, 0, exhaustLen * 0.5, r * 0.24);
 
-        const wings = [
-          new Phaser.Math.Vector2(r * 0.52, -r * 0.22),
-          new Phaser.Math.Vector2(-r * 0.55, -r * 1.12),
-          new Phaser.Math.Vector2(-r * 0.95, -r * 0.82),
-          new Phaser.Math.Vector2(-r * 0.58, -r * 0.26),
-          new Phaser.Math.Vector2(-r * 0.58, r * 0.26),
-          new Phaser.Math.Vector2(-r * 0.95, r * 0.82),
-          new Phaser.Math.Vector2(-r * 0.55, r * 1.12),
-          new Phaser.Math.Vector2(r * 0.52, r * 0.22),
-        ];
-        g.fillStyle(COLOR_ENEMY_FILL, 1);
-        g.fillPoints(wings, true, true);
-        g.lineStyle(1.8, COLOR_ENEMY_RIM, 0.95);
-        g.strokePoints(wings, true, true);
+        g.fillStyle(0x221d19, 1);
+        g.fillRoundedRect(-r * 1.06, -r * 0.34, r * 0.42, r * 0.68, 3);
+        g.lineStyle(1.4, COLOR_BRASS_DARK, 0.95);
+        g.strokeRoundedRect(-r * 1.06, -r * 0.34, r * 0.42, r * 0.68, 3);
 
-        const fuselage = [
-          new Phaser.Math.Vector2(r * 1.12, 0),
-          new Phaser.Math.Vector2(r * 0.32, -r * 0.42),
-          new Phaser.Math.Vector2(-r * 0.85, -r * 0.3),
-          new Phaser.Math.Vector2(-r * 0.94, 0),
-          new Phaser.Math.Vector2(-r * 0.85, r * 0.3),
-          new Phaser.Math.Vector2(r * 0.32, r * 0.42),
-        ];
-        g.fillStyle(COLOR_ENEMY_INNER, 1);
-        g.fillPoints(fuselage, true, true);
-        g.lineStyle(1.4, 0xfca5a5, 0.9);
-        g.strokePoints(fuselage, true, true);
+        // Short heavy pipe-barrel blaster on the nose
+        const barrelStart = r * 0.64;
+        const barrelLen = r * 0.54;
+        g.fillStyle(0x28221d, 1);
+        g.fillRoundedRect(barrelStart, -3.4, barrelLen, 6.8, 1.5);
+        g.lineStyle(1.3, 0x6e6255, 0.95);
+        g.strokeRoundedRect(barrelStart, -3.4, barrelLen, 6.8, 1.5);
+        // Brass recoil collar
+        g.fillStyle(COLOR_BRASS_MID, 0.95);
+        g.fillRect(barrelStart + 3, -4.4, 3.5, 8.8);
 
-        g.fillStyle(charge > 0.7 ? 0xfef08a : 0xf97316, 0.92 * pulse);
-        g.fillEllipse(r * 0.2, 0, r * 0.52, r * 0.3);
-        g.fillStyle(0xfef2f2, 0.85);
-        g.fillEllipse(r * 0.28, -1, r * 0.22, r * 0.12);
-
-        const muzzleX = r * 1.16;
-        g.fillStyle(0x991b1b, 1);
-        g.fillRect(r * 0.7, -2, r * 0.46, 4);
         if (charge > 0.55) {
-          g.fillStyle(0xf97316, 0.46 * charge * pulse);
+          const muzzleX = barrelStart + barrelLen + 1;
+          g.fillStyle(COLOR_RIGHT_HOOK, 0.48 * charge * pulse);
           g.fillCircle(muzzleX, 0, 3.8 + charge * 3.8);
-          g.fillStyle(0xfef2f2, 0.92);
-          g.fillCircle(muzzleX, 0, 2.1);
+          g.fillStyle(0xfff4d6, 0.92);
+          g.fillCircle(muzzleX, 0, 2);
         }
+
+        // Main rounded-ovoid cast-iron pressure drum
+        g.fillStyle(0x2d2621, 1);
+        g.fillEllipse(0, 0, r * 1.72, r * 1.56);
+        g.fillStyle(0x41362e, 0.95);
+        g.fillEllipse(-r * 0.06, -r * 0.04, r * 1.44, r * 1.28);
+
+        // Riveted ochre weld patch on rear hull
+        g.fillStyle(0x7c5b34, 0.85);
+        g.fillRoundedRect(-r * 0.62, -r * 0.44, r * 0.48, r * 0.88, 4);
+        g.lineStyle(1.2, 0x1d1814, 0.9);
+        g.strokeRoundedRect(-r * 0.62, -r * 0.44, r * 0.48, r * 0.88, 4);
+
+        // Heavy cast-iron outer casing rim & tarnished brass trim
+        g.lineStyle(2.2, COLOR_ENEMY_RIM, 0.92);
+        g.strokeEllipse(0, 0, r * 1.72, r * 1.56);
+        g.lineStyle(1.2, COLOR_BRASS_MID, 0.85);
+        g.strokeEllipse(0, 0, r * 1.56, r * 1.4);
+
+        // Central vertical weld seam band with tiny rivets
+        g.fillStyle(0x211c18, 0.92);
+        g.fillRect(-r * 0.14, -r * 0.74, r * 0.18, r * 1.48);
+        g.lineStyle(1, COLOR_BRASS_DARK, 0.85);
+        g.lineBetween(-r * 0.14, -r * 0.72, -r * 0.14, r * 0.72);
+        g.lineBetween(r * 0.04, -r * 0.72, r * 0.04, r * 0.72);
+        for (const ry of [-r * 0.52, -r * 0.22, r * 0.22, r * 0.52]) {
+          g.fillStyle(COLOR_BRASS_BRIGHT, 0.9);
+          g.fillCircle(-r * 0.05, ry, 1.3);
+        }
+
+        // Brass-rimmed crimson porthole eye
+        const eyeX = r * 0.34;
+        g.fillStyle(COLOR_BRASS_DARK, 1);
+        g.fillCircle(eyeX, 0, r * 0.36);
+        g.lineStyle(1.5, COLOR_BRASS_BRIGHT, 0.95);
+        g.strokeCircle(eyeX, 0, r * 0.36);
+        g.fillStyle(0x1a1210, 1);
+        g.fillCircle(eyeX, 0, r * 0.26);
+        g.fillStyle(charge > 0.7 ? 0xf6cf88 : COLOR_HAZARD, 0.95 * pulse);
+        g.fillCircle(eyeX, 0, r * 0.21);
+        g.fillStyle(0xffe7d6, 0.88);
+        g.fillCircle(eyeX - r * 0.06, -r * 0.07, r * 0.07);
         break;
       }
 
       case 'medium': {
-        const exhaustYs: readonly number[] = [-r * 0.44, r * 0.44];
-        const flameLen = r * 0.62 * thrusterFlicker;
-        for (const ey of exhaustYs) {
-          g.fillStyle(0xf97316, 0.55);
-          g.fillTriangle(-r * 0.9, ey - 3.6, -r * 0.9, ey + 3.6, -r * 0.9 - flameLen, ey);
-          g.fillStyle(0xfef08a, 0.9);
-          g.fillTriangle(-r * 0.9, ey - 1.8, -r * 0.9, ey + 1.8, -r * 0.9 - flameLen * 0.55, ey);
+        // Twin-Tank Salvage Gunboat: welded boxy central iron bridge flanked by two cylindrical ochre/iron ballast tanks
+        const tankY = r * 0.56;
+        const exhaustLen = r * 0.44 * thrusterFlicker;
+
+        // Twin rear exhaust stacks & amber ember plumes
+        for (const side of [-1, 1] as const) {
+          const ey = side * tankY;
+          g.fillStyle(COLOR_RIGHT_HOOK, 0.5 * thrusterFlicker);
+          g.fillEllipse(-r * 0.94 - exhaustLen * 0.45, ey, exhaustLen, r * 0.3);
+          g.fillStyle(0xf6cf88, 0.88 * thrusterFlicker);
+          g.fillEllipse(-r * 0.92 - exhaustLen * 0.22, ey, exhaustLen * 0.5, r * 0.16);
+
+          g.fillStyle(0x1e1916, 1);
+          g.fillRect(-r * 1.04, ey - r * 0.16, r * 0.28, r * 0.32);
+          g.lineStyle(1.3, COLOR_BRASS_DARK, 0.92);
+          g.strokeRect(-r * 1.04, ey - r * 0.16, r * 0.28, r * 0.32);
         }
 
-        const wingBody = [
-          new Phaser.Math.Vector2(r * 0.48, -r * 0.55),
-          new Phaser.Math.Vector2(-r * 0.24, -r * 1.14),
-          new Phaser.Math.Vector2(-r * 0.96, -r * 0.95),
-          new Phaser.Math.Vector2(-r * 0.78, -r * 0.36),
-          new Phaser.Math.Vector2(-r * 0.78, r * 0.36),
-          new Phaser.Math.Vector2(-r * 0.96, r * 0.95),
-          new Phaser.Math.Vector2(-r * 0.24, r * 1.14),
-          new Phaser.Math.Vector2(r * 0.48, r * 0.55),
-        ];
-        g.fillStyle(0x30241d, 1);
-        g.fillPoints(wingBody, true, true);
-        g.lineStyle(2, COLOR_ENEMY_RIM, 0.95);
-        g.strokePoints(wingBody, true, true);
+        // Heavy iron cross-struts joining the two ballast tanks to the central bridge
+        g.fillStyle(0x231e1a, 1);
+        g.fillRect(-r * 0.44, -tankY, r * 0.26, tankY * 2);
+        g.fillRect(r * 0.16, -tankY, r * 0.26, tankY * 2);
+        g.lineStyle(1.2, COLOR_BRASS_DARK, 0.85);
+        g.strokeRect(-r * 0.44, -tankY, r * 0.26, tankY * 2);
+        g.strokeRect(r * 0.16, -tankY, r * 0.26, tankY * 2);
 
+        // Two cylindrical ochre/iron ballast tanks strapped with rivet bands
         for (const side of [-1, 1] as const) {
-          const boom = [
-            new Phaser.Math.Vector2(r * 0.96, side * r * 0.34),
-            new Phaser.Math.Vector2(r * 0.96, side * r * 0.54),
-            new Phaser.Math.Vector2(-r * 0.88, side * r * 0.62),
-            new Phaser.Math.Vector2(-r * 0.88, side * r * 0.28),
-          ];
-          g.fillStyle(COLOR_ENEMY_INNER, 1);
-          g.fillPoints(boom, true, true);
-          g.lineStyle(1.3, COLOR_BRASS_BRIGHT, 0.85);
-          g.strokePoints(boom, true, true);
+          const ty = side * tankY;
+          const tankH = r * 0.52;
+          const tankW = r * 1.48;
+          const tankX = -r * 0.82;
+          const tankTop = ty - tankH * 0.5;
 
-          g.fillStyle(0x6e3726, 1);
-          g.fillRect(r * 0.72, side * r * 0.44 - 2.2, r * 0.44, 4.4);
-          if (charge > 0.55) {
-            g.fillStyle(COLOR_RIGHT_HOOK, 0.46 * charge * pulse);
-            g.fillCircle(r * 1.16, side * r * 0.44, 3.6 + charge * 3.5);
-            g.fillStyle(0xfff4e0, 0.9);
-            g.fillCircle(r * 1.16, side * r * 0.44, 1.9);
+          g.fillStyle(side < 0 ? 0x805e35 : 0x6b4f2e, 1);
+          g.fillRoundedRect(tankX, tankTop, tankW, tankH, tankH * 0.45);
+          // Iron end caps
+          g.fillStyle(0x3a3129, 0.95);
+          g.fillRoundedRect(tankX, tankTop, r * 0.26, tankH, tankH * 0.4);
+          g.fillRoundedRect(tankX + tankW - r * 0.26, tankTop, r * 0.26, tankH, tankH * 0.4);
+
+          g.lineStyle(1.8, COLOR_ENEMY_RIM, 0.92);
+          g.strokeRoundedRect(tankX, tankTop, tankW, tankH, tankH * 0.45);
+
+          // Strapped iron & brass rivet bands around each tank
+          for (const bandX of [-r * 0.4, r * 0.18]) {
+            g.fillStyle(0x241f1b, 0.95);
+            g.fillRect(bandX, tankTop - 1, r * 0.15, tankH + 2);
+            g.lineStyle(1, COLOR_BRASS_BRIGHT, 0.85);
+            g.strokeRect(bandX, tankTop - 1, r * 0.15, tankH + 2);
+            g.fillStyle(COLOR_BRASS_BRIGHT, 0.9);
+            g.fillCircle(bandX + r * 0.075, ty - tankH * 0.26, 1.2);
+            g.fillCircle(bandX + r * 0.075, ty + tankH * 0.26, 1.2);
           }
         }
 
-        const coreHull = [
-          new Phaser.Math.Vector2(r * 0.86, 0),
-          new Phaser.Math.Vector2(r * 0.28, -r * 0.36),
-          new Phaser.Math.Vector2(-r * 0.68, -r * 0.3),
-          new Phaser.Math.Vector2(-r * 0.68, r * 0.3),
-          new Phaser.Math.Vector2(r * 0.28, r * 0.36),
-        ];
-        g.fillStyle(0x241e19, 1);
-        g.fillPoints(coreHull, true, true);
-        g.lineStyle(1.5, COLOR_ENEMY_RIM, 0.92);
-        g.strokePoints(coreHull, true, true);
+        // Heavy twin-bore pipe turret on the nose
+        for (const side of [-1, 1] as const) {
+          const by = side * r * 0.17;
+          g.fillStyle(0x26201b, 1);
+          g.fillRoundedRect(r * 0.56, by - 2.6, r * 0.6, 5.2, 1.2);
+          g.lineStyle(1.2, 0x736657, 0.95);
+          g.strokeRoundedRect(r * 0.56, by - 2.6, r * 0.6, 5.2, 1.2);
+          g.fillStyle(COLOR_BRASS_MID, 0.95);
+          g.fillRect(r * 0.72, by - 3.3, 3.2, 6.6);
 
-        g.fillStyle(charge > 0.7 ? 0xfef08a : 0xf97316, 0.92 * pulse);
-        g.fillEllipse(r * 0.16, 0, r * 0.5, r * 0.32);
-        g.fillStyle(0xfef2f2, 0.88);
-        g.fillEllipse(r * 0.24, -1.2, r * 0.2, r * 0.12);
+          if (charge > 0.55) {
+            g.fillStyle(COLOR_RIGHT_HOOK, 0.46 * charge * pulse);
+            g.fillCircle(r * 1.18, by, 3.6 + charge * 3.5);
+            g.fillStyle(0xfff4e0, 0.9);
+            g.fillCircle(r * 1.18, by, 1.9);
+          }
+        }
+
+        // Welded boxy central iron bridge
+        g.fillStyle(0x2b241f, 1);
+        g.fillRoundedRect(-r * 0.64, -r * 0.38, r * 1.32, r * 0.76, 4);
+        g.fillStyle(0x3f352d, 0.96);
+        g.fillRoundedRect(-r * 0.54, -r * 0.29, r * 1.12, r * 0.58, 3);
+        g.lineStyle(2, COLOR_BRASS_MID, 0.95);
+        g.strokeRoundedRect(-r * 0.64, -r * 0.38, r * 1.32, r * 0.76, 4);
+
+        // Corner rivets on the central bridge
+        for (const rx of [-r * 0.54, r * 0.56]) {
+          for (const ry of [-r * 0.29, r * 0.29]) {
+            g.fillStyle(COLOR_BRASS_BRIGHT, 0.88);
+            g.fillCircle(rx, ry, 1.4);
+          }
+        }
+
+        // Brass-rimmed armored viewport slit
+        g.fillStyle(0x181310, 1);
+        g.fillRoundedRect(r * 0.14, -r * 0.24, r * 0.36, r * 0.48, 3);
+        g.lineStyle(1.5, COLOR_BRASS_BRIGHT, 0.95);
+        g.strokeRoundedRect(r * 0.14, -r * 0.24, r * 0.36, r * 0.48, 3);
+        g.fillStyle(charge > 0.7 ? 0xf6cf88 : COLOR_HAZARD, 0.94 * pulse);
+        g.fillRoundedRect(r * 0.2, -r * 0.17, r * 0.22, r * 0.34, 2);
+        g.fillStyle(0xfff0d9, 0.86);
+        g.fillRect(r * 0.25, -r * 0.11, r * 0.07, r * 0.22);
         break;
       }
 
       case 'big': {
+        // Orbital Caisson Barge / Dreadnought: massive bolted iron-and-ochre hull blocks
+        // with unmistakable bolted plum-violet overload-only reactor seams
         const armorPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.007);
-        const exhausts: readonly { readonly y: number; readonly w: number; readonly len: number }[] = [
-          { y: -r * 0.58, w: 4.2, len: r * 0.52 },
-          { y: 0, w: 6.2, len: r * 0.72 },
-          { y: r * 0.58, w: 4.2, len: r * 0.52 },
+        const exhausts: readonly { readonly y: number; readonly h: number; readonly len: number }[] = [
+          { y: -r * 0.56, h: 7.5, len: r * 0.38 },
+          { y: 0, h: 10, len: r * 0.5 },
+          { y: r * 0.56, h: 7.5, len: r * 0.38 },
         ];
+
+        // Rear recessed furnace exhaust vents
         for (const ex of exhausts) {
           const fl = ex.len * thrusterFlicker;
-          g.fillStyle(COLOR_HEAVY_RIM, 0.45);
-          g.fillTriangle(-r * 0.94, ex.y - ex.w, -r * 0.94, ex.y + ex.w, -r * 0.94 - fl, ex.y);
-          g.fillStyle(COLOR_HEAVY_SEAM, 0.88);
-          g.fillTriangle(
-            -r * 0.94,
-            ex.y - ex.w * 0.48,
-            -r * 0.94,
-            ex.y + ex.w * 0.48,
-            -r * 0.94 - fl * 0.55,
-            ex.y,
-          );
+          g.fillStyle(COLOR_HEAVY_RIM, 0.42 * thrusterFlicker);
+          g.fillEllipse(-r * 0.96 - fl * 0.45, ex.y, fl, ex.h);
+          g.fillStyle(COLOR_HEAVY_SEAM, 0.85 * thrusterFlicker);
+          g.fillEllipse(-r * 0.95 - fl * 0.2, ex.y, fl * 0.46, ex.h * 0.5);
+
+          g.fillStyle(0x1b161a, 1);
+          g.fillRoundedRect(-r * 1.05, ex.y - ex.h * 0.6, r * 0.24, ex.h * 1.2, 2);
+          g.lineStyle(1.3, COLOR_BRASS_DARK, 0.92);
+          g.strokeRoundedRect(-r * 1.05, ex.y - ex.h * 0.6, r * 0.24, ex.h * 1.2, 2);
         }
 
-        const dreadnoughtHull = [
-          new Phaser.Math.Vector2(r * 0.98, -r * 0.26),
-          new Phaser.Math.Vector2(r * 0.42, -r * 0.82),
-          new Phaser.Math.Vector2(-r * 0.35, -r * 1.1),
-          new Phaser.Math.Vector2(-r * 0.98, -r * 0.92),
-          new Phaser.Math.Vector2(-r * 0.92, -r * 0.35),
-          new Phaser.Math.Vector2(-r * 1.02, 0),
-          new Phaser.Math.Vector2(-r * 0.92, r * 0.35),
-          new Phaser.Math.Vector2(-r * 0.98, r * 0.92),
-          new Phaser.Math.Vector2(-r * 0.35, r * 1.1),
-          new Phaser.Math.Vector2(r * 0.42, r * 0.82),
-          new Phaser.Math.Vector2(r * 0.98, r * 0.26),
-        ];
-        g.fillStyle(COLOR_HEAVY_FILL, 1);
-        g.fillPoints(dreadnoughtHull, true, true);
-
-        const innerPlate = [
-          new Phaser.Math.Vector2(r * 0.72, -r * 0.22),
-          new Phaser.Math.Vector2(r * 0.24, -r * 0.6),
-          new Phaser.Math.Vector2(-r * 0.64, -r * 0.62),
-          new Phaser.Math.Vector2(-r * 0.78, 0),
-          new Phaser.Math.Vector2(-r * 0.64, r * 0.62),
-          new Phaser.Math.Vector2(r * 0.24, r * 0.6),
-          new Phaser.Math.Vector2(r * 0.72, r * 0.22),
-        ];
-        g.fillStyle(COLOR_HEAVY_INNER, 0.94);
-        g.fillPoints(innerPlate, true, true);
-
-        g.lineStyle(4.2, COLOR_HEAVY_RIM, 0.22 * armorPulse);
-        g.strokePoints(dreadnoughtHull, true, true);
-        g.lineStyle(2.4, COLOR_HEAVY_RIM, 0.96);
-        g.strokePoints(dreadnoughtHull, true, true);
-
-        g.lineStyle(1.8, COLOR_HEAVY_SEAM, 0.72 + 0.24 * armorPulse);
-        g.lineBetween(-r * 0.64, -r * 0.62, r * 0.24, -r * 0.6);
-        g.lineBetween(-r * 0.64, r * 0.62, r * 0.24, r * 0.6);
-        g.lineBetween(-r * 0.22, -r * 0.88, -r * 0.22, r * 0.88);
-        g.lineBetween(r * 0.28, -r * 0.56, r * 0.62, -r * 0.24);
-        g.lineBetween(r * 0.28, r * 0.56, r * 0.62, r * 0.24);
-
+        // Twin heavy demolition mortars protruding from forward caisson bays
         for (const side of [-1, 1] as const) {
-          g.fillStyle(0x3a2142, 1);
-          g.fillRoundedRect(r * 0.36, side * r * 0.42 - 3.6, r * 0.78, 7.2, 2);
-          g.lineStyle(1.4, COLOR_HEAVY_SEAM, 0.92);
-          g.strokeRoundedRect(r * 0.36, side * r * 0.42 - 3.6, r * 0.78, 7.2, 2);
+          const my = side * r * 0.44;
+          g.fillStyle(0x241d22, 1);
+          g.fillRoundedRect(r * 0.48, my - 5.2, r * 0.68, 10.4, 2.5);
+          g.lineStyle(1.6, COLOR_HEAVY_RIM, 0.94);
+          g.strokeRoundedRect(r * 0.48, my - 5.2, r * 0.68, 10.4, 2.5);
+
+          // Brass recoil collar & violet seam band
+          g.fillStyle(COLOR_BRASS_MID, 0.95);
+          g.fillRect(r * 0.68, my - 6.2, 4.5, 12.4);
+          g.lineStyle(1.4, COLOR_HEAVY_SEAM, 0.88);
+          g.lineBetween(r * 0.54, my, r * 1.06, my);
 
           if (charge > 0.55) {
-            g.fillStyle(COLOR_HEAVY_RIM, 0.52 * charge * pulse);
-            g.fillCircle(r * 1.15, side * r * 0.42, 4.5 + charge * 4.2);
-            g.fillStyle(0xffffff, 0.92);
-            g.fillCircle(r * 1.15, side * r * 0.42, 2.3);
+            g.fillStyle(COLOR_HEAVY_RIM, 0.54 * charge * pulse);
+            g.fillCircle(r * 1.18, my, 4.8 + charge * 4.4);
+            g.fillStyle(0xffffff, 0.94);
+            g.fillCircle(r * 1.18, my, 2.4);
           }
         }
 
-        g.fillStyle(COLOR_HEAVY_RIM, 0.32 * pulse);
-        g.fillCircle(-r * 0.08, 0, r * 0.36);
-        g.fillStyle(charge > 0.75 ? 0xf6cf88 : COLOR_HEAVY_SEAM, 0.92 * pulse);
-        g.fillCircle(-r * 0.08, 0, r * 0.19);
+        // Outer massive cast-iron caisson barge block
+        g.fillStyle(0x231d21, 1);
+        g.fillRoundedRect(-r * 0.9, -r * 0.84, r * 1.66, r * 1.68, 9);
+
+        // Heavy side armor caisson sponsons
+        for (const side of [-1, 1] as const) {
+          const sy = side < 0 ? -r * 0.96 : r * 0.56;
+          g.fillStyle(0x312726, 1);
+          g.fillRoundedRect(-r * 0.72, sy, r * 1.26, r * 0.4, 5);
+          g.lineStyle(1.6, COLOR_BRASS_DARK, 0.92);
+          g.strokeRoundedRect(-r * 0.72, sy, r * 1.26, r * 0.4, 5);
+
+          // Recessed furnace vent grates on flanks
+          g.fillStyle(0x161215, 1);
+          g.fillRoundedRect(-r * 0.42, side * r * 0.76 - 3.5, r * 0.56, 7, 2);
+          g.fillStyle(COLOR_HEAVY_RIM, 0.65 * armorPulse);
+          g.fillRect(-r * 0.38, side * r * 0.76 - 1.8, r * 0.48, 3.6);
+        }
+
+        // Weathered ochre bolted hull plates on upper & lower deck
+        for (const side of [-1, 1] as const) {
+          const py = side < 0 ? -r * 0.68 : r * 0.16;
+          g.fillStyle(0x755530, 0.9);
+          g.fillRoundedRect(-r * 0.66, py, r * 1.18, r * 0.52, 4);
+          g.lineStyle(1.4, COLOR_BRASS_BRIGHT, 0.85);
+          g.strokeRoundedRect(-r * 0.66, py, r * 1.18, r * 0.52, 4);
+        }
+
+        // Outer heavy armor rim with subtle overload-only violet aura
+        g.lineStyle(4.2, COLOR_HEAVY_RIM, 0.24 * armorPulse);
+        g.strokeRoundedRect(-r * 0.9, -r * 0.84, r * 1.66, r * 1.68, 9);
+        g.lineStyle(2.4, COLOR_HEAVY_RIM, 0.96);
+        g.strokeRoundedRect(-r * 0.9, -r * 0.84, r * 1.66, r * 1.68, 9);
+
+        // Unmistakable bolted plum-violet overload-only reactor seams across the barge
+        g.lineStyle(2, COLOR_HEAVY_SEAM, 0.76 + 0.24 * armorPulse);
+        g.lineBetween(-r * 0.84, 0, r * 0.72, 0);
+        g.lineBetween(-r * 0.1, -r * 0.8, -r * 0.1, r * 0.8);
+        g.lineBetween(r * 0.34, -r * 0.76, r * 0.34, r * 0.76);
+
+        // Brass rivet collars around hull perimeter
+        const rivetCoords: readonly (readonly [number, number])[] = [
+          [-r * 0.78, -r * 0.72],
+          [0, -r * 0.74],
+          [r * 0.62, -r * 0.72],
+          [-r * 0.78, r * 0.72],
+          [0, r * 0.74],
+          [r * 0.62, r * 0.72],
+          [-r * 0.78, -r * 0.24],
+          [-r * 0.78, r * 0.24],
+          [r * 0.62, -r * 0.24],
+          [r * 0.62, r * 0.24],
+        ];
+        for (const [rx, ry] of rivetCoords) {
+          g.fillStyle(0x161215, 0.95);
+          g.fillCircle(rx, ry, 2.3);
+          g.fillStyle(COLOR_BRASS_BRIGHT, 0.9);
+          g.fillCircle(rx - 0.4, ry - 0.4, 1.2);
+        }
+
+        // Central bolted circular containment core (plum-violet overload reactor)
+        const coreX = -r * 0.08;
+        g.fillStyle(0x1c161b, 1);
+        g.fillCircle(coreX, 0, r * 0.38);
+        g.lineStyle(2.4, COLOR_BRASS_MID, 0.96);
+        g.strokeCircle(coreX, 0, r * 0.38);
+        g.fillStyle(COLOR_HEAVY_RIM, 0.36 * pulse);
+        g.fillCircle(coreX, 0, r * 0.31);
+        g.fillStyle(charge > 0.75 ? 0xf6cf88 : COLOR_HEAVY_SEAM, 0.94 * pulse);
+        g.fillCircle(coreX, 0, r * 0.2);
         g.fillStyle(0xffffff, 0.95);
-        g.fillCircle(-r * 0.04, -1.5, r * 0.08);
+        g.fillCircle(coreX - r * 0.04, -r * 0.05, r * 0.08);
         break;
       }
 
@@ -1979,6 +2305,52 @@ export class WorldRenderer {
     const tangentY = straight ? dy : tip.y - ctrlY;
     const headAngle = Math.atan2(tangentY, tangentX);
     this.drawHarpoonHead(g, tip, headAngle, accent, isAnchored, isTaut, isReeling, timeMs);
+
+    if (robot.shield.active && (hook.kind === 'anchored' || hook.kind === 'flying')) {
+      const timeStep = Math.floor(timeMs / 42);
+      const handSeed = hand === 'left' ? 1.3 : 4.7;
+      const boltSegments = Math.max(5, Math.min(22, Math.ceil(dist / 26)));
+
+      for (let bolt = 0; bolt < 2; bolt++) {
+        const points: Phaser.Math.Vector2[] = [];
+        const boltPhase = timeStep * (2.37 + bolt * 1.61) + handSeed + bolt * 3.1;
+        const amp = bolt === 0 ? 7.5 : 5.5;
+
+        for (let i = 0; i <= boltSegments; i++) {
+          const t = i / boltSegments;
+          const inv = 1 - t;
+          const bx = straight
+            ? shoulder.x + dx * t
+            : inv * inv * shoulder.x + 2 * inv * t * ctrlX + t * t * tip.x;
+          const by = straight
+            ? shoulder.y + dy * t
+            : inv * inv * shoulder.y + 2 * inv * t * ctrlY + t * t * tip.y;
+
+          if (i === 0 || i === boltSegments) {
+            points.push(new Phaser.Math.Vector2(bx, by));
+          } else {
+            const envelope = Math.sin(t * Math.PI);
+            const jitter =
+              Math.sin(i * 4.31 + boltPhase) * 0.65 +
+              Math.sin(i * 9.73 - boltPhase * 1.43) * 0.35;
+            const offset = jitter * amp * (0.45 + 0.55 * envelope);
+            points.push(new Phaser.Math.Vector2(bx + perpX * offset, by + perpY * offset));
+          }
+        }
+
+        g.lineStyle(2.2, 0x4cb8d8, 0.78);
+        g.strokePoints(points, false, false);
+        g.lineStyle(1.1, 0xe0f7fa, 0.95);
+        g.strokePoints(points, false, false);
+      }
+
+      // Pulsing cyan-white electric corona ring around the grapple tip/anchor
+      const coronaPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.032 + handSeed);
+      g.lineStyle(2.6, 0x4cb8d8, 0.42 * coronaPulse);
+      g.strokeCircle(tip.x, tip.y, 12.5 + coronaPulse * 3.2);
+      g.lineStyle(1.3, 0xe0f7fa, 0.9 * coronaPulse);
+      g.strokeCircle(tip.x, tip.y, 8.8 + coronaPulse * 2);
+    }
   }
 
   private drawHarpoonHead(
@@ -2088,6 +2460,8 @@ export class WorldRenderer {
   ): void {
     if (
       phaseKind === 'dead' ||
+      phaseKind === 'dying' ||
+      phaseKind === 'bossDying' ||
       phaseKind === 'propelling' ||
       phaseKind === 'cleared' ||
       phaseKind === 'bossIntro'
@@ -3192,13 +3566,13 @@ export class WorldRenderer {
       g.fillStyle(COLOR_HAZARD, layer.alpha);
       switch (boundary) {
         case 'left':
-          g.fillRect(0, 48, layer.thickness, VIEWPORT_HEIGHT - 48);
+          g.fillRect(0, 56, layer.thickness, VIEWPORT_HEIGHT - 56);
           break;
         case 'right':
-          g.fillRect(VIEWPORT_WIDTH - layer.thickness, 48, layer.thickness, VIEWPORT_HEIGHT - 48);
+          g.fillRect(VIEWPORT_WIDTH - layer.thickness, 56, layer.thickness, VIEWPORT_HEIGHT - 56);
           break;
         case 'top':
-          g.fillRect(0, 48, VIEWPORT_WIDTH, layer.thickness);
+          g.fillRect(0, 56, VIEWPORT_WIDTH, layer.thickness);
           break;
         case 'bottom':
           g.fillRect(0, VIEWPORT_HEIGHT - layer.thickness, VIEWPORT_WIDTH, layer.thickness);
@@ -3221,7 +3595,7 @@ export class WorldRenderer {
     const barW = 240;
     const barH = 10;
     const x = (VIEWPORT_WIDTH - barW) / 2;
-    const y = 58;
+    const y = 66;
     const padX = 10;
     const padY = 6;
 
@@ -3621,5 +3995,266 @@ export class WorldRenderer {
         maxAge: 0.56,
       });
     }
+  }
+
+  private spawnHullExplosion(origin: Vec2): void {
+    const shardCount = 18;
+    for (let i = 0; i < shardCount; i++) {
+      const angle = (i / shardCount) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.35;
+      const speed = 85 + Math.random() * 235;
+      const variant = i % 3;
+      const color = variant === 0 ? 0x382820 : variant === 1 ? 0x8c6430 : COLOR_BRASS_MID;
+      const rimColor = variant === 0 ? COLOR_RIGHT_HOOK : variant === 1 ? COLOR_BRASS_BRIGHT : 0xfef08a;
+      this.particles.push({
+        kind: 'shard',
+        x: origin.x + Math.cos(angle) * 8,
+        y: origin.y + Math.sin(angle) * 8,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 12,
+        size: 5 + Math.random() * 6,
+        color,
+        rimColor,
+        age: 0,
+        maxAge: 0.6 + Math.random() * 0.35,
+      });
+    }
+
+    this.spawnRadialSparks(origin, COLOR_RIGHT_HOOK, 12, 290, 0.52);
+    this.spawnRadialSparks(origin, 0xfef08a, 8, 220, 0.38);
+    this.spawnRadialSparks(origin, COLOR_HAZARD, 8, 260, 0.48);
+
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: 8,
+      endRadius: 96,
+      color: COLOR_RIGHT_HOOK,
+      age: 0,
+      maxAge: 0.42,
+    });
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: 12,
+      endRadius: 132,
+      color: COLOR_HAZARD,
+      age: 0,
+      maxAge: 0.56,
+    });
+  }
+
+  private spawnBossFinalDetonation(origin: Vec2, radius: number): void {
+    const shardCount = 34;
+    for (let i = 0; i < shardCount; i++) {
+      const angle = (i / shardCount) * Phaser.Math.TAU + (Math.random() - 0.5) * 0.3;
+      const speed = 120 + Math.random() * 340;
+      const variant = i % 3;
+      const color = variant === 0 ? 0x382820 : variant === 1 ? 0x8c6430 : COLOR_BRASS_MID;
+      const rimColor = variant === 0 ? COLOR_RIGHT_HOOK : variant === 1 ? COLOR_BRASS_BRIGHT : 0xfef08a;
+      this.particles.push({
+        kind: 'shard',
+        x: origin.x + Math.cos(angle) * (radius * 0.4),
+        y: origin.y + Math.sin(angle) * (radius * 0.4),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        angle: Math.random() * Phaser.Math.TAU,
+        spin: (Math.random() - 0.5) * 11,
+        size: 8 + Math.random() * 11,
+        color,
+        rimColor,
+        age: 0,
+        maxAge: 0.8 + Math.random() * 0.45,
+      });
+    }
+
+    this.spawnRadialSparks(origin, COLOR_RIGHT_HOOK, 16, 400, 0.65);
+    this.spawnRadialSparks(origin, 0xfef08a, 14, 320, 0.52);
+    this.spawnRadialSparks(origin, COLOR_HAZARD, 14, 360, 0.6);
+
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: radius * 0.25,
+      endRadius: radius * 3.0,
+      color: 0xffffff,
+      age: 0,
+      maxAge: 0.42,
+    });
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: radius * 0.45,
+      endRadius: radius * 4.8,
+      color: COLOR_RIGHT_HOOK,
+      age: 0,
+      maxAge: 0.62,
+    });
+    this.particles.push({
+      kind: 'ring',
+      x: origin.x,
+      y: origin.y,
+      startRadius: radius * 0.6,
+      endRadius: radius * 5.8,
+      color: COLOR_HAZARD,
+      age: 0,
+      maxAge: 0.78,
+    });
+  }
+
+  private drawHullExplosion(
+    g: Phaser.GameObjects.Graphics,
+    position: Vec2,
+    elapsedMs: number,
+    durationMs: number,
+    timeMs: number,
+  ): void {
+    const t = Phaser.Math.Clamp(elapsedMs / Math.max(1, durationMs), 0, 1);
+    const fade = Math.max(0, 1 - t);
+    const { x, y } = position;
+
+    // Expanding outer crimson fireball haze
+    const outerR = 18 + Math.pow(t, 0.55) * 78;
+    g.fillStyle(COLOR_HAZARD, 0.42 * fade * fade);
+    g.fillCircle(x, y, outerR);
+
+    // Expanding warm amber core
+    const midR = 14 + Math.pow(t, 0.5) * 56;
+    g.fillStyle(COLOR_RIGHT_HOOK, 0.65 * fade);
+    g.fillCircle(x, y, midR);
+
+    // White-hot initial breach flash during first 240ms
+    if (elapsedMs < 240) {
+      const flashFade = 1 - elapsedMs / 240;
+      const flashR = 14 + (1 - flashFade) * 44;
+      g.fillStyle(0xffffff, 0.9 * flashFade);
+      g.fillCircle(x, y, flashR);
+      g.fillStyle(0xfef08a, 0.75 * flashFade);
+      g.fillCircle(x, y, flashR * 1.25);
+    }
+
+    // Pulsing shockwave blast rings
+    const ring1R = 12 + t * 110;
+    g.lineStyle(3.2 * fade + 0.8, 0xf6cf88, 0.72 * fade);
+    g.strokeCircle(x, y, ring1R);
+
+    const ring2R = 8 + Math.pow(t, 0.72) * 86;
+    g.lineStyle(2.2 * fade + 0.5, COLOR_HAZARD, 0.58 * fade);
+    g.strokeCircle(x, y, ring2R);
+
+    // Flickering fracture rays during early rupture
+    if (t < 0.45) {
+      const rayFade = 1 - t / 0.45;
+      const rayLen = 20 + t * 88;
+      g.lineStyle(2.2, 0xfef08a, 0.8 * rayFade);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Phaser.Math.TAU + Math.sin(timeMs * 0.02 + i) * 0.08;
+        g.lineBetween(
+          x + Math.cos(a) * 6,
+          y + Math.sin(a) * 6,
+          x + Math.cos(a) * rayLen,
+          y + Math.sin(a) * rayLen,
+        );
+      }
+    }
+  }
+
+  private drawDyingBoss(
+    g: Phaser.GameObjects.Graphics,
+    position: Vec2,
+    radius: number,
+    elapsedMs: number,
+    timeMs: number,
+  ): void {
+    const progress = Phaser.Math.Clamp(elapsedMs / BOSS_DEATH_CLIMAX_MS, 0, 1);
+    const jitter = 2.5 + progress * 9;
+    const jx = position.x + Math.sin(timeMs * 0.095) * jitter + Math.cos(timeMs * 0.17) * (jitter * 0.5);
+    const jy = position.y + Math.cos(timeMs * 0.11) * jitter + Math.sin(timeMs * 0.14) * (jitter * 0.5);
+
+    // Escalating outer thermal danger halo
+    const pulse = 0.6 + 0.4 * Math.sin(timeMs * (0.02 + progress * 0.04));
+    g.fillStyle(COLOR_HAZARD, (0.14 + 0.28 * progress) * pulse);
+    g.fillCircle(jx, jy, radius * (1.28 + 0.28 * progress));
+
+    // Fractured RIG-04 iron/ochre caisson hull silhouette
+    g.fillStyle(0x1b1613, 1);
+    g.fillCircle(jx, jy, radius * 1.02);
+    g.fillStyle(0x382820, 1);
+    g.fillCircle(jx, jy, radius * 0.88);
+    g.lineStyle(2.8, 0x8c6430, 0.95);
+    g.strokeCircle(jx, jy, radius * 0.92);
+    g.lineStyle(2, COLOR_BRASS_MID, 0.9);
+    g.strokeCircle(jx, jy, radius * 0.58);
+
+    // Glowing white-amber breach cracks spidering outward across the hull
+    const crackAngles: readonly number[] = [0.25, 1.15, 2.05, 2.95, 3.85, 4.75, 5.55];
+    const crackReach = radius * (0.42 + 0.62 * progress);
+    for (let i = 0; i < crackAngles.length; i++) {
+      const a = crackAngles[i] ?? 0;
+      const midAngle = a + (i % 2 === 0 ? 0.22 : -0.22);
+      const midX = jx + Math.cos(midAngle) * (crackReach * 0.55);
+      const midY = jy + Math.sin(midAngle) * (crackReach * 0.55);
+      const endX = jx + Math.cos(a) * crackReach;
+      const endY = jy + Math.sin(a) * crackReach;
+
+      g.lineStyle(4.2 + progress * 2.5, COLOR_RIGHT_HOOK, 0.65 + 0.35 * progress);
+      g.lineBetween(jx, jy, midX, midY);
+      g.lineBetween(midX, midY, endX, endY);
+
+      g.lineStyle(2 + progress * 1.6, 0xffffff, 0.72 + 0.28 * progress);
+      g.lineBetween(jx, jy, midX, midY);
+      g.lineBetween(midX, midY, endX, endY);
+    }
+
+    // Escalating internal breach flash
+    const flashAlpha = Math.min(0.95, 0.2 + Math.pow(progress, 2.2) * 0.85) * pulse;
+    g.fillStyle(0xfef08a, flashAlpha);
+    g.fillCircle(jx, jy, radius * (0.28 + 0.52 * progress));
+    g.fillStyle(0xffffff, Math.min(0.95, Math.pow(progress, 2.6) * 0.95));
+    g.fillCircle(jx, jy, radius * (0.16 + 0.42 * progress));
+  }
+
+  private drawBossFinalFlash(
+    g: Phaser.GameObjects.Graphics,
+    position: Vec2,
+    radius: number,
+    climaxElapsedMs: number,
+    climaxDurationMs: number,
+  ): void {
+    const t = Phaser.Math.Clamp(climaxElapsedMs / Math.max(1, climaxDurationMs), 0, 1);
+    const fade = Math.max(0, 1 - t);
+    const { x, y } = position;
+
+    // Massive expanding crimson blast cloud
+    const crimsonR = radius * (1.1 + Math.pow(t, 0.52) * 3.8);
+    g.fillStyle(COLOR_HAZARD, 0.52 * fade * fade);
+    g.fillCircle(x, y, crimsonR);
+
+    // Expanding warm amber detonation bloom
+    const amberR = radius * (0.9 + Math.pow(t, 0.48) * 3.1);
+    g.fillStyle(COLOR_RIGHT_HOOK, 0.72 * fade);
+    g.fillCircle(x, y, amberR);
+
+    // Blinding white-gold core flash fading out cleanly
+    const whiteFade = Math.max(0, 1 - t * 1.6);
+    if (whiteFade > 0) {
+      const whiteR = radius * (0.7 + (1 - whiteFade) * 2.2);
+      g.fillStyle(0xfef08a, 0.85 * whiteFade);
+      g.fillCircle(x, y, whiteR * 1.15);
+      g.fillStyle(0xffffff, 0.96 * whiteFade);
+      g.fillCircle(x, y, whiteR);
+    }
+
+    // Concentric shockwave rings
+    const outerRingR = radius * (0.8 + t * 5.2);
+    g.lineStyle(5 * fade + 1, 0xffffff, 0.78 * fade);
+    g.strokeCircle(x, y, outerRingR * 0.72);
+    g.lineStyle(4 * fade + 0.8, COLOR_RIGHT_HOOK, 0.68 * fade);
+    g.strokeCircle(x, y, outerRingR);
   }
 }

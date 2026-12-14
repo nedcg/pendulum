@@ -598,7 +598,7 @@ export class TitleScene extends Phaser.Scene {
       .setDepth(6);
 
     this.add
-      .text(panelX + 28, panelY + 52, 'THE PENDULUM', {
+      .text(panelX + 28, panelY + 52, 'IRON HULL', {
         fontFamily: FONT_FAMILY,
         fontSize: '46px',
         fontStyle: 'bold',
@@ -854,8 +854,8 @@ export class TitleScene extends Phaser.Scene {
       .rectangle(width * 0.5, height * 0.5, width, height, COLORS.modalScrim, 0.8)
       .setInteractive();
 
-    const modalW = 760;
-    const modalH = 540;
+    const modalW = 780;
+    const modalH = 580;
     const modalX = (width - modalW) * 0.5;
     const modalY = (height - modalH) * 0.5;
 
@@ -888,8 +888,8 @@ export class TitleScene extends Phaser.Scene {
 
     container.add([scrim, frame, header, subheader]);
 
-    let cursorY = modalY + 96;
-    for (const section of HISTORY_SECTIONS) {
+    let cursorY = modalY + 94;
+    HISTORY_SECTIONS.forEach((section, index) => {
       const heading = this.add
         .text(modalX + 32, cursorY, section.heading, {
           fontFamily: FONT_FAMILY,
@@ -901,7 +901,7 @@ export class TitleScene extends Phaser.Scene {
         .setResolution(TEXT_RESOLUTION);
 
       const body = this.add
-        .text(modalX + 32, cursorY + 22, section.body, {
+        .text(modalX + 32, cursorY + heading.height + 6, section.body, {
           fontFamily: FONT_FAMILY,
           fontSize: '14px',
           color: TEXT_COLORS.parchment,
@@ -911,14 +911,20 @@ export class TitleScene extends Phaser.Scene {
         .setResolution(TEXT_RESOLUTION);
 
       container.add([heading, body]);
-      cursorY += 118;
-    }
+      cursorY += heading.height + 6 + body.height + 22;
+
+      if (index < HISTORY_SECTIONS.length - 1) {
+        const ruleY = cursorY - 11;
+        frame.lineStyle(1, COLORS.brassDark, 0.35);
+        frame.lineBetween(modalX + 32, ruleY, modalX + modalW - 32, ruleY);
+      }
+    });
 
     // Back button
     const btnW = 220;
     const btnH = 44;
     const btnX = modalX + modalW - 32 - btnW * 0.5;
-    const btnY = modalY + modalH - 44;
+    const btnY = modalY + modalH - 40;
 
     const backButton = this.add
       .rectangle(btnX, btnY, btnW, btnH, COLORS.ironDark, 0.95)

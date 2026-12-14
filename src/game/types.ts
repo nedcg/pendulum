@@ -43,6 +43,7 @@ export interface Vec2 {
 export interface DevParams {
   readonly asteroidDensity: number;
   readonly enemyDensity: number;
+  readonly hookMaxChainLength: number;
   readonly hookReelSpeed: number;
   readonly hookRepairTimeMs: number;
   readonly projectileSpeedScale: number;
@@ -173,12 +174,28 @@ export type RunPhase =
     }
   | { readonly kind: 'bossFight' }
   | {
+      readonly kind: 'bossDying';
+      readonly elapsedMs: number;
+      readonly durationMs: number;
+      readonly position: Vec2;
+      readonly radius: number;
+      readonly designation: string;
+      readonly callsign: string;
+    }
+  | {
       readonly kind: 'propelling';
       readonly elapsedMs: number;
       readonly durationMs: number;
       readonly stage: PropulsionStage;
       readonly cannonMorph: number;
       readonly thrustRatio: number;
+    }
+  | {
+      readonly kind: 'dying';
+      readonly reason: DeathReason;
+      readonly elapsedMs: number;
+      readonly durationMs: number;
+      readonly position: Vec2;
     }
   | { readonly kind: 'dead'; readonly reason: DeathReason }
   | { readonly kind: 'cleared' };
@@ -441,6 +458,11 @@ export type WorldEvent =
       readonly scoreAwarded: number;
       readonly overloadKill: boolean;
       readonly overloadBonusAwarded: number;
+    }
+  | {
+      readonly kind: 'bossFinalDetonation';
+      readonly position: Vec2;
+      readonly radius: number;
     }
   | {
       readonly kind: 'propulsionStarted';

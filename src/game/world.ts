@@ -4,6 +4,8 @@ import {
   ANCHOR_NUDGE_DAMPING,
   BOSS_ARENA_CAMERA_LERP_RATE,
   BOSS_BASE_FIRE_INTERVAL_MS,
+  BOSS_DEATH_CLIMAX_MS,
+  BOSS_DEATH_EXPLOSION_MS,
   BOSS_MOVE_SPEED,
   BOSS_PHASE2_FIRE_INTERVAL_MS,
   BOSS_PHASE2_MOVE_SPEED,
@@ -39,7 +41,6 @@ import {
   HEAL_BREAKABLE,
   HEAL_HEAVY_BREAKABLE,
   HOOK_LAUNCH_SPEED,
-  HOOK_MAX_CHAIN_LENGTH,
   HOOK_MIN_CHAIN_LENGTH,
   HOOK_REEL_PULL_ACCEL,
   HOOK_REEL_SPEED,
@@ -48,6 +49,7 @@ import {
   HOOK_SOLVER_ITERATIONS,
   MAX_ASTEROID_DENSITY,
   MAX_ENEMY_DENSITY,
+  MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
   MAX_PROJECTILE_SPEED_SCALE,
@@ -55,6 +57,7 @@ import {
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
   MIN_ENEMY_DENSITY,
+  MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
   MIN_PROJECTILE_SPEED_SCALE,
@@ -68,6 +71,7 @@ import {
   PROPULSION_ROTATE_SPEED,
   PROPULSION_THRUST_ACCEL,
   ROBOT_AIR_FRICTION,
+  ROBOT_DEATH_EXPLOSION_MS,
   ROBOT_DENSITY,
   ROBOT_MAX_HP,
   ROBOT_RADIUS,
@@ -253,6 +257,11 @@ function normalizeDevParams(
       MIN_ENEMY_DENSITY,
       MAX_ENEMY_DENSITY,
     ),
+    hookMaxChainLength: clamp(
+      patch?.hookMaxChainLength ?? base.hookMaxChainLength,
+      MIN_HOOK_MAX_CHAIN_LENGTH,
+      MAX_HOOK_MAX_CHAIN_LENGTH,
+    ),
     hookReelSpeed: clamp(
       patch?.hookReelSpeed ?? base.hookReelSpeed,
       MIN_HOOK_REEL_SPEED,
@@ -394,6 +403,7 @@ export class GameWorld {
   private arenaBounds: ArenaBounds | null = null;
   private boss: BossEntity | null = null;
   private bossDefeated = false;
+  private bossCheckpointReached = false;
   private pausedFromPhase: 'playing' | 'bossFight' = 'playing';
   private signalStrength = 1;
   private signalDrainingBoundary: DeathBoundary | null = null;
@@ -458,7 +468,38 @@ export class GameWorld {
   reset(stageIndex?: number): void {
     if (stageIndex !== undefined) {
       this.stageIndex = clamp(Math.floor(stageIndex), 0, this.stages.length - 1);
+      this.bossCheckpointReached = false;
+      this.destroy();
+      this.buildStage(this.stageIndex);
+      return;
     }
+
+    if (this.bossCheckpointReached && this.stage.boss && !this.bossDefeated) {
+      this.destroy();
+      this.buildStage(this.stageIndex);
+      this.bossCheckpointReached = true;
+      const respawnPos: Vec2 = {
+        x: this.stage.finishLineX - 80,
+        y: VIEWPORT_HEIGHT * 0.5,
+      };
+      Matter.Body.setPosition(this.robotBody, respawnPos);
+      Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
+      if (this.stage.boss) {
+        this.enterBossEncounter(this.stage.boss, []);
+      }
+      this.phase = { kind: 'bossFight' };
+      if (this.arenaBounds) {
+        const minCamX = this.arenaBounds.minX;
+        const maxCamX = Math.max(minCamX, this.arenaBounds.maxX - VIEWPORT_WIDTH);
+        const minCamY = this.arenaBounds.minY;
+        const maxCamY = Math.max(minCamY, this.arenaBounds.maxY - VIEWPORT_HEIGHT);
+        this.cameraX = clamp(respawnPos.x - VIEWPORT_WIDTH * 0.5, minCamX, maxCamX);
+        this.cameraY = clamp(respawnPos.y - VIEWPORT_HEIGHT * 0.5, minCamY, maxCamY);
+      }
+      return;
+    }
+
+    this.bossCheckpointReached = false;
     this.destroy();
     this.buildStage(this.stageIndex);
   }
@@ -483,6 +524,16 @@ export class GameWorld {
       this.phase.kind === 'paused' ||
       this.phase.kind === 'bossIntro'
     ) {
+      return events;
+    }
+
+    if (this.phase.kind === 'dying') {
+      this.stepDying(dtMs);
+      return events;
+    }
+
+    if (this.phase.kind === 'bossDying') {
+      this.stepBossDying(dtMs, events);
       return events;
     }
 
@@ -545,7 +596,12 @@ export class GameWorld {
     this.clampCannonChargeForHooks();
 
     const postStepPhase = this.getPhase();
-    if (this.robotHp <= 0 || postStepPhase.kind === 'propelling') {
+    if (
+      this.robotHp <= 0 ||
+      postStepPhase.kind === 'propelling' ||
+      postStepPhase.kind === 'bossDying' ||
+      postStepPhase.kind === 'dying'
+    ) {
       return events;
     }
 
@@ -1129,7 +1185,7 @@ export class GameWorld {
             const chainLength = clamp(
               distance(this.robotBody.position, hit.point),
               HOOK_MIN_CHAIN_LENGTH,
-              HOOK_MAX_CHAIN_LENGTH,
+              this.devParams.hookMaxChainLength,
             );
             this.hooks[hand] = {
               kind: 'anchored',
@@ -1154,8 +1210,8 @@ export class GameWorld {
               hand,
             );
             if (
-              traveledDistance >= HOOK_MAX_CHAIN_LENGTH ||
-              distance(shoulder, end) >= HOOK_MAX_CHAIN_LENGTH
+              traveledDistance >= this.devParams.hookMaxChainLength ||
+              distance(shoulder, end) >= this.devParams.hookMaxChainLength
             ) {
               this.hooks[hand] = {
                 kind: 'retracting',
@@ -1283,7 +1339,7 @@ export class GameWorld {
     const targetChain = clamp(
       Math.max(avgChain, span * 0.5 + 8),
       HOOK_MIN_CHAIN_LENGTH,
-      HOOK_MAX_CHAIN_LENGTH,
+      this.devParams.hookMaxChainLength,
     );
 
     const maxStep = DUAL_HOOK_EQUALIZE_SPEED * dtSec;
@@ -1750,6 +1806,9 @@ export class GameWorld {
           }
         }
       } else {
+        if (this.phase.kind === 'bossDying') {
+          continue;
+        }
         const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
         const shieldHit =
           this.shieldStatus === 'active'
@@ -1773,20 +1832,7 @@ export class GameWorld {
           (!asteroidHit || shieldHit.t < asteroidHit.t) &&
           (!chainHit || shieldHit.t <= chainHit.t)
         ) {
-          this.shieldEnergy = Math.max(0, this.shieldEnergy - SHIELD_BLOCK_ENERGY_COST);
-          this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
-          events.push({
-            kind: 'shieldBlocked',
-            point: shieldHit.point,
-            remainingEnergy: this.shieldEnergy,
-          });
-          if (this.shieldEnergy <= 0) {
-            this.shieldStatus = 'depleted';
-            events.push({
-              kind: 'shieldBroken',
-              position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-            });
-          }
+          this.absorbWithShield(shieldHit.point, events);
           continue;
         }
 
@@ -1795,6 +1841,10 @@ export class GameWorld {
           (!asteroidHit || chainHit.t < asteroidHit.t) &&
           (!robotHit || chainHit.t < robotHit.t)
         ) {
+          if (this.shieldStatus === 'active') {
+            this.absorbWithShield(chainHit.point, events);
+            continue;
+          }
           if (this.devParams.hookRepairTimeMs > 0) {
             this.hooks[chainHit.hand] = {
               kind: 'damaged',
@@ -1832,13 +1882,33 @@ export class GameWorld {
             point: robotHit.point,
           });
 
-          if (this.robotHp <= 0 && this.phase.kind !== 'dead') {
+          if (
+            this.robotHp <= 0 &&
+            this.phase.kind !== 'dead' &&
+            this.phase.kind !== 'dying'
+          ) {
             const reason: DeathReason = { kind: 'hullDestroyed' };
-            this.phase = { kind: 'dead', reason };
+            this.hooks = {
+              left: { kind: 'stowed' },
+              right: { kind: 'stowed' },
+            };
+            this.shieldStatus = 'ready';
+            this.cannonCharge = { kind: 'idle' };
+            const pos: Vec2 = {
+              x: this.robotBody.position.x,
+              y: this.robotBody.position.y,
+            };
+            this.phase = {
+              kind: 'dying',
+              reason,
+              elapsedMs: 0,
+              durationMs: ROBOT_DEATH_EXPLOSION_MS,
+              position: pos,
+            };
             events.push({
               kind: 'robotDied',
               reason,
-              position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+              position: pos,
             });
           }
           continue;
@@ -1861,7 +1931,28 @@ export class GameWorld {
       }
     }
 
-    this.projectiles = surviving;
+    this.projectiles =
+      this.phase.kind === 'bossDying'
+        ? surviving.filter((p) => p.owner !== 'enemy')
+        : surviving;
+  }
+
+  private absorbWithShield(point: Vec2, events: WorldEvent[]): void {
+    this.shieldEnergy = Math.max(0, this.shieldEnergy - SHIELD_BLOCK_ENERGY_COST);
+    this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
+    events.push({
+      kind: 'shieldBlocked',
+      point,
+      remainingEnergy: this.shieldEnergy,
+    });
+    if (this.shieldEnergy <= 0) {
+      this.shieldEnergy = 0;
+      this.shieldStatus = 'depleted';
+      events.push({
+        kind: 'shieldBroken',
+        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+      });
+    }
   }
 
   private applyPlayerProjectileToEnemy(
@@ -1965,7 +2056,16 @@ export class GameWorld {
         overloadBonusAwarded,
       });
 
-      this.startPropulsion(events);
+      this.projectiles = this.projectiles.filter((p) => p.owner !== 'enemy');
+      this.phase = {
+        kind: 'bossDying',
+        elapsedMs: 0,
+        durationMs: BOSS_DEATH_EXPLOSION_MS,
+        position: { x: boss.position.x, y: boss.position.y },
+        radius: boss.radius,
+        designation: boss.designation,
+        callsign: boss.callsign,
+      };
     }
   }
 
@@ -2159,7 +2259,11 @@ export class GameWorld {
       this.hooks[siblingHand] = {
         ...siblingHook,
         worldAnchor: siblingWorldAnchor,
-        chainLength: clamp(siblingDist, HOOK_MIN_CHAIN_LENGTH, HOOK_MAX_CHAIN_LENGTH),
+        chainLength: clamp(
+          siblingDist,
+          HOOK_MIN_CHAIN_LENGTH,
+          this.devParams.hookMaxChainLength,
+        ),
         taut: false,
       };
     }
@@ -2327,6 +2431,65 @@ export class GameWorld {
     return best;
   }
 
+  private stepDying(dtMs: number): void {
+    if (this.phase.kind !== 'dying') {
+      return;
+    }
+
+    const dtSec = dtMs / 1000;
+    const nextElapsed = this.phase.elapsedMs + dtMs;
+    const damp = Math.exp(-3.5 * dtSec);
+    Matter.Body.setVelocity(this.robotBody, {
+      x: this.robotBody.velocity.x * damp,
+      y: this.robotBody.velocity.y * damp,
+    });
+    Matter.Engine.update(this.engine, dtMs);
+
+    if (nextElapsed >= this.phase.durationMs) {
+      this.phase = { kind: 'dead', reason: this.phase.reason };
+    } else {
+      this.phase = {
+        ...this.phase,
+        elapsedMs: nextElapsed,
+        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+      };
+    }
+  }
+
+  private stepBossDying(dtMs: number, events: WorldEvent[]): void {
+    if (this.phase.kind !== 'bossDying') {
+      return;
+    }
+
+    const dtSec = dtMs / 1000;
+    const prevElapsed = this.phase.elapsedMs;
+    const nextElapsed = prevElapsed + dtMs;
+
+    if (prevElapsed < BOSS_DEATH_CLIMAX_MS && nextElapsed >= BOSS_DEATH_CLIMAX_MS) {
+      events.push({
+        kind: 'bossFinalDetonation',
+        position: this.phase.position,
+        radius: this.phase.radius,
+      });
+    }
+
+    const damp = Math.exp(-3.0 * dtSec);
+    Matter.Body.setVelocity(this.robotBody, {
+      x: this.robotBody.velocity.x * damp,
+      y: this.robotBody.velocity.y * damp,
+    });
+    Matter.Engine.update(this.engine, dtMs);
+
+    if (nextElapsed >= this.phase.durationMs) {
+      this.startPropulsion(events);
+    } else {
+      this.phase = {
+        ...this.phase,
+        elapsedMs: nextElapsed,
+      };
+    }
+  }
+
   private stepPropelling(dtMs: number, events: WorldEvent[]): void {
     if (this.phase.kind !== 'propelling') {
       return;
@@ -2351,44 +2514,57 @@ export class GameWorld {
     let stage: PropulsionStage;
     let cannonMorph: number;
     let thrustRatio: number;
-    let nextVx: number;
-    const nextVy = this.robotBody.velocity.y * Math.exp(-4.5 * dtSec);
 
     if (propellingElapsed < PROPULSION_CONVERT_MS) {
       stage = 'converting';
       const raw = clamp(propellingElapsed / PROPULSION_CONVERT_MS, 0, 1);
       cannonMorph = raw * raw * (3 - 2 * raw);
       thrustRatio = 0;
-      nextVx = this.robotBody.velocity.x * Math.exp(-2.2 * dtSec);
-    } else if (propellingElapsed < PROPULSION_CONVERT_MS + PROPULSION_IGNITE_MS) {
-      stage = 'igniting';
-      cannonMorph = 1;
-      thrustRatio = clamp(
-        (propellingElapsed - PROPULSION_CONVERT_MS) / PROPULSION_IGNITE_MS,
-        0,
-        1,
-      );
-      nextVx =
-        this.robotBody.velocity.x +
-        PROPULSION_THRUST_ACCEL * (0.25 + 0.75 * thrustRatio) * dtSec * FIXED_DT_SEC;
+
+      Matter.Engine.update(this.engine, dtMs);
+
+      const targetX = this.cameraX + VIEWPORT_WIDTH * 0.5;
+      const targetY = this.cameraY + VIEWPORT_HEIGHT * 0.5;
+      const alpha = 1 - Math.exp(-6.5 * dtSec);
+      const pos = this.robotBody.position;
+      Matter.Body.setPosition(this.robotBody, {
+        x: pos.x + (targetX - pos.x) * alpha,
+        y: pos.y + (targetY - pos.y) * alpha,
+      });
+      Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
     } else {
-      stage = 'cruising';
-      cannonMorph = 1;
-      thrustRatio = 1;
-      nextVx =
-        this.robotBody.velocity.x + PROPULSION_THRUST_ACCEL * dtSec * FIXED_DT_SEC;
+      let nextVx: number;
+      const nextVy = this.robotBody.velocity.y * Math.exp(-4.5 * dtSec);
+
+      if (propellingElapsed < PROPULSION_CONVERT_MS + PROPULSION_IGNITE_MS) {
+        stage = 'igniting';
+        cannonMorph = 1;
+        thrustRatio = clamp(
+          (propellingElapsed - PROPULSION_CONVERT_MS) / PROPULSION_IGNITE_MS,
+          0,
+          1,
+        );
+        nextVx =
+          this.robotBody.velocity.x +
+          PROPULSION_THRUST_ACCEL * (0.25 + 0.75 * thrustRatio) * dtSec * FIXED_DT_SEC;
+      } else {
+        stage = 'cruising';
+        cannonMorph = 1;
+        thrustRatio = 1;
+        nextVx =
+          this.robotBody.velocity.x + PROPULSION_THRUST_ACCEL * dtSec * FIXED_DT_SEC;
+      }
+
+      Matter.Body.setVelocity(this.robotBody, { x: nextVx, y: nextVy });
+      Matter.Engine.update(this.engine, dtMs);
+
+      const targetCameraX = Math.max(
+        this.cameraX,
+        this.robotBody.position.x - VIEWPORT_WIDTH * 0.48,
+      );
+      this.cameraX += (targetCameraX - this.cameraX) * clamp(6 * dtSec, 0, 1);
+      this.cameraY += (0 - this.cameraY) * clamp(6 * dtSec, 0, 1);
     }
-
-    Matter.Body.setVelocity(this.robotBody, { x: nextVx, y: nextVy });
-
-    Matter.Engine.update(this.engine, dtMs);
-
-    const targetCameraX = Math.max(
-      this.cameraX,
-      this.robotBody.position.x - VIEWPORT_WIDTH * 0.48,
-    );
-    this.cameraX += (targetCameraX - this.cameraX) * clamp(6 * dtSec, 0, 1);
-    this.cameraY += (0 - this.cameraY) * clamp(6 * dtSec, 0, 1);
 
     if (propellingElapsed >= this.phase.durationMs) {
       this.phase = { kind: 'cleared' };
@@ -2436,6 +2612,7 @@ export class GameWorld {
   }
 
   private enterBossEncounter(bossCfg: BossConfig, events: WorldEvent[]): void {
+    this.bossCheckpointReached = true;
     this.arenaBounds = bossCfg.arenaBounds;
     for (const astCfg of bossCfg.arenaAsteroids) {
       if (!this.asteroids.has(astCfg.id)) {

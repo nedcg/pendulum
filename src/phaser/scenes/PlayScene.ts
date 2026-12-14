@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import {
+  BOSS_DEATH_CLIMAX_MS,
   DEFAULT_DEV_PARAMS,
   FIXED_DT_MS,
   FIXED_DT_SEC,
@@ -35,20 +36,138 @@ const FONT_FAMILY = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, mono
 const TEXT_RESOLUTION =
   typeof window !== 'undefined' ? Math.min(Math.max(window.devicePixelRatio || 1, 2), 3) : 2;
 
-const PROGRESS_BAR_X = 240;
-const PROGRESS_BAR_Y = 20;
-const PROGRESS_BAR_W = 104;
-const PROGRESS_BAR_H = 12;
+const TOP_HUD_HEIGHT = 56;
+const GAUGE_CENTER_Y = 28;
+const GAUGE_RADIUS = 19;
 
-const HP_BAR_X = 356;
-const HP_BAR_Y = 20;
-const HP_BAR_W = 60;
-const HP_BAR_H = 12;
+const SECT_GAUGE_X = 264;
+const HULL_GAUGE_X = 362;
+const SHLD_GAUGE_X = 468;
 
-const SHIELD_BAR_X = 478;
-const SHIELD_BAR_Y = 20;
-const SHIELD_BAR_W = 54;
-const SHIELD_BAR_H = 12;
+interface AnalogGaugeOptions {
+  readonly activeArcColor: number;
+  readonly dangerZoneEnd?: number;
+  readonly warningZoneEnd?: number;
+  readonly needleColor?: number;
+  readonly bezelGlowColor?: number;
+  readonly ticks?: number;
+}
+
+function drawAnalogGauge(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  ratio: number,
+  options: AnalogGaugeOptions,
+): void {
+  const clamped = Phaser.Math.Clamp(ratio, 0, 1);
+  const startAngle = Phaser.Math.DegToRad(-200);
+  const sweep = Phaser.Math.DegToRad(220);
+  const endAngle = startAngle + sweep;
+  const arcRadius = radius - 5;
+
+  // Optional active glow halo around bezel (e.g., active shield)
+  if (options.bezelGlowColor !== undefined) {
+    g.lineStyle(3.5, options.bezelGlowColor, 0.36);
+    g.strokeCircle(cx, cy, radius + 2.2);
+  }
+
+  // Dark recessed dial face
+  g.fillStyle(0x0e0d0b, 1);
+  g.fillCircle(cx, cy, radius);
+
+  // Inner shadow ring
+  g.lineStyle(1.6, 0x1b1815, 0.95);
+  g.strokeCircle(cx, cy, radius - 2.4);
+
+  // Full background track arc
+  g.lineStyle(2.4, 0x2a251f, 0.9);
+  g.beginPath();
+  g.arc(cx, cy, arcRadius, startAngle, endAngle, false);
+  g.strokePath();
+
+  // Colored zone arcs (danger/warning/normal) or ratio-filled active arc
+  if (options.dangerZoneEnd !== undefined) {
+    const dangerEnd = startAngle + sweep * Phaser.Math.Clamp(options.dangerZoneEnd, 0, 1);
+    const warnEnd =
+      options.warningZoneEnd !== undefined
+        ? startAngle + sweep * Phaser.Math.Clamp(options.warningZoneEnd, options.dangerZoneEnd, 1)
+        : dangerEnd;
+
+    g.lineStyle(2.6, 0xd9483b, 0.85);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, startAngle, dangerEnd, false);
+    g.strokePath();
+
+    if (warnEnd > dangerEnd) {
+      g.lineStyle(2.6, 0xe59532, 0.85);
+      g.beginPath();
+      g.arc(cx, cy, arcRadius, dangerEnd, warnEnd, false);
+      g.strokePath();
+    }
+
+    if (warnEnd < endAngle) {
+      g.lineStyle(2.6, options.activeArcColor, 0.85);
+      g.beginPath();
+      g.arc(cx, cy, arcRadius, warnEnd, endAngle, false);
+      g.strokePath();
+    }
+  } else if (clamped > 0.005) {
+    g.lineStyle(2.8, options.activeArcColor, 0.92);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, startAngle, startAngle + sweep * clamped, false);
+    g.strokePath();
+  }
+
+  // Graduated tick marks around the 220° arc
+  const tickCount = options.ticks ?? 9;
+  for (let i = 0; i < tickCount; i++) {
+    const t = tickCount > 1 ? i / (tickCount - 1) : 0;
+    const angle = startAngle + sweep * t;
+    const isMajor = i === 0 || i === tickCount - 1 || i === Math.floor(tickCount / 2);
+    const outerR = radius - 3;
+    const innerR = isMajor ? radius - 7.2 : radius - 5.6;
+    g.lineStyle(isMajor ? 1.2 : 0.9, isMajor ? 0xc2a162 : 0x8f8575, isMajor ? 0.92 : 0.72);
+    g.lineBetween(
+      cx + Math.cos(angle) * innerR,
+      cy + Math.sin(angle) * innerR,
+      cx + Math.cos(angle) * outerR,
+      cy + Math.sin(angle) * outerR,
+    );
+  }
+
+  // Riveted tarnished brass bezel
+  g.lineStyle(2.4, options.bezelGlowColor ?? 0x8f7244, 0.96);
+  g.strokeCircle(cx, cy, radius);
+  g.lineStyle(1, options.bezelGlowColor ?? 0xc2a162, 0.85);
+  g.strokeCircle(cx, cy, radius - 0.8);
+
+  // Four corner bezel rivets
+  for (let r = 0; r < 4; r++) {
+    const a = Phaser.Math.DegToRad(45 + r * 90);
+    g.fillStyle(0xc2a162, 0.85);
+    g.fillCircle(cx + Math.cos(a) * (radius + 0.2), cy + Math.sin(a) * (radius + 0.2), 1.1);
+  }
+
+  // Sweeping bright indicator needle
+  const needleAngle = startAngle + sweep * clamped;
+  const needleLen = radius - 4.2;
+  const tailLen = 3.2;
+  g.lineStyle(1.8, options.needleColor ?? 0xf6cf88, 0.98);
+  g.lineBetween(
+    cx - Math.cos(needleAngle) * tailLen,
+    cy - Math.sin(needleAngle) * tailLen,
+    cx + Math.cos(needleAngle) * needleLen,
+    cy + Math.sin(needleAngle) * needleLen,
+  );
+
+  // Brass center pivot cap
+  g.fillStyle(0xc2a162, 1);
+  g.fillCircle(cx, cy, 3);
+  g.fillStyle(0x161412, 1);
+  g.fillCircle(cx, cy, 1.1);
+}
 
 interface PlaySceneInitData {
   readonly stageIndex?: number;
@@ -57,6 +176,7 @@ interface PlaySceneInitData {
 interface HudElements {
   readonly topBar: Phaser.GameObjects.Graphics;
   readonly stageText: Phaser.GameObjects.Text;
+  readonly sectText: Phaser.GameObjects.Text;
   readonly hpText: Phaser.GameObjects.Text;
   readonly shieldText: Phaser.GameObjects.Text;
   readonly scoreText: Phaser.GameObjects.Text;
@@ -320,6 +440,26 @@ export class PlayScene extends Phaser.Scene {
       if (snapshot.phase.kind === 'propelling' && snapshot.phase.thrustRatio > 0.05) {
         this.worldRenderer.emitPropulsionExhaust(snapshot.robot, snapshot.phase.thrustRatio);
         this.shakeIntensity = Math.max(this.shakeIntensity, 1.8 * snapshot.phase.thrustRatio);
+      } else if (snapshot.phase.kind === 'dying') {
+        this.worldRenderer.emitHullExplosionParticles(
+          snapshot.phase.position,
+          snapshot.phase.elapsedMs,
+          snapshot.phase.durationMs,
+        );
+        const remaining = Math.max(
+          0,
+          1 - snapshot.phase.elapsedMs / Math.max(1, snapshot.phase.durationMs),
+        );
+        this.shakeIntensity = Math.max(this.shakeIntensity, 4.5 * remaining);
+      } else if (snapshot.phase.kind === 'bossDying') {
+        this.worldRenderer.emitBossDyingParticles(
+          snapshot.phase.position,
+          snapshot.phase.radius,
+          snapshot.phase.elapsedMs,
+        );
+        if (snapshot.phase.elapsedMs < BOSS_DEATH_CLIMAX_MS) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, 5.5);
+        }
       }
       if (snapshot.phase.kind !== 'paused' && snapshot.phase.kind !== 'bossIntro') {
         this.worldRenderer.updateParticles(FIXED_DT_SEC);
@@ -372,7 +512,10 @@ export class PlayScene extends Phaser.Scene {
       } else if (event.kind === 'asteroidDisturbed') {
         this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 5.0));
       } else if (event.kind === 'robotDied') {
-        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 8.5));
+        this.clearHeldInputs();
+        this.pendingLeftHook = false;
+        this.pendingRightHook = false;
+        this.shakeIntensity = Math.min(13, Math.max(this.shakeIntensity, 11));
       } else if (event.kind === 'shieldBlocked') {
         this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 2.5));
       } else if (event.kind === 'shieldBroken') {
@@ -385,7 +528,12 @@ export class PlayScene extends Phaser.Scene {
       } else if (event.kind === 'bossHit') {
         this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 5.2));
       } else if (event.kind === 'bossDestroyed') {
-        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 12));
+        this.clearHeldInputs();
+        this.pendingLeftHook = false;
+        this.pendingRightHook = false;
+        this.shakeIntensity = Math.min(13, Math.max(this.shakeIntensity, 9));
+      } else if (event.kind === 'bossFinalDetonation') {
+        this.shakeIntensity = Math.min(14, Math.max(this.shakeIntensity, 13));
       } else if (event.kind === 'propulsionStarted') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 3.5));
         this.clearHeldInputs();
@@ -466,7 +614,13 @@ export class PlayScene extends Phaser.Scene {
       this.audio.unlock();
       this.pointerScreen = { x: pointer.x, y: pointer.y };
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (phaseKind === 'paused' || phaseKind === 'propelling' || phaseKind === 'bossIntro') {
+      if (
+        phaseKind === 'paused' ||
+        phaseKind === 'propelling' ||
+        phaseKind === 'bossIntro' ||
+        phaseKind === 'dying' ||
+        phaseKind === 'bossDying'
+      ) {
         return;
       }
       if (pointer.button === 0) {
@@ -502,7 +656,9 @@ export class PlayScene extends Phaser.Scene {
         event.repeat ||
         phaseKind === 'paused' ||
         phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro'
+        phaseKind === 'bossIntro' ||
+        phaseKind === 'dying' ||
+        phaseKind === 'bossDying'
       ) {
         return;
       }
@@ -521,7 +677,9 @@ export class PlayScene extends Phaser.Scene {
         event.repeat ||
         phaseKind === 'paused' ||
         phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro'
+        phaseKind === 'bossIntro' ||
+        phaseKind === 'dying' ||
+        phaseKind === 'bossDying'
       ) {
         return;
       }
@@ -540,7 +698,12 @@ export class PlayScene extends Phaser.Scene {
       }
       this.audio.unlock();
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (phaseKind === 'paused' || phaseKind === 'propelling') {
+      if (
+        phaseKind === 'paused' ||
+        phaseKind === 'propelling' ||
+        phaseKind === 'dying' ||
+        phaseKind === 'bossDying'
+      ) {
         return;
       }
       if (phaseKind === 'cleared' || phaseKind === 'dead' || phaseKind === 'bossIntro') {
@@ -561,7 +724,9 @@ export class PlayScene extends Phaser.Scene {
         event.repeat ||
         phaseKind === 'paused' ||
         phaseKind === 'propelling' ||
-        phaseKind === 'bossIntro'
+        phaseKind === 'bossIntro' ||
+        phaseKind === 'dying' ||
+        phaseKind === 'bossDying'
       ) {
         return;
       }
@@ -681,77 +846,98 @@ export class PlayScene extends Phaser.Scene {
     };
 
     const stageText = this.add
-      .text(14, 17, '', {
+      .text(14, GAUGE_CENTER_Y, '', {
         ...baseStyle,
-        fontSize: '12.5px',
+        fontSize: '12px',
         fontStyle: 'bold',
         color: '#e5dfd3',
       })
+      .setOrigin(0, 0.5)
+      .setScrollFactor(0)
+      .setDepth(31);
+
+    const gaugeLabelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
+      ...baseStyle,
+      fontSize: '10.5px',
+      fontStyle: 'bold',
+      lineSpacing: 2,
+    };
+
+    const sectText = this.add
+      .text(SECT_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
+        color: '#c2a162',
+      })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const hpText = this.add
-      .text(422, 18, '', {
-        ...baseStyle,
-        fontStyle: 'bold',
-        color: '#68b5a6',
+      .text(HULL_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
+        color: '#99d6c8',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const shieldText = this.add
-      .text(538, 18, '', {
-        ...baseStyle,
-        fontStyle: 'bold',
+      .text(SHLD_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
         color: '#4cb8d8',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const scoreText = this.add
-      .text(600, 18, '', {
+      .text(574, GAUGE_CENTER_Y, '', {
         ...baseStyle,
         fontStyle: 'bold',
         color: '#d4a853',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const leftHookText = this.add
-      .text(696, 18, '', {
+      .text(688, GAUGE_CENTER_Y, '', {
         ...baseStyle,
         color: '#4cb8d8',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const rightHookText = this.add
-      .text(856, 18, '', {
+      .text(852, GAUGE_CENTER_Y, '', {
         ...baseStyle,
         color: '#e59532',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const cannonText = this.add
-      .text(1018, 18, '', {
+      .text(1018, GAUGE_CENTER_Y, '', {
         ...baseStyle,
         fontStyle: 'bold',
       })
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const muteText = this.add
-      .text(VIEWPORT_WIDTH - 14, 18, '', {
+      .text(VIEWPORT_WIDTH - 14, GAUGE_CENTER_Y, '', {
         ...baseStyle,
         color: '#aba193',
       })
-      .setOrigin(1, 0)
+      .setOrigin(1, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const bossHudText = this.add
-      .text(VIEWPORT_WIDTH / 2, 62, '', {
+      .text(VIEWPORT_WIDTH / 2, 70, '', {
         ...baseStyle,
         fontSize: '12px',
         fontStyle: 'bold',
@@ -783,6 +969,7 @@ export class PlayScene extends Phaser.Scene {
     this.hud = {
       topBar,
       stageText,
+      sectText,
       hpText,
       shieldText,
       scoreText,
@@ -799,78 +986,45 @@ export class PlayScene extends Phaser.Scene {
     const g = this.hud.topBar;
     g.clear();
 
-    g.fillStyle(0x161412, 0.92);
-    g.fillRect(0, 0, VIEWPORT_WIDTH, 48);
+    g.fillStyle(0x161412, 0.94);
+    g.fillRect(0, 0, VIEWPORT_WIDTH, TOP_HUD_HEIGHT);
     g.lineStyle(1.5, 0x8f7244, 0.92);
-    g.lineBetween(0, 48, VIEWPORT_WIDTH, 48);
+    g.lineBetween(0, TOP_HUD_HEIGHT, VIEWPORT_WIDTH, TOP_HUD_HEIGHT);
 
-    g.fillStyle(0x28241f, 1);
-    g.fillRoundedRect(PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W, PROGRESS_BAR_H, 4);
+    // 1. SECT gauge (Sector Progress)
+    const finishSpan = Math.max(1, snapshot.finishLineX);
+    const sectRatio = Phaser.Math.Clamp(snapshot.robot.position.x / finishSpan, 0, 1);
+    drawAnalogGauge(g, SECT_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, sectRatio, {
+      activeArcColor: 0x68b5a6,
+      needleColor: 0xa7e3d4,
+    });
 
-    const maxX = Math.max(1, snapshot.stageLength);
-    const camStartRatio = Phaser.Math.Clamp(snapshot.cameraX / maxX, 0, 1);
-    const camWidthRatio = Phaser.Math.Clamp(snapshot.viewportWidth / maxX, 0, 1 - camStartRatio);
-    g.fillStyle(0x453e35, 0.9);
-    g.fillRoundedRect(
-      PROGRESS_BAR_X + camStartRatio * PROGRESS_BAR_W,
-      PROGRESS_BAR_Y + 1,
-      Math.max(4, camWidthRatio * PROGRESS_BAR_W),
-      PROGRESS_BAR_H - 2,
-      3,
-    );
-
-    const finishRatio = Phaser.Math.Clamp(snapshot.finishLineX / maxX, 0, 1);
-    const finishX = PROGRESS_BAR_X + finishRatio * PROGRESS_BAR_W;
-    g.fillStyle(0x68b5a6, 0.35);
-    g.fillRect(finishX - 2.5, PROGRESS_BAR_Y + 1, 5, PROGRESS_BAR_H - 2);
-    g.fillStyle(0xa7e3d4, 1);
-    g.fillRect(finishX - 1, PROGRESS_BAR_Y + 1, 2, PROGRESS_BAR_H - 2);
-
-    const robotRatio = Phaser.Math.Clamp(snapshot.robot.position.x / maxX, 0, 1);
-    const robotX = PROGRESS_BAR_X + robotRatio * PROGRESS_BAR_W;
-    g.fillStyle(0xe5dfd3, 1);
-    g.fillCircle(robotX, PROGRESS_BAR_Y + PROGRESS_BAR_H / 2, 4);
-
-    g.lineStyle(1, 0x6e5633, 0.92);
-    g.strokeRoundedRect(PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W, PROGRESS_BAR_H, 4);
-
+    // 2. HULL gauge (Hull Integrity)
     const hpRatio =
       snapshot.robot.maxHp > 0
         ? Phaser.Math.Clamp(snapshot.robot.hp / snapshot.robot.maxHp, 0, 1)
         : 0;
-    const hpColorHex = hpRatio <= 0.3 ? 0xd9483b : hpRatio <= 0.6 ? 0xe59532 : 0x68b5a6;
     const hpColorCss = hpRatio <= 0.3 ? '#f87171' : hpRatio <= 0.6 ? '#e59532' : '#99d6c8';
+    const hpNeedleColor = hpRatio <= 0.3 ? 0xf87171 : hpRatio <= 0.6 ? 0xf6cf88 : 0x99d6c8;
+    drawAnalogGauge(g, HULL_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, hpRatio, {
+      activeArcColor: 0x68b5a6,
+      dangerZoneEnd: 0.3,
+      warningZoneEnd: 0.6,
+      needleColor: hpNeedleColor,
+    });
 
-    g.fillStyle(0x28241f, 1);
-    g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
-    if (hpRatio > 0) {
-      g.fillStyle(hpColorHex, 0.95);
-      g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, Math.max(4, HP_BAR_W * hpRatio), HP_BAR_H, 4);
-    }
-    g.lineStyle(1, 0x6e5633, 0.92);
-    g.strokeRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
-
+    // 3. SHLD gauge (Shield Capacitor)
     const shield = snapshot.robot.shield;
     const shieldRatio = Phaser.Math.Clamp(shield.ratio, 0, 1);
     const shieldColorHex =
       shield.status === 'depleted' ? 0x5c554a : shield.active ? 0x7dd3fc : 0x4cb8d8;
     const shieldColorCss =
       shield.status === 'depleted' ? '#8f8575' : shield.active ? '#7dd3fc' : '#4cb8d8';
-
-    g.fillStyle(0x28241f, 1);
-    g.fillRoundedRect(SHIELD_BAR_X, SHIELD_BAR_Y, SHIELD_BAR_W, SHIELD_BAR_H, 4);
-    if (shieldRatio > 0) {
-      g.fillStyle(shieldColorHex, 0.95);
-      g.fillRoundedRect(
-        SHIELD_BAR_X,
-        SHIELD_BAR_Y,
-        Math.max(4, SHIELD_BAR_W * shieldRatio),
-        SHIELD_BAR_H,
-        4,
-      );
-    }
-    g.lineStyle(1, shield.active ? 0x7dd3fc : 0x6e5633, 0.95);
-    g.strokeRoundedRect(SHIELD_BAR_X, SHIELD_BAR_Y, SHIELD_BAR_W, SHIELD_BAR_H, 4);
+    drawAnalogGauge(g, SHLD_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, shieldRatio, {
+      activeArcColor: shieldColorHex,
+      needleColor: shield.active ? 0xe0f7fa : 0x7dd3fc,
+      ...(shield.active ? { bezelGlowColor: 0x4cb8d8 } : {}),
+    });
 
     // Boss HP bar at top-center during bossFight
     if (snapshot.boss !== null && snapshot.phase.kind === 'bossFight') {
@@ -880,7 +1034,7 @@ export class PlayScene extends Phaser.Scene {
       const panelW = 390;
       const panelH = 38;
       const panelX = (VIEWPORT_WIDTH - panelW) / 2;
-      const panelY = 56;
+      const panelY = 64;
       const barW = panelW - 24;
       const barH = 10;
       const barX = panelX + 12;
@@ -915,8 +1069,9 @@ export class PlayScene extends Phaser.Scene {
       `STAGE ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName.toUpperCase()}`,
     );
 
-    syncText(this.hud.hpText, `HP ${Math.ceil(snapshot.robot.hp)}`, hpColorCss);
-    syncText(this.hud.shieldText, 'SHD [W]', shieldColorCss);
+    syncText(this.hud.sectText, `SECT\n${Math.round(sectRatio * 100)}%`, '#c2a162');
+    syncText(this.hud.hpText, `HULL\nHP ${Math.ceil(snapshot.robot.hp)}`, hpColorCss);
+    syncText(this.hud.shieldText, 'SHLD\nSHD [W]', shieldColorCss);
     syncText(this.hud.scoreText, `SCORE ${snapshot.score}`);
 
     const leftStatus = formatHookStatus(snapshot.robot.hooks.left);
@@ -945,7 +1100,9 @@ export class PlayScene extends Phaser.Scene {
     this.hud.hintText.setAlpha(
       snapshot.phase.kind === 'playing' ||
         snapshot.phase.kind === 'propelling' ||
-        snapshot.phase.kind === 'bossFight'
+        snapshot.phase.kind === 'bossFight' ||
+        snapshot.phase.kind === 'dying' ||
+        snapshot.phase.kind === 'bossDying'
         ? 0.35
         : 0.88,
     );
@@ -999,7 +1156,7 @@ export class PlayScene extends Phaser.Scene {
     const phase = snapshot.phase;
     const signature =
       phase.kind === 'dead'
-        ? `dead:${formatDeathReasonKey(phase.reason)}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
+        ? `dead:${formatDeathReasonKey(phase.reason)}:${snapshot.boss !== null}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
         : phase.kind === 'cleared'
           ? `cleared:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}`
           : `${phase.kind}:${snapshot.stageIndex}`;
@@ -1012,7 +1169,9 @@ export class PlayScene extends Phaser.Scene {
     if (
       phase.kind === 'playing' ||
       phase.kind === 'propelling' ||
-      phase.kind === 'bossFight'
+      phase.kind === 'bossFight' ||
+      phase.kind === 'dying' ||
+      phase.kind === 'bossDying'
     ) {
       this.overlay.container.setVisible(false);
       return;
@@ -1070,7 +1229,11 @@ export class PlayScene extends Phaser.Scene {
             `${formatBoundaryReason(phase.reason.boundary)}\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
           );
         }
-        this.overlay.prompt.setText('Press R or SPACE to Retry · [T] Title');
+        this.overlay.prompt.setText(
+          snapshot.boss !== null
+            ? 'Press R or SPACE to Retry Boss · [T] Title'
+            : 'Press R or SPACE to Retry · [T] Title',
+        );
         break;
       }
       case 'cleared': {
@@ -1080,9 +1243,15 @@ export class PlayScene extends Phaser.Scene {
         const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
         const b = snapshot.scoreBreakdown;
         const totalAsteroids = b.breakablesDestroyed + b.heavyBreakablesDestroyed;
-        this.overlay.title.setText(isFinal ? 'ALL STAGES CLEARED' : 'STAGE CLEARED');
+        const epiloguePrefix = isFinal
+          ? 'RIG-04 "BALLAST" has fallen. The Sector 03 bulkhead unseals.\n' +
+            'Passive radar pings another rig in the proximities of the Foundry Ring...\n' +
+            'TRANSPONDER MATCH: RIG-12 "OCULUS" · TO BE CONTINUED...\n\n'
+          : '';
+        this.overlay.title.setText(isFinal ? 'OUTER OCULUS BREACHED' : 'STAGE CLEARED');
         this.overlay.body.setText(
-          `${snapshot.stageName} complete in ${formatElapsedTime(b.elapsedMs)} · Time Bonus +${b.timeBonus}\n` +
+          `${epiloguePrefix}` +
+            `${snapshot.stageName} complete in ${formatElapsedTime(b.elapsedMs)} · Time Bonus +${b.timeBonus}\n` +
             `Asteroids Destroyed: ${totalAsteroids} (+${b.asteroidPoints}) · Enemies: ${b.enemiesDestroyed} (+${b.enemyPoints})\n` +
             `Overload Kills: ${b.overloadKills} (+${b.overloadBonusPoints})\n` +
             `FINAL SCORE: ${b.totalScore}`,
@@ -1103,13 +1272,21 @@ export class PlayScene extends Phaser.Scene {
     this.overlay.title.setColor(titleColor);
     this.overlay.prompt.setColor(promptColor);
 
-    const isCleared = phase.kind === 'cleared';
-    const isBossIntro = phase.kind === 'bossIntro';
-    const cardW = isBossIntro ? 780 : 740;
-    const cardH = isBossIntro ? 300 : isCleared ? 268 : 224;
-    this.overlay.title.setY(isBossIntro ? -108 : isCleared ? -90 : -66);
-    this.overlay.body.setY(isBossIntro ? 2 : isCleared ? 4 : 2);
-    this.overlay.prompt.setY(isBossIntro ? 116 : isCleared ? 102 : 72);
+    const titleH = this.overlay.title.height;
+    const bodyH = this.overlay.body.height;
+    const promptH = this.overlay.prompt.height;
+    const padY = 30;
+    const titleGap = 18;
+    const promptGap = 24;
+    const contentH = titleH + titleGap + bodyH + promptGap + promptH;
+    const isFinalCleared =
+      phase.kind === 'cleared' && snapshot.stageIndex + 1 >= snapshot.stageCount;
+    const cardW = phase.kind === 'bossIntro' || isFinalCleared ? 780 : 740;
+    const cardH = Math.max(220, Math.ceil(contentH + padY * 2));
+    const topY = -cardH / 2 + padY;
+    this.overlay.title.setY(topY + titleH / 2);
+    this.overlay.body.setY(topY + titleH + titleGap + bodyH / 2);
+    this.overlay.prompt.setY(topY + titleH + titleGap + bodyH + promptGap + promptH / 2);
 
     const panel = this.overlay.panel;
     panel.clear();

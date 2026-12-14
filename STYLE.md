@@ -1,6 +1,6 @@
-# The Pendulum style guide
+# IRON HULL style guide
 
-This document defines the visual direction, world rules, and character identity for The Pendulum.
+This document defines the visual direction, world rules, and character identity for IRON HULL.
 
 ## Setting and mood
 

@@ -1,12 +1,14 @@
 import {
   MAX_ASTEROID_DENSITY,
   MAX_ENEMY_DENSITY,
+  MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
   MIN_ENEMY_DENSITY,
+  MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
   MIN_PROJECTILE_SPEED_SCALE,
@@ -94,6 +96,8 @@ export class DevPanel {
   private readonly densityReadout: HTMLSpanElement | null;
   private readonly enemyInput: HTMLInputElement | null;
   private readonly enemyReadout: HTMLSpanElement | null;
+  private readonly hookChainLengthInput: HTMLInputElement | null;
+  private readonly hookChainLengthReadout: HTMLSpanElement | null;
   private readonly hookReelInput: HTMLInputElement | null;
   private readonly hookReelReadout: HTMLSpanElement | null;
   private readonly hookRepairInput: HTMLInputElement | null;
@@ -106,6 +110,7 @@ export class DevPanel {
   private open = false;
   private lastDensityText = '';
   private lastEnemyText = '';
+  private lastHookChainLengthText = '';
   private lastHookReelText = '';
   private lastHookRepairText = '';
   private lastProjectileSpeedText = '';
@@ -120,6 +125,8 @@ export class DevPanel {
       this.densityReadout = null;
       this.enemyInput = null;
       this.enemyReadout = null;
+      this.hookChainLengthInput = null;
+      this.hookChainLengthReadout = null;
       this.hookReelInput = null;
       this.hookReelReadout = null;
       this.hookRepairInput = null;
@@ -188,6 +195,18 @@ export class DevPanel {
       },
     });
 
+    const hookChainLengthRow = createSliderRow({
+      id: 'dev-hook-chain-length',
+      label: 'Hook Chain Length',
+      min: MIN_HOOK_MAX_CHAIN_LENGTH,
+      max: MAX_HOOK_MAX_CHAIN_LENGTH,
+      step: 10,
+      value: options.initialParams.hookMaxChainLength,
+      onInput: (hookMaxChainLength) => {
+        options.onChange({ hookMaxChainLength });
+      },
+    });
+
     const hookReelRow = createSliderRow({
       id: 'dev-hook-reel-speed',
       label: 'Hook Hold Speed',
@@ -250,6 +269,7 @@ export class DevPanel {
       title,
       densityRow.row,
       enemyRow.row,
+      hookChainLengthRow.row,
       hookReelRow.row,
       hookRepairRow.row,
       projectileSpeedRow.row,
@@ -266,6 +286,8 @@ export class DevPanel {
     this.densityReadout = densityRow.readout;
     this.enemyInput = enemyRow.input;
     this.enemyReadout = enemyRow.readout;
+    this.hookChainLengthInput = hookChainLengthRow.input;
+    this.hookChainLengthReadout = hookChainLengthRow.readout;
     this.hookReelInput = hookReelRow.input;
     this.hookReelReadout = hookReelRow.readout;
     this.hookRepairInput = hookRepairRow.input;
@@ -300,6 +322,8 @@ export class DevPanel {
       !this.densityReadout ||
       !this.enemyInput ||
       !this.enemyReadout ||
+      !this.hookChainLengthInput ||
+      !this.hookChainLengthReadout ||
       !this.hookReelInput ||
       !this.hookReelReadout ||
       !this.hookRepairInput ||
@@ -328,6 +352,18 @@ export class DevPanel {
     if (enemyText !== this.lastEnemyText) {
       this.lastEnemyText = enemyText;
       this.enemyReadout.textContent = enemyText;
+    }
+
+    if (
+      Math.abs(Number.parseFloat(this.hookChainLengthInput.value) - params.hookMaxChainLength) >
+      1e-6
+    ) {
+      this.hookChainLengthInput.value = String(params.hookMaxChainLength);
+    }
+    const hookChainLengthText = `${Math.round(params.hookMaxChainLength)} px`;
+    if (hookChainLengthText !== this.lastHookChainLengthText) {
+      this.lastHookChainLengthText = hookChainLengthText;
+      this.hookChainLengthReadout.textContent = hookChainLengthText;
     }
 
     if (Math.abs(Number.parseFloat(this.hookReelInput.value) - params.hookReelSpeed) > 1e-6) {
