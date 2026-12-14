@@ -16,6 +16,27 @@ describe('STAGES', () => {
       expect(stage.asteroids.some((a) => a.kind === 'heavyBreakable')).toBe(true);
       expect(stage.asteroids.some((a) => a.kind === 'habited')).toBe(true);
       expect(stage.enemies.length).toBeGreaterThanOrEqual(2);
+      for (const e of stage.enemies) {
+        expect(e.archetype).toBe('spaceship');
+      }
+    }
+    expect(STAGES[0]!.enemies.map((e) => e.tier)).toEqual(['small', 'medium']);
+    expect(STAGES[1]!.enemies.map((e) => e.tier)).toEqual(['small', 'medium', 'big']);
+    expect(STAGES[2]!.enemies.map((e) => e.tier)).toEqual(['small', 'medium', 'big', 'big']);
+
+    const stage3Boss = STAGES[2]!.boss;
+    expect(stage3Boss).toBeDefined();
+    expect(stage3Boss?.designation).toBe('RIG-04');
+    expect(stage3Boss?.callsign).toBe('BALLAST');
+    expect(stage3Boss?.arenaBounds).toEqual({
+      minX: 4650,
+      maxX: 7050,
+      minY: -360,
+      maxY: 1080,
+    });
+    expect(stage3Boss?.arenaAsteroids).toHaveLength(14);
+    for (const ast of stage3Boss?.arenaAsteroids ?? []) {
+      expect(ast.x).toBeGreaterThanOrEqual(5150);
     }
   });
 

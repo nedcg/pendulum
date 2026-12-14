@@ -27,6 +27,10 @@ export class GameAudio {
     return this.muted;
   }
 
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
   isMuted(): boolean {
     return this.muted;
   }
@@ -54,6 +58,9 @@ export class GameAudio {
         case 'hookSevered':
           this.playHookSevered(ctx);
           break;
+        case 'hookRepaired':
+          this.playHookRepaired(ctx);
+          break;
         case 'projectilesCancelled':
           this.playProjectilesCancelled(ctx);
           break;
@@ -77,10 +84,23 @@ export class GameAudio {
           this.playEnemyFired(ctx);
           break;
         case 'enemyHit':
-          this.playEnemyHit(ctx);
+          if (event.deflected) {
+            this.playRicochet(ctx);
+          } else {
+            this.playEnemyHit(ctx);
+          }
           break;
         case 'enemyDestroyed':
           this.playEnemyDestroyed(ctx);
+          break;
+        case 'shieldActivated':
+          this.playShieldActivated(ctx);
+          break;
+        case 'shieldBlocked':
+          this.playShieldBlocked(ctx);
+          break;
+        case 'shieldBroken':
+          this.playShieldBroken(ctx);
           break;
         case 'robotDamaged':
           this.playRobotDamaged(ctx);
@@ -88,7 +108,19 @@ export class GameAudio {
         case 'robotHealed':
           this.playRobotHealed(ctx);
           break;
+        case 'bossEncountered':
+          this.playBossEncountered(ctx);
+          break;
+        case 'bossHit':
+          this.playBossHit(ctx);
+          break;
+        case 'bossDestroyed':
+          this.playBossDestroyed(ctx);
+          break;
         case 'propulsionStarted':
+          this.playPropulsionConvert(ctx);
+          break;
+        case 'propulsionIgnited':
           this.playPropulsionThruster(ctx);
           break;
         case 'stageCleared':
@@ -246,6 +278,31 @@ export class GameAudio {
       startFreq: 2600,
       endFreq: 1200,
     });
+  }
+
+  private playHookRepaired(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const notes: readonly number[] = [660, 990];
+    for (let i = 0; i < notes.length; i++) {
+      const freq = notes[i];
+      if (freq === undefined) {
+        continue;
+      }
+      const start = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.1, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.12);
+    }
   }
 
   private playProjectilesCancelled(ctx: AudioContext): void {
@@ -571,6 +628,349 @@ export class GameAudio {
       osc.start(start);
       osc.stop(start + 0.22);
     }
+  }
+
+  private playShieldActivated(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const partials: readonly [OscillatorType, number, number, number][] = [
+      ['sine', 480, 740, 0.11],
+      ['triangle', 720, 1110, 0.06],
+    ];
+    for (const [type, startFreq, endFreq, peak] of partials) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.16);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    }
+  }
+
+  private playShieldBlocked(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const tones: readonly [OscillatorType, number, number, number, number][] = [
+      ['triangle', 1320, 620, 0.13, 0.14],
+      ['sine', 1940, 1280, 0.09, 0.1],
+    ];
+    for (const [type, startFreq, endFreq, peak, dur] of tones) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600, now);
+      filter.Q.setValueAtTime(2.4, now);
+
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.01);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.06,
+      peakGain: 0.08,
+      filterType: 'highpass',
+      startFreq: 2800,
+      endFreq: 1400,
+    });
+  }
+
+  private playShieldBroken(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(115, now + 0.34);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1800, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.34);
+
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.38);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.2,
+      peakGain: 0.14,
+      filterType: 'bandpass',
+      startFreq: 2100,
+      endFreq: 480,
+    });
+  }
+
+  private playBossEncountered(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const tones: readonly {
+      readonly start: number;
+      readonly dur: number;
+      readonly freqStart: number;
+      readonly freqEnd: number;
+      readonly peak: number;
+    }[] = [
+      { start: 0, dur: 0.48, freqStart: 122, freqEnd: 112, peak: 0.22 },
+      { start: 0.44, dur: 0.68, freqStart: 92, freqEnd: 74, peak: 0.26 },
+    ];
+
+    for (const tone of tones) {
+      const start = now + tone.start;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(640, start);
+      filter.frequency.exponentialRampToValueAtTime(240, start + tone.dur);
+      filter.Q.setValueAtTime(3.2, start);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(tone.peak, start + 0.06);
+      gain.gain.setValueAtTime(tone.peak * 0.88, start + tone.dur * 0.7);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + tone.dur);
+
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      const hornPartials: readonly [OscillatorType, number][] = [
+        ['sawtooth', 1],
+        ['sawtooth', 1.008],
+        ['triangle', 0.5],
+      ];
+      for (const [type, mult] of hornPartials) {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(tone.freqStart * mult, start);
+        osc.frequency.exponentialRampToValueAtTime(tone.freqEnd * mult, start + tone.dur);
+        osc.connect(filter);
+        osc.start(start);
+        osc.stop(start + tone.dur + 0.03);
+      }
+    }
+
+    this.playNoiseBurst(ctx, {
+      startTime: now + 0.04,
+      durationSec: 0.35,
+      peakGain: 0.08,
+      filterType: 'bandpass',
+      startFreq: 420,
+      endFreq: 180,
+    });
+  }
+
+  private playBossHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(165, now);
+    thud.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+
+    thudGain.gain.setValueAtTime(0.22, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    thud.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.16);
+
+    const clang = ctx.createOscillator();
+    const clangFilter = ctx.createBiquadFilter();
+    const clangGain = ctx.createGain();
+    clang.type = 'square';
+    clang.frequency.setValueAtTime(460, now);
+    clang.frequency.exponentialRampToValueAtTime(210, now + 0.11);
+
+    clangFilter.type = 'bandpass';
+    clangFilter.frequency.setValueAtTime(1100, now);
+    clangFilter.Q.setValueAtTime(3.0, now);
+
+    clangGain.gain.setValueAtTime(0.11, now);
+    clangGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    clang.connect(clangFilter);
+    clangFilter.connect(clangGain);
+    clangGain.connect(ctx.destination);
+    clang.start(now);
+    clang.stop(now + 0.13);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.08,
+      peakGain: 0.12,
+      filterType: 'bandpass',
+      startFreq: 950,
+      endFreq: 320,
+    });
+  }
+
+  private playBossDestroyed(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.85);
+
+    subGain.gain.setValueAtTime(0.32, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.92);
+
+    const burstOffsets: readonly [number, number, number][] = [
+      [0, 0.42, 0.24],
+      [0.14, 0.36, 0.2],
+      [0.32, 0.52, 0.26],
+      [0.54, 0.45, 0.18],
+    ];
+    for (const [offset, dur, peak] of burstOffsets) {
+      this.playNoiseBurst(ctx, {
+        startTime: now + offset,
+        durationSec: dur,
+        peakGain: peak,
+        filterType: 'lowpass',
+        startFreq: 1450 - offset * 900,
+        endFreq: 110,
+      });
+
+      const metal = ctx.createOscillator();
+      const metalGain = ctx.createGain();
+      metal.type = 'sawtooth';
+      metal.frequency.setValueAtTime(240 - offset * 140, now + offset);
+      metal.frequency.exponentialRampToValueAtTime(38, now + offset + dur * 0.8);
+
+      metalGain.gain.setValueAtTime(0.14, now + offset);
+      metalGain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur * 0.85);
+
+      metal.connect(metalGain);
+      metalGain.connect(ctx.destination);
+      metal.start(now + offset);
+      metal.stop(now + offset + dur * 0.9);
+    }
+  }
+
+  private playPropulsionConvert(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+
+    // Smooth low mechanical turret-rotation servo whir
+    const servo = ctx.createOscillator();
+    const servoFilter = ctx.createBiquadFilter();
+    const servoGain = ctx.createGain();
+    servo.type = 'sawtooth';
+    servo.frequency.setValueAtTime(128, now + 0.02);
+    servo.frequency.linearRampToValueAtTime(168, now + 0.36);
+    servo.frequency.exponentialRampToValueAtTime(98, now + 0.72);
+
+    servoFilter.type = 'lowpass';
+    servoFilter.frequency.setValueAtTime(420, now + 0.02);
+    servoFilter.frequency.linearRampToValueAtTime(620, now + 0.38);
+    servoFilter.frequency.exponentialRampToValueAtTime(260, now + 0.72);
+
+    servoGain.gain.setValueAtTime(0.001, now + 0.02);
+    servoGain.gain.linearRampToValueAtTime(0.11, now + 0.09);
+    servoGain.gain.setValueAtTime(0.1, now + 0.58);
+    servoGain.gain.exponentialRampToValueAtTime(0.001, now + 0.74);
+
+    servo.connect(servoFilter);
+    servoFilter.connect(servoGain);
+    servoGain.connect(ctx.destination);
+    servo.start(now + 0.02);
+    servo.stop(now + 0.76);
+
+    // 4 crisp metallic gear-ratchet clicks as the cannon rotates backward
+    const ratchets: readonly [number, number, number][] = [
+      [0.08, 620, 290],
+      [0.24, 680, 320],
+      [0.4, 740, 350],
+      [0.56, 800, 380],
+    ];
+    for (const [offset, startFreq, endFreq] of ratchets) {
+      const start = now + offset;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(startFreq, start);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, start + 0.045);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1500, start);
+      filter.Q.setValueAtTime(3.0, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.09, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.055);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.065);
+
+      this.playNoiseBurst(ctx, {
+        startTime: start,
+        durationSec: 0.032,
+        peakGain: 0.075,
+        filterType: 'bandpass',
+        startFreq: 2100,
+        endFreq: 900,
+      });
+    }
+
+    // Solid hydraulic lock-clunk at ~0.72s as the cannon locks rear-facing
+    const lockTime = now + 0.72;
+    const clunk = ctx.createOscillator();
+    const clunkGain = ctx.createGain();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(210, lockTime);
+    clunk.frequency.exponentialRampToValueAtTime(52, lockTime + 0.14);
+
+    clunkGain.gain.setValueAtTime(0.24, lockTime);
+    clunkGain.gain.exponentialRampToValueAtTime(0.001, lockTime + 0.16);
+
+    clunk.connect(clunkGain);
+    clunkGain.connect(ctx.destination);
+    clunk.start(lockTime);
+    clunk.stop(lockTime + 0.17);
+
+    this.playNoiseBurst(ctx, {
+      startTime: lockTime,
+      durationSec: 0.09,
+      peakGain: 0.15,
+      filterType: 'lowpass',
+      startFreq: 1300,
+      endFreq: 220,
+    });
   }
 
   private playPropulsionThruster(ctx: AudioContext): void {

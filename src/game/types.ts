@@ -44,6 +44,7 @@ export interface DevParams {
   readonly asteroidDensity: number;
   readonly enemyDensity: number;
   readonly hookReelSpeed: number;
+  readonly hookRepairTimeMs: number;
   readonly projectileSpeedScale: number;
   readonly scrollSpeedScale: number;
 }
@@ -79,6 +80,11 @@ export type HookState =
   | {
       readonly kind: 'retracting';
       readonly position: Vec2;
+    }
+  | {
+      readonly kind: 'damaged';
+      readonly remainingMs: number;
+      readonly totalMs: number;
     };
 
 export type AsteroidKind = 'anchor' | 'habited' | 'breakable' | 'heavyBreakable';
@@ -89,11 +95,91 @@ export type DeathReason =
   | { readonly kind: 'signalLost'; readonly boundary: DeathBoundary }
   | { readonly kind: 'hullDestroyed' };
 
+export type EnemyArchetype = 'spaceship' | 'crawler';
+export type EnemyTier = 'small' | 'medium' | 'big';
+export type PropulsionStage = 'converting' | 'igniting' | 'cruising';
+export type ShieldStatus = 'ready' | 'active' | 'depleted';
+
+export interface ArenaBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+export type BossAttackPattern = 'aimedVolley' | 'radialFlak' | 'heavyShell';
+
+export interface BossConfig {
+  readonly id: EnemyId;
+  readonly designation: string;
+  readonly callsign: string;
+  readonly title: string;
+  readonly storyLines: readonly string[];
+  readonly radius: number;
+  readonly hp: number;
+  readonly arenaBounds: ArenaBounds;
+  readonly spawnPosition: Vec2;
+  readonly arenaAsteroids: readonly AsteroidConfig[];
+}
+
+export interface BossSnapshot {
+  readonly id: EnemyId;
+  readonly designation: string;
+  readonly callsign: string;
+  readonly position: Vec2;
+  readonly velocity: Vec2;
+  readonly radius: number;
+  readonly aimAngle: number;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly fireChargeRatio: number;
+  readonly attackPattern: BossAttackPattern;
+  readonly phaseNumber: 1 | 2;
+}
+
+export interface ShieldSnapshot {
+  readonly status: ShieldStatus;
+  readonly active: boolean;
+  readonly energy: number;
+  readonly maxEnergy: number;
+  readonly ratio: number;
+}
+
+export interface StageScoreBreakdown {
+  readonly breakablesDestroyed: number;
+  readonly heavyBreakablesDestroyed: number;
+  readonly enemiesDestroyed: number;
+  readonly overloadKills: number;
+  readonly asteroidPoints: number;
+  readonly enemyPoints: number;
+  readonly overloadBonusPoints: number;
+  readonly combatScore: number;
+  readonly elapsedMs: number;
+  readonly parTimeMs: number;
+  readonly timeBonus: number;
+  readonly totalScore: number;
+}
+
 export type RunPhase =
   | { readonly kind: 'ready' }
   | { readonly kind: 'playing' }
   | { readonly kind: 'paused' }
-  | { readonly kind: 'propelling'; readonly elapsedMs: number; readonly durationMs: number }
+  | {
+      readonly kind: 'bossIntro';
+      readonly designation: string;
+      readonly callsign: string;
+      readonly title: string;
+      readonly storyLines: readonly string[];
+    }
+  | { readonly kind: 'bossFight' }
+  | {
+      readonly kind: 'propelling';
+      readonly elapsedMs: number;
+      readonly durationMs: number;
+      readonly stage: PropulsionStage;
+      readonly cannonMorph: number;
+      readonly thrustRatio: number;
+    }
   | { readonly kind: 'dead'; readonly reason: DeathReason }
   | { readonly kind: 'cleared' };
 
@@ -110,6 +196,7 @@ export interface InputFrame {
   readonly holdLeftHook?: boolean;
   readonly holdRightHook?: boolean;
   readonly holdCannon?: boolean;
+  readonly holdShield?: boolean;
 }
 
 export type AsteroidConfig =
@@ -153,6 +240,8 @@ export interface EnemyConfig {
   readonly radius: number;
   readonly hp: number;
   readonly fireIntervalMs: number;
+  readonly tier?: EnemyTier;
+  readonly archetype?: EnemyArchetype;
 }
 
 export interface StageDefinition {
@@ -164,10 +253,13 @@ export interface StageDefinition {
   readonly finishLineX: number;
   readonly asteroids: readonly AsteroidConfig[];
   readonly enemies: readonly EnemyConfig[];
+  readonly boss?: BossConfig;
 }
 
 export interface EnemySnapshot {
   readonly id: EnemyId;
+  readonly archetype: EnemyArchetype;
+  readonly tier: EnemyTier;
   readonly position: Vec2;
   readonly radius: number;
   readonly aimAngle: number;
@@ -208,6 +300,7 @@ export interface RobotSnapshot {
   readonly cannonCooldownMs: number;
   readonly cannonCooldownMaxMs: number;
   readonly cannonCharge: CannonChargeSnapshot;
+  readonly shield: ShieldSnapshot;
   readonly hooks: {
     readonly left: HookState;
     readonly right: HookState;
@@ -238,13 +331,18 @@ export type WorldEvent =
       readonly point: Vec2;
     }
   | {
+      readonly kind: 'hookRepaired';
+      readonly hand: HookHand;
+      readonly position: Vec2;
+    }
+  | {
       readonly kind: 'projectilesCancelled';
       readonly position: Vec2;
     }
   | {
       readonly kind: 'asteroidDisturbed';
       readonly asteroidId: AsteroidId;
-      readonly enemyId: EnemyId;
+      readonly enemyIds: readonly [EnemyId, EnemyId];
       readonly position: Vec2;
     }
   | {
@@ -280,13 +378,31 @@ export type WorldEvent =
       readonly enemyId: EnemyId;
       readonly point: Vec2;
       readonly remainingHp: number;
+      readonly deflected?: boolean;
     }
   | {
       readonly kind: 'enemyDestroyed';
       readonly enemyId: EnemyId;
+      readonly tier: EnemyTier;
+      readonly archetype: EnemyArchetype;
       readonly position: Vec2;
       readonly radius: number;
       readonly scoreAwarded: number;
+      readonly overloadKill: boolean;
+      readonly overloadBonusAwarded: number;
+    }
+  | {
+      readonly kind: 'shieldActivated';
+      readonly position: Vec2;
+    }
+  | {
+      readonly kind: 'shieldBlocked';
+      readonly point: Vec2;
+      readonly remainingEnergy: number;
+    }
+  | {
+      readonly kind: 'shieldBroken';
+      readonly position: Vec2;
     }
   | {
       readonly kind: 'robotDamaged';
@@ -306,7 +422,33 @@ export type WorldEvent =
       readonly position: Vec2;
     }
   | {
+      readonly kind: 'bossEncountered';
+      readonly designation: string;
+      readonly callsign: string;
+      readonly position: Vec2;
+    }
+  | {
+      readonly kind: 'bossHit';
+      readonly point: Vec2;
+      readonly remainingHp: number;
+      readonly maxHp: number;
+    }
+  | {
+      readonly kind: 'bossDestroyed';
+      readonly designation: string;
+      readonly position: Vec2;
+      readonly radius: number;
+      readonly scoreAwarded: number;
+      readonly overloadKill: boolean;
+      readonly overloadBonusAwarded: number;
+    }
+  | {
       readonly kind: 'propulsionStarted';
+      readonly stageIndex: number;
+      readonly position: Vec2;
+    }
+  | {
+      readonly kind: 'propulsionIgnited';
       readonly stageIndex: number;
       readonly position: Vec2;
     }
@@ -324,15 +466,19 @@ export interface WorldSnapshot {
   readonly phase: RunPhase;
   readonly elapsedMs: number;
   readonly score: number;
+  readonly scoreBreakdown: StageScoreBreakdown;
   readonly cameraX: number;
+  readonly cameraY: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
+  readonly arenaBounds: ArenaBounds | null;
   readonly signal: SignalState;
   readonly devParams: DevParams;
   readonly effectiveScrollSpeed: number;
   readonly robot: RobotSnapshot;
   readonly asteroids: readonly AsteroidSnapshot[];
   readonly enemies: readonly EnemySnapshot[];
+  readonly boss: BossSnapshot | null;
   readonly projectiles: readonly ProjectileSnapshot[];
   readonly finishLineX: number;
 }

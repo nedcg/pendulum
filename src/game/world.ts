@@ -2,11 +2,18 @@ import Matter from 'matter-js';
 import {
   ANCHOR_HIT_NUDGE_SPEED,
   ANCHOR_NUDGE_DAMPING,
+  BOSS_ARENA_CAMERA_LERP_RATE,
+  BOSS_BASE_FIRE_INTERVAL_MS,
+  BOSS_MOVE_SPEED,
+  BOSS_PHASE2_FIRE_INTERVAL_MS,
+  BOSS_PHASE2_MOVE_SPEED,
   BREAKABLE_AIR_FRICTION,
   BREAKABLE_DENSITY,
   BREAKABLE_HIT_PUSH_SPEED,
   BREAKABLE_REFERENCE_RADIUS,
   BREAKABLE_RESTITUTION,
+  CAMERA_FOLLOW_LEAD_RATIO,
+  CAMERA_FOLLOW_LERP_RATE,
   CANNON_CHARGED_MAX_DAMAGE,
   CANNON_CHARGED_PUSH_MULTIPLIER,
   CANNON_CHARGED_RECOIL_MULTIPLIER,
@@ -24,10 +31,9 @@ import {
   ENEMY_BOB_AMPLITUDE,
   ENEMY_BOB_SPEED,
   ENEMY_DETECT_RANGE,
-  ENEMY_PROJECTILE_DAMAGE,
   ENEMY_PROJECTILE_LIFETIME_MS,
-  ENEMY_PROJECTILE_RADIUS,
   ENEMY_PROJECTILE_SPEED,
+  ENEMY_TIER_SPECS,
   FIXED_DT_MS,
   FIXED_DT_SEC,
   HEAL_BREAKABLE,
@@ -43,18 +49,22 @@ import {
   MAX_ASTEROID_DENSITY,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_REEL_SPEED,
+  MAX_HOOK_REPAIR_TIME_MS,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_ROBOT_SPEED,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
   MIN_ENEMY_DENSITY,
   MIN_HOOK_REEL_SPEED,
+  MIN_HOOK_REPAIR_TIME_MS,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
   PROJECTILE_LIFETIME_MS,
   PROJECTILE_RADIUS,
   PROJECTILE_SPEED,
+  PROPULSION_CONVERT_MS,
   PROPULSION_DURATION_MS,
+  PROPULSION_IGNITE_MS,
   PROPULSION_ROTATE_SPEED,
   PROPULSION_THRUST_ACCEL,
   ROBOT_AIR_FRICTION,
@@ -62,9 +72,19 @@ import {
   ROBOT_MAX_HP,
   ROBOT_RADIUS,
   ROBOT_RESTITUTION,
+  SCORE_BOSS,
   SCORE_BREAKABLE,
-  SCORE_ENEMY,
   SCORE_HEAVY_BREAKABLE,
+  SCORE_OVERLOAD_KILL_BONUS_RATIO,
+  SCORE_PAR_SPEED_MULTIPLIER,
+  SCORE_TIME_BONUS_MAX,
+  SHIELD_BLOCK_ENERGY_COST,
+  SHIELD_DRAIN_PER_SEC,
+  SHIELD_MAX_ENERGY,
+  SHIELD_MIN_ACTIVATE_ENERGY,
+  SHIELD_RADIUS,
+  SHIELD_RECHARGE_DELAY_MS,
+  SHIELD_RECHARGE_PER_SEC,
   SIGNAL_GRACE_LEFT_MS,
   SIGNAL_GRACE_OTHER_MS,
   SIGNAL_RECOVER_RATE,
@@ -94,24 +114,35 @@ import { buildStageWithDevParams, STAGES } from './stages';
 import {
   createEnemyId,
   createProjectileId,
+  type ArenaBounds,
+  type AsteroidConfig,
   type AsteroidId,
   type AsteroidKind,
   type AsteroidSnapshot,
+  type BossAttackPattern,
+  type BossConfig,
+  type BossSnapshot,
   type CannonChargeSnapshot,
   type CannonChargeTier,
   type DeathBoundary,
   type DeathReason,
   type DevParams,
+  type EnemyArchetype,
   type EnemyId,
   type EnemySnapshot,
+  type EnemyTier,
   type HookHand,
   type HookState,
   type InputFrame,
   type ProjectileId,
   type ProjectileOwner,
   type ProjectileSnapshot,
+  type PropulsionStage,
   type RunPhase,
+  type ShieldSnapshot,
+  type ShieldStatus,
   type StageDefinition,
+  type StageScoreBreakdown,
   type Vec2,
   type WorldEvent,
   type WorldSnapshot,
@@ -160,6 +191,53 @@ export function computeCannonShotProfile(
   };
 }
 
+export interface ScoreBreakdownInput {
+  readonly breakablesDestroyed: number;
+  readonly heavyBreakablesDestroyed: number;
+  readonly enemiesDestroyed: number;
+  readonly overloadKills: number;
+  readonly asteroidPoints: number;
+  readonly enemyPoints: number;
+  readonly overloadBonusPoints: number;
+  readonly elapsedMs: number;
+  readonly parTimeMs: number;
+  readonly includeTimeBonus: boolean;
+}
+
+export function computeStageParTimeMs(stage: StageDefinition): number {
+  const travelDistance = Math.max(0, stage.finishLineX - stage.robotSpawn.x);
+  const parSpeed = Math.max(1, stage.scrollSpeed * SCORE_PAR_SPEED_MULTIPLIER);
+  return Math.max(10000, Math.round((travelDistance / parSpeed) * 1000));
+}
+
+export function computeScoreBreakdown(input: ScoreBreakdownInput): StageScoreBreakdown {
+  const combatScore =
+    input.asteroidPoints + input.enemyPoints + input.overloadBonusPoints;
+  const timeBonus = input.includeTimeBonus
+    ? Math.max(
+        0,
+        Math.round(
+          SCORE_TIME_BONUS_MAX *
+            clamp(1 - input.elapsedMs / (input.parTimeMs * 1.5), 0, 1),
+        ),
+      )
+    : 0;
+  return {
+    breakablesDestroyed: input.breakablesDestroyed,
+    heavyBreakablesDestroyed: input.heavyBreakablesDestroyed,
+    enemiesDestroyed: input.enemiesDestroyed,
+    overloadKills: input.overloadKills,
+    asteroidPoints: input.asteroidPoints,
+    enemyPoints: input.enemyPoints,
+    overloadBonusPoints: input.overloadBonusPoints,
+    combatScore,
+    elapsedMs: input.elapsedMs,
+    parTimeMs: input.parTimeMs,
+    timeBonus,
+    totalScore: combatScore + timeBonus,
+  };
+}
+
 function normalizeDevParams(
   patch?: Partial<DevParams>,
   base: DevParams = DEFAULT_DEV_PARAMS,
@@ -179,6 +257,11 @@ function normalizeDevParams(
       patch?.hookReelSpeed ?? base.hookReelSpeed,
       MIN_HOOK_REEL_SPEED,
       MAX_HOOK_REEL_SPEED,
+    ),
+    hookRepairTimeMs: clamp(
+      patch?.hookRepairTimeMs ?? base.hookRepairTimeMs,
+      MIN_HOOK_REPAIR_TIME_MS,
+      MAX_HOOK_REPAIR_TIME_MS,
     ),
     projectileSpeedScale: clamp(
       patch?.projectileSpeedScale ?? base.projectileSpeedScale,
@@ -208,6 +291,8 @@ interface AsteroidEntity {
 
 interface EnemyEntity {
   readonly id: EnemyId;
+  readonly archetype: EnemyArchetype;
+  readonly tier: EnemyTier;
   readonly baseX: number;
   readonly baseY: number;
   position: Vec2;
@@ -232,6 +317,32 @@ interface ProjectileEntity {
   remainingMs: number;
   readonly hitIds: Set<string>;
 }
+
+interface BossEntity {
+  readonly id: EnemyId;
+  readonly designation: string;
+  readonly callsign: string;
+  readonly radius: number;
+  readonly maxHp: number;
+  hp: number;
+  position: Vec2;
+  velocity: Vec2;
+  aimAngle: number;
+  fireCooldownMs: number;
+  fireIntervalMs: number;
+  attackIndex: number;
+  waypointIndex: number;
+  waypointTimerMs: number;
+  readonly waypoints: readonly Vec2[];
+}
+
+const BOSS_ATTACK_PATTERNS: readonly BossAttackPattern[] = [
+  'aimedVolley',
+  'radialFlak',
+  'heavyShell',
+];
+
+const BOSS_WAYPOINT_TIMEOUT_MS = 4200;
 
 const HANDS: readonly HookHand[] = ['left', 'right'];
 
@@ -268,7 +379,22 @@ export class GameWorld {
   private elapsedMs = 0;
   private robotHp = ROBOT_MAX_HP;
   private score = 0;
+  private breakablesDestroyed = 0;
+  private heavyBreakablesDestroyed = 0;
+  private enemiesDestroyed = 0;
+  private overloadKills = 0;
+  private asteroidPoints = 0;
+  private enemyPoints = 0;
+  private overloadBonusPoints = 0;
+  private shieldEnergy = SHIELD_MAX_ENERGY;
+  private shieldStatus: ShieldStatus = 'ready';
+  private shieldRechargeDelayMs = 0;
   private cameraX = 0;
+  private cameraY = 0;
+  private arenaBounds: ArenaBounds | null = null;
+  private boss: BossEntity | null = null;
+  private bossDefeated = false;
+  private pausedFromPhase: 'playing' | 'bossFight' = 'playing';
   private signalStrength = 1;
   private signalDrainingBoundary: DeathBoundary | null = null;
 
@@ -308,13 +434,22 @@ export class GameWorld {
     }
   }
 
+  confirmBossIntro(): boolean {
+    if (this.phase.kind !== 'bossIntro') {
+      return false;
+    }
+    this.phase = { kind: 'bossFight' };
+    return true;
+  }
+
   togglePause(): boolean {
-    if (this.phase.kind === 'playing') {
+    if (this.phase.kind === 'playing' || this.phase.kind === 'bossFight') {
+      this.pausedFromPhase = this.phase.kind;
       this.phase = { kind: 'paused' };
       return true;
     }
     if (this.phase.kind === 'paused') {
-      this.phase = { kind: 'playing' };
+      this.phase = { kind: this.pausedFromPhase };
       return false;
     }
     return false;
@@ -335,6 +470,7 @@ export class GameWorld {
     }
     this.asteroids.clear();
     this.enemies.clear();
+    this.boss = null;
     this.projectiles = [];
   }
 
@@ -344,7 +480,8 @@ export class GameWorld {
     if (
       this.phase.kind === 'dead' ||
       this.phase.kind === 'cleared' ||
-      this.phase.kind === 'paused'
+      this.phase.kind === 'paused' ||
+      this.phase.kind === 'bossIntro'
     ) {
       return events;
     }
@@ -357,6 +494,7 @@ export class GameWorld {
     this.updateAimAngle(input.aimWorld);
 
     const holdCannon = input.holdCannon ?? false;
+    const holdShield = input.holdShield ?? false;
     const holdHooks: Record<HookHand, boolean> = {
       left: input.holdLeftHook ?? false,
       right: input.holdRightHook ?? false,
@@ -367,7 +505,8 @@ export class GameWorld {
         input.toggleLeftHook ||
         input.toggleRightHook ||
         input.fireCannon ||
-        holdCannon
+        holdCannon ||
+        holdShield
       ) {
         this.phase = { kind: 'playing' };
       } else {
@@ -387,27 +526,62 @@ export class GameWorld {
     }
 
     this.stepCannonInput(holdCannon, input.fireCannon, dtMs, events);
+    this.stepShield(holdShield, dtMs, dtSec, events);
 
     Matter.Engine.update(this.engine, dtMs);
     this.stepAnchorNudges(dtSec);
     this.clampRobotSpeed();
 
-    this.stepHooks(dtSec, holdHooks, events);
+    this.stepHooks(dtMs, dtSec, holdHooks, events);
     this.balanceDualHooks(dtSec);
     this.solveTautHooks(dtSec);
     this.clampRobotSpeed();
 
     this.stepEnemies(dtMs, events);
+    if (this.phase.kind === 'bossFight') {
+      this.stepBoss(dtMs, dtSec, events);
+    }
     this.stepProjectiles(dtMs, dtSec, events);
     this.clampCannonChargeForHooks();
 
-    if (this.robotHp <= 0) {
+    const postStepPhase = this.getPhase();
+    if (this.robotHp <= 0 || postStepPhase.kind === 'propelling') {
+      return events;
+    }
+
+    if (postStepPhase.kind === 'bossFight') {
+      this.containRobotInArena();
+      if (this.arenaBounds) {
+        const minCamX = this.arenaBounds.minX;
+        const maxCamX = Math.max(minCamX, this.arenaBounds.maxX - VIEWPORT_WIDTH);
+        const minCamY = this.arenaBounds.minY;
+        const maxCamY = Math.max(minCamY, this.arenaBounds.maxY - VIEWPORT_HEIGHT);
+        const targetCamX = clamp(
+          this.robotBody.position.x - VIEWPORT_WIDTH * 0.5,
+          minCamX,
+          maxCamX,
+        );
+        const targetCamY = clamp(
+          this.robotBody.position.y - VIEWPORT_HEIGHT * 0.5,
+          minCamY,
+          maxCamY,
+        );
+        const lerpAlpha = clamp(BOSS_ARENA_CAMERA_LERP_RATE * dtSec, 0, 1);
+        this.cameraX += (targetCamX - this.cameraX) * lerpAlpha;
+        this.cameraY += (targetCamY - this.cameraY) * lerpAlpha;
+      }
       return events;
     }
 
     const maxCameraX = Math.max(0, this.stage.length - VIEWPORT_WIDTH);
     const effectiveScrollSpeed = this.getEffectiveScrollSpeed();
-    this.cameraX = Math.min(this.cameraX + effectiveScrollSpeed * dtSec, maxCameraX);
+    const baseScrollX = this.cameraX + effectiveScrollSpeed * dtSec;
+    const followTargetX = this.robotBody.position.x - VIEWPORT_WIDTH * CAMERA_FOLLOW_LEAD_RATIO;
+    const followedX =
+      followTargetX > baseScrollX
+        ? baseScrollX + (followTargetX - baseScrollX) * clamp(CAMERA_FOLLOW_LERP_RATE * dtSec, 0, 1)
+        : baseScrollX;
+    this.cameraX = Math.min(followedX, maxCameraX);
 
     if (this.checkStageClear(events)) {
       return events;
@@ -440,6 +614,8 @@ export class GameWorld {
     for (const enemy of this.enemies.values()) {
       enemySnapshots.push({
         id: enemy.id,
+        archetype: enemy.archetype,
+        tier: enemy.tier,
         position: enemy.position,
         radius: enemy.radius,
         aimAngle: enemy.aimAngle,
@@ -466,9 +642,12 @@ export class GameWorld {
       phase: this.phase,
       elapsedMs: this.elapsedMs,
       score: this.score,
+      scoreBreakdown: this.getScoreBreakdown(),
       cameraX: this.cameraX,
+      cameraY: this.cameraY,
       viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT,
+      arenaBounds: this.arenaBounds,
       signal: {
         strength: this.signalStrength,
         drainingBoundary: this.signalDrainingBoundary,
@@ -488,6 +667,7 @@ export class GameWorld {
         cannonCooldownMs: this.cannonCooldownMs,
         cannonCooldownMaxMs: CANNON_COOLDOWN_MS,
         cannonCharge: this.getCannonChargeSnapshot(),
+        shield: this.getShieldSnapshot(),
         hooks: {
           left: this.hooks.left,
           right: this.hooks.right,
@@ -495,6 +675,7 @@ export class GameWorld {
       },
       asteroids: asteroidSnapshots,
       enemies: enemySnapshots,
+      boss: this.getBossSnapshot(),
       projectiles: projectileSnapshots,
       finishLineX: this.stage.finishLineX,
     };
@@ -527,30 +708,7 @@ export class GameWorld {
 
     this.asteroids = new Map();
     for (const cfg of stage.asteroids) {
-      const isStatic = cfg.kind === 'anchor' || cfg.kind === 'habited';
-      const density =
-        cfg.kind === 'heavyBreakable' ? BREAKABLE_DENSITY * 2.2 : BREAKABLE_DENSITY;
-      const body = Matter.Bodies.circle(cfg.x, cfg.y, cfg.radius, {
-        isStatic,
-        frictionAir: isStatic ? 0 : BREAKABLE_AIR_FRICTION,
-        friction: 0.2,
-        restitution: BREAKABLE_RESTITUTION,
-        density,
-      });
-      Matter.Composite.add(this.engine.world, body);
-      const maxHp = cfg.kind === 'anchor' || cfg.kind === 'habited' ? 0 : cfg.hp;
-      this.asteroids.set(cfg.id, {
-        id: cfg.id,
-        kind: cfg.kind,
-        radius: cfg.radius,
-        maxHp,
-        hp: maxHp,
-        body,
-        nudgeVelocity: { x: 0, y: 0 },
-        disturbed: false,
-        defenderHp: cfg.kind === 'habited' ? cfg.defenderHp : 0,
-        defenderFireIntervalMs: cfg.kind === 'habited' ? cfg.defenderFireIntervalMs : 0,
-      });
+      this.spawnAsteroid(cfg);
     }
 
     this.enemies = new Map();
@@ -559,6 +717,8 @@ export class GameWorld {
       if (!cfg) continue;
       this.enemies.set(cfg.id, {
         id: cfg.id,
+        archetype: cfg.archetype ?? 'spaceship',
+        tier: cfg.tier ?? 'small',
         baseX: cfg.x,
         baseY: cfg.y,
         position: { x: cfg.x, y: cfg.y },
@@ -585,9 +745,72 @@ export class GameWorld {
     this.elapsedMs = 0;
     this.robotHp = ROBOT_MAX_HP;
     this.score = 0;
+    this.breakablesDestroyed = 0;
+    this.heavyBreakablesDestroyed = 0;
+    this.enemiesDestroyed = 0;
+    this.overloadKills = 0;
+    this.asteroidPoints = 0;
+    this.enemyPoints = 0;
+    this.overloadBonusPoints = 0;
+    this.shieldEnergy = SHIELD_MAX_ENERGY;
+    this.shieldStatus = 'ready';
+    this.shieldRechargeDelayMs = 0;
     this.cameraX = 0;
+    this.cameraY = 0;
+    this.arenaBounds = null;
+    this.boss = null;
+    this.bossDefeated = false;
+    this.pausedFromPhase = 'playing';
     this.signalStrength = 1;
     this.signalDrainingBoundary = null;
+  }
+
+  private spawnAsteroid(cfg: AsteroidConfig): void {
+    const isStatic = cfg.kind === 'anchor' || cfg.kind === 'habited';
+    const density =
+      cfg.kind === 'heavyBreakable' ? BREAKABLE_DENSITY * 2.2 : BREAKABLE_DENSITY;
+    const body = Matter.Bodies.circle(cfg.x, cfg.y, cfg.radius, {
+      isStatic,
+      frictionAir: isStatic ? 0 : BREAKABLE_AIR_FRICTION,
+      friction: 0.2,
+      restitution: BREAKABLE_RESTITUTION,
+      density,
+    });
+    Matter.Composite.add(this.engine.world, body);
+    const maxHp = cfg.kind === 'anchor' || cfg.kind === 'habited' ? 0 : cfg.hp;
+    this.asteroids.set(cfg.id, {
+      id: cfg.id,
+      kind: cfg.kind,
+      radius: cfg.radius,
+      maxHp,
+      hp: maxHp,
+      body,
+      nudgeVelocity: { x: 0, y: 0 },
+      disturbed: false,
+      defenderHp: cfg.kind === 'habited' ? cfg.defenderHp : 0,
+      defenderFireIntervalMs: cfg.kind === 'habited' ? cfg.defenderFireIntervalMs : 0,
+    });
+  }
+
+  private getBossSnapshot(): BossSnapshot | null {
+    if (!this.boss) {
+      return null;
+    }
+    const pattern = BOSS_ATTACK_PATTERNS[this.boss.attackIndex] ?? 'aimedVolley';
+    return {
+      id: this.boss.id,
+      designation: this.boss.designation,
+      callsign: this.boss.callsign,
+      position: this.boss.position,
+      velocity: this.boss.velocity,
+      radius: this.boss.radius,
+      aimAngle: this.boss.aimAngle,
+      hp: this.boss.hp,
+      maxHp: this.boss.maxHp,
+      fireChargeRatio: clamp(1 - this.boss.fireCooldownMs / this.boss.fireIntervalMs, 0, 1),
+      attackPattern: pattern,
+      phaseNumber: this.boss.hp <= this.boss.maxHp * 0.5 ? 2 : 1,
+    };
   }
 
   private updateAimAngle(aimWorld: Vec2): void {
@@ -652,6 +875,8 @@ export class GameWorld {
         });
         return;
       }
+      case 'damaged':
+        return;
       default: {
         const _exhaustive: never = hook;
         return _exhaustive;
@@ -779,6 +1004,77 @@ export class GameWorld {
     });
   }
 
+  private getShieldSnapshot(): ShieldSnapshot {
+    return {
+      status: this.shieldStatus,
+      active: this.shieldStatus === 'active',
+      energy: this.shieldEnergy,
+      maxEnergy: SHIELD_MAX_ENERGY,
+      ratio: clamp(this.shieldEnergy / SHIELD_MAX_ENERGY, 0, 1),
+    };
+  }
+
+  private getScoreBreakdown(): StageScoreBreakdown {
+    return computeScoreBreakdown({
+      breakablesDestroyed: this.breakablesDestroyed,
+      heavyBreakablesDestroyed: this.heavyBreakablesDestroyed,
+      enemiesDestroyed: this.enemiesDestroyed,
+      overloadKills: this.overloadKills,
+      asteroidPoints: this.asteroidPoints,
+      enemyPoints: this.enemyPoints,
+      overloadBonusPoints: this.overloadBonusPoints,
+      elapsedMs: this.elapsedMs,
+      parTimeMs: computeStageParTimeMs(this.stage),
+      includeTimeBonus: this.phase.kind === 'cleared',
+    });
+  }
+
+  private stepShield(
+    holdShield: boolean,
+    dtMs: number,
+    dtSec: number,
+    events: WorldEvent[],
+  ): void {
+    if (holdShield && this.shieldStatus !== 'depleted' && this.shieldEnergy > 0) {
+      if (this.shieldStatus !== 'active') {
+        this.shieldStatus = 'active';
+        events.push({
+          kind: 'shieldActivated',
+          position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+        });
+      }
+      this.shieldEnergy -= SHIELD_DRAIN_PER_SEC * dtSec;
+      if (this.shieldEnergy <= 0) {
+        this.shieldEnergy = 0;
+        this.shieldStatus = 'depleted';
+        this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
+        events.push({
+          kind: 'shieldBroken',
+          position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+        });
+      }
+      return;
+    }
+
+    if (this.shieldStatus === 'active') {
+      this.shieldStatus = 'ready';
+      this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
+    }
+
+    if (this.shieldRechargeDelayMs > 0) {
+      this.shieldRechargeDelayMs = Math.max(0, this.shieldRechargeDelayMs - dtMs);
+    } else if (this.shieldEnergy < SHIELD_MAX_ENERGY) {
+      this.shieldEnergy = Math.min(
+        SHIELD_MAX_ENERGY,
+        this.shieldEnergy + SHIELD_RECHARGE_PER_SEC * dtSec,
+      );
+    }
+
+    if (this.shieldStatus === 'depleted' && this.shieldEnergy >= SHIELD_MIN_ACTIVATE_ENERGY) {
+      this.shieldStatus = 'ready';
+    }
+  }
+
   private stepAnchorNudges(dtSec: number): void {
     const decay = Math.exp(-ANCHOR_NUDGE_DAMPING * dtSec);
     for (const ast of this.asteroids.values()) {
@@ -810,6 +1106,7 @@ export class GameWorld {
   }
 
   private stepHooks(
+    dtMs: number,
     dtSec: number,
     holdHooks: Record<HookHand, boolean>,
     events: WorldEvent[],
@@ -935,6 +1232,28 @@ export class GameWorld {
               worldAnchor,
               chainLength,
               reeling,
+            };
+          }
+          break;
+        }
+        case 'damaged': {
+          const remainingMs = hook.remainingMs - dtMs;
+          if (remainingMs <= 0) {
+            this.hooks[hand] = { kind: 'stowed' };
+            events.push({
+              kind: 'hookRepaired',
+              hand,
+              position: computeShoulderWorldPosition(
+                this.robotBody.position,
+                this.aimAngle,
+                hand,
+              ),
+            });
+          } else {
+            this.hooks[hand] = {
+              kind: 'damaged',
+              remainingMs,
+              totalMs: hook.totalMs,
             };
           }
           break;
@@ -1075,13 +1394,14 @@ export class GameWorld {
             dist > 1e-6 ? scale(toRobot, 1 / dist) : { x: Math.cos(enemy.aimAngle), y: Math.sin(enemy.aimAngle) };
           const origin = add(enemy.position, scale(direction, enemy.radius + 6));
           const id = createProjectileId(`ep-${this.nextProjectileSeq++}`);
+          const spec = ENEMY_TIER_SPECS[enemy.tier];
           this.projectiles.push({
             id,
             owner: 'enemy',
             position: origin,
             velocity: scale(direction, ENEMY_PROJECTILE_SPEED * this.devParams.projectileSpeedScale),
-            radius: ENEMY_PROJECTILE_RADIUS,
-            damage: ENEMY_PROJECTILE_DAMAGE,
+            radius: spec.projectileRadius,
+            damage: spec.projectileDamage,
             pushMultiplier: 0,
             chargeTier: 'none',
             remainingMs: ENEMY_PROJECTILE_LIFETIME_MS,
@@ -1096,6 +1416,173 @@ export class GameWorld {
           });
         }
       }
+    }
+  }
+
+  private stepBoss(dtMs: number, dtSec: number, events: WorldEvent[]): void {
+    const boss = this.boss;
+    if (!boss) {
+      return;
+    }
+
+    const isPhase2 = boss.hp <= boss.maxHp * 0.5;
+    const moveSpeed = isPhase2 ? BOSS_PHASE2_MOVE_SPEED : BOSS_MOVE_SPEED;
+    boss.fireIntervalMs = isPhase2 ? BOSS_PHASE2_FIRE_INTERVAL_MS : BOSS_BASE_FIRE_INTERVAL_MS;
+
+    const waypoint = boss.waypoints[boss.waypointIndex];
+    if (waypoint) {
+      const toWp = sub(waypoint, boss.position);
+      const wpDist = length(toWp);
+      boss.waypointTimerMs -= dtMs;
+      if (wpDist <= 28 || boss.waypointTimerMs <= 0) {
+        boss.waypointIndex = (boss.waypointIndex + 1) % boss.waypoints.length;
+        boss.waypointTimerMs = BOSS_WAYPOINT_TIMEOUT_MS;
+      }
+      const activeWaypoint = boss.waypoints[boss.waypointIndex] ?? waypoint;
+      const moveDelta = sub(activeWaypoint, boss.position);
+      const moveDist = length(moveDelta);
+      if (moveDist > 1e-6) {
+        const desiredVel = scale(moveDelta, moveSpeed / moveDist);
+        const blend = clamp(4.5 * dtSec, 0, 1);
+        boss.velocity = {
+          x: boss.velocity.x + (desiredVel.x - boss.velocity.x) * blend,
+          y: boss.velocity.y + (desiredVel.y - boss.velocity.y) * blend,
+        };
+      }
+      boss.position = add(boss.position, scale(boss.velocity, dtSec));
+    }
+
+    const toRobot = sub(this.robotBody.position, boss.position);
+    const dist = length(toRobot);
+    if (dist > 1e-6) {
+      boss.aimAngle = Math.atan2(toRobot.y, toRobot.x);
+    }
+
+    boss.fireCooldownMs -= dtMs;
+    if (boss.fireCooldownMs <= 0) {
+      const pattern = BOSS_ATTACK_PATTERNS[boss.attackIndex] ?? 'aimedVolley';
+      const speedScale = this.devParams.projectileSpeedScale;
+      const aimDir =
+        dist > 1e-6
+          ? scale(toRobot, 1 / dist)
+          : { x: Math.cos(boss.aimAngle), y: Math.sin(boss.aimAngle) };
+      const muzzleOrigin = add(boss.position, scale(aimDir, boss.radius + 8));
+
+      switch (pattern) {
+        case 'aimedVolley': {
+          const offsets = [-0.22, 0, 0.22];
+          for (const offset of offsets) {
+            const angle = boss.aimAngle + offset;
+            const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+            const origin = add(boss.position, scale(dir, boss.radius + 8));
+            this.projectiles.push({
+              id: createProjectileId(`ep-${this.nextProjectileSeq++}`),
+              owner: 'enemy',
+              position: origin,
+              velocity: scale(dir, ENEMY_PROJECTILE_SPEED * 1.05 * speedScale),
+              radius: 6,
+              damage: 18,
+              pushMultiplier: 0,
+              chargeTier: 'none',
+              remainingMs: ENEMY_PROJECTILE_LIFETIME_MS,
+              hitIds: new Set<string>(),
+            });
+          }
+          break;
+        }
+        case 'radialFlak': {
+          const count = 8;
+          for (let i = 0; i < count; i++) {
+            const angle = boss.aimAngle + (i * Math.PI * 2) / count;
+            const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+            const origin = add(boss.position, scale(dir, boss.radius + 8));
+            this.projectiles.push({
+              id: createProjectileId(`ep-${this.nextProjectileSeq++}`),
+              owner: 'enemy',
+              position: origin,
+              velocity: scale(dir, ENEMY_PROJECTILE_SPEED * 0.9 * speedScale),
+              radius: 6,
+              damage: 16,
+              pushMultiplier: 0,
+              chargeTier: 'none',
+              remainingMs: ENEMY_PROJECTILE_LIFETIME_MS,
+              hitIds: new Set<string>(),
+            });
+          }
+          break;
+        }
+        case 'heavyShell': {
+          this.projectiles.push({
+            id: createProjectileId(`ep-${this.nextProjectileSeq++}`),
+            owner: 'enemy',
+            position: muzzleOrigin,
+            velocity: scale(aimDir, ENEMY_PROJECTILE_SPEED * 1.35 * speedScale),
+            radius: 9,
+            damage: 28,
+            pushMultiplier: 0,
+            chargeTier: 'none',
+            remainingMs: ENEMY_PROJECTILE_LIFETIME_MS + 400,
+            hitIds: new Set<string>(),
+          });
+          break;
+        }
+        default: {
+          const _exhaustive: never = pattern;
+          return _exhaustive;
+        }
+      }
+
+      events.push({
+        kind: 'enemyFired',
+        enemyId: boss.id,
+        origin: muzzleOrigin,
+        direction: aimDir,
+      });
+      boss.attackIndex = (boss.attackIndex + 1) % BOSS_ATTACK_PATTERNS.length;
+      boss.fireCooldownMs = boss.fireIntervalMs;
+    }
+  }
+
+  private containRobotInArena(): void {
+    const bounds = this.arenaBounds;
+    if (!bounds) {
+      return;
+    }
+    const margin = ROBOT_RADIUS + 8;
+    const minX = bounds.minX + margin;
+    const maxX = bounds.maxX - margin;
+    const minY = bounds.minY + margin;
+    const maxY = bounds.maxY - margin;
+
+    let x = this.robotBody.position.x;
+    let y = this.robotBody.position.y;
+    let vx = this.robotBody.velocity.x;
+    let vy = this.robotBody.velocity.y;
+    let clamped = false;
+
+    if (x < minX) {
+      x = minX;
+      vx = Math.abs(vx) * 0.55;
+      clamped = true;
+    } else if (x > maxX) {
+      x = maxX;
+      vx = -Math.abs(vx) * 0.55;
+      clamped = true;
+    }
+
+    if (y < minY) {
+      y = minY;
+      vy = Math.abs(vy) * 0.55;
+      clamped = true;
+    } else if (y > maxY) {
+      y = maxY;
+      vy = -Math.abs(vy) * 0.55;
+      clamped = true;
+    }
+
+    if (clamped) {
+      Matter.Body.setPosition(this.robotBody, { x, y });
+      Matter.Body.setVelocity(this.robotBody, { x: vx, y: vy });
     }
   }
 
@@ -1125,13 +1612,15 @@ export class GameWorld {
           p.radius + e.radius + 2,
         );
         if (hit) {
-          cancelled.add(p.id);
           cancelled.add(e.id);
           events.push({
             kind: 'projectilesCancelled',
             position: hit.point,
           });
-          break;
+          if (p.chargeTier !== 'overload') {
+            cancelled.add(p.id);
+            break;
+          }
         }
       }
     }
@@ -1165,6 +1654,12 @@ export class GameWorld {
                 readonly enemy: EnemyEntity;
                 readonly point: Vec2;
                 readonly t: number;
+              }
+            | {
+                readonly kind: 'boss';
+                readonly boss: BossEntity;
+                readonly point: Vec2;
+                readonly t: number;
               };
 
           const piercedTargets: PierceTarget[] = [];
@@ -1192,15 +1687,30 @@ export class GameWorld {
             }
           }
 
+          if (this.boss && !proj.hitIds.has(this.boss.id)) {
+            const hit = segmentCircleHit(
+              start,
+              end,
+              this.boss.position,
+              this.boss.radius + proj.radius,
+            );
+            if (hit && hit.t <= stopT) {
+              piercedTargets.push({ kind: 'boss', boss: this.boss, point: hit.point, t: hit.t });
+            }
+          }
+
           piercedTargets.sort((a, b) => a.t - b.t);
 
           for (const target of piercedTargets) {
             if (target.kind === 'asteroid') {
               proj.hitIds.add(target.asteroid.id);
               this.applyPlayerProjectileToAsteroid(proj, target.asteroid, target.point, events);
-            } else {
+            } else if (target.kind === 'enemy') {
               proj.hitIds.add(target.enemy.id);
               this.applyPlayerProjectileToEnemy(proj, target.enemy, target.point, events);
+            } else {
+              proj.hitIds.add(target.boss.id);
+              this.applyPlayerProjectileToBoss(proj, target.boss, target.point, events);
             }
           }
 
@@ -1211,8 +1721,20 @@ export class GameWorld {
         } else {
           const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
           const enemyHit = this.findEarliestEnemyHit(start, end, proj.radius);
+          const bossHit = this.boss
+            ? segmentCircleHit(start, end, this.boss.position, this.boss.radius + proj.radius)
+            : null;
 
-          if (enemyHit && (!asteroidHit || enemyHit.t < asteroidHit.t)) {
+          const asteroidT = asteroidHit ? asteroidHit.t : Infinity;
+          const enemyT = enemyHit ? enemyHit.t : Infinity;
+          const bossT = bossHit ? bossHit.t : Infinity;
+
+          if (bossHit && this.boss && bossT <= enemyT && bossT <= asteroidT) {
+            this.applyPlayerProjectileToBoss(proj, this.boss, bossHit.point, events);
+            continue;
+          }
+
+          if (enemyHit && enemyT < asteroidT) {
             this.applyPlayerProjectileToEnemy(proj, enemyHit.enemy, enemyHit.point, events);
             continue;
           }
@@ -1229,6 +1751,15 @@ export class GameWorld {
         }
       } else {
         const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
+        const shieldHit =
+          this.shieldStatus === 'active'
+            ? segmentCircleHit(
+                start,
+                end,
+                this.robotBody.position,
+                SHIELD_RADIUS + proj.radius,
+              )
+            : null;
         const robotHit = segmentCircleHit(
           start,
           end,
@@ -1238,14 +1769,44 @@ export class GameWorld {
         const chainHit = this.findEarliestHookChainHit(start, end, proj.radius + 3);
 
         if (
+          shieldHit &&
+          (!asteroidHit || shieldHit.t < asteroidHit.t) &&
+          (!chainHit || shieldHit.t <= chainHit.t)
+        ) {
+          this.shieldEnergy = Math.max(0, this.shieldEnergy - SHIELD_BLOCK_ENERGY_COST);
+          this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
+          events.push({
+            kind: 'shieldBlocked',
+            point: shieldHit.point,
+            remainingEnergy: this.shieldEnergy,
+          });
+          if (this.shieldEnergy <= 0) {
+            this.shieldStatus = 'depleted';
+            events.push({
+              kind: 'shieldBroken',
+              position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+            });
+          }
+          continue;
+        }
+
+        if (
           chainHit &&
           (!asteroidHit || chainHit.t < asteroidHit.t) &&
           (!robotHit || chainHit.t < robotHit.t)
         ) {
-          this.hooks[chainHit.hand] = {
-            kind: 'retracting',
-            position: chainHit.tip,
-          };
+          if (this.devParams.hookRepairTimeMs > 0) {
+            this.hooks[chainHit.hand] = {
+              kind: 'damaged',
+              remainingMs: this.devParams.hookRepairTimeMs,
+              totalMs: this.devParams.hookRepairTimeMs,
+            };
+          } else {
+            this.hooks[chainHit.hand] = {
+              kind: 'retracting',
+              position: chainHit.tip,
+            };
+          }
           if (chainHit.wasAnchored) {
             this.relaxSiblingHookAfterRelease(chainHit.hand);
           }
@@ -1309,6 +1870,18 @@ export class GameWorld {
     hitPoint: Vec2,
     events: WorldEvent[],
   ): void {
+    const spec = ENEMY_TIER_SPECS[enemy.tier];
+    if (spec.overloadOnly && proj.chargeTier !== 'overload') {
+      events.push({
+        kind: 'enemyHit',
+        enemyId: enemy.id,
+        point: hitPoint,
+        remainingHp: enemy.hp,
+        deflected: true,
+      });
+      return;
+    }
+
     enemy.hp -= proj.damage;
     const remainingHp = Math.max(0, enemy.hp);
     events.push({
@@ -1320,14 +1893,79 @@ export class GameWorld {
 
     if (enemy.hp <= 0) {
       this.enemies.delete(enemy.id);
-      this.score += SCORE_ENEMY;
+      const basePoints = spec.score;
+      const overloadKill = proj.chargeTier === 'overload';
+      const overloadBonusAwarded = overloadKill
+        ? Math.round(basePoints * SCORE_OVERLOAD_KILL_BONUS_RATIO)
+        : 0;
+      const scoreAwarded = basePoints + overloadBonusAwarded;
+
+      this.enemiesDestroyed += 1;
+      if (overloadKill) {
+        this.overloadKills += 1;
+      }
+      this.enemyPoints += basePoints;
+      this.overloadBonusPoints += overloadBonusAwarded;
+      this.score += scoreAwarded;
+
       events.push({
         kind: 'enemyDestroyed',
         enemyId: enemy.id,
+        tier: enemy.tier,
+        archetype: enemy.archetype,
         position: enemy.position,
         radius: enemy.radius,
-        scoreAwarded: SCORE_ENEMY,
+        scoreAwarded,
+        overloadKill,
+        overloadBonusAwarded,
       });
+    }
+  }
+
+  private applyPlayerProjectileToBoss(
+    proj: ProjectileEntity,
+    boss: BossEntity,
+    hitPoint: Vec2,
+    events: WorldEvent[],
+  ): void {
+    boss.hp -= proj.damage;
+    const remainingHp = Math.max(0, boss.hp);
+    events.push({
+      kind: 'bossHit',
+      point: hitPoint,
+      remainingHp,
+      maxHp: boss.maxHp,
+    });
+
+    if (boss.hp <= 0) {
+      this.boss = null;
+      this.bossDefeated = true;
+      const basePoints = SCORE_BOSS;
+      const overloadKill = proj.chargeTier === 'overload';
+      const overloadBonusAwarded = overloadKill
+        ? Math.round(basePoints * SCORE_OVERLOAD_KILL_BONUS_RATIO)
+        : 0;
+      const scoreAwarded = basePoints + overloadBonusAwarded;
+
+      this.enemiesDestroyed += 1;
+      if (overloadKill) {
+        this.overloadKills += 1;
+      }
+      this.enemyPoints += basePoints;
+      this.overloadBonusPoints += overloadBonusAwarded;
+      this.score += scoreAwarded;
+
+      events.push({
+        kind: 'bossDestroyed',
+        designation: boss.designation,
+        position: boss.position,
+        radius: boss.radius,
+        scoreAwarded,
+        overloadKill,
+        overloadBonusAwarded,
+      });
+
+      this.startPropulsion(events);
     }
   }
 
@@ -1453,6 +2091,12 @@ export class GameWorld {
     const healAmount =
       asteroidKind === 'heavyBreakable' ? HEAL_HEAVY_BREAKABLE : HEAL_BREAKABLE;
 
+    if (asteroidKind === 'heavyBreakable') {
+      this.heavyBreakablesDestroyed += 1;
+    } else {
+      this.breakablesDestroyed += 1;
+    }
+    this.asteroidPoints += scoreAwarded;
     this.score += scoreAwarded;
     const prevHp = this.robotHp;
     this.robotHp = Math.min(ROBOT_MAX_HP, this.robotHp + healAmount);
@@ -1526,29 +2170,58 @@ export class GameWorld {
     const astPos: Vec2 = { x: ast.body.position.x, y: ast.body.position.y };
     const toRobot = sub(this.robotBody.position, astPos);
     const dir = lengthSq(toRobot) > 1e-6 ? normalize(toRobot) : { x: -1, y: 0 };
-    const spawnPos = add(astPos, scale(dir, ast.radius + 22));
-    const enemyId = createEnemyId(`${ast.id}-defender`);
-    const fireCooldownMs = Math.min(800, ast.defenderFireIntervalMs * 0.4);
+    const baseAngle = Math.atan2(dir.y, dir.x);
+    const spawnDist = ast.radius + 24;
 
-    this.enemies.set(enemyId, {
-      id: enemyId,
-      baseX: spawnPos.x,
-      baseY: spawnPos.y,
-      position: spawnPos,
-      radius: 18,
-      maxHp: ast.defenderHp,
-      hp: ast.defenderHp,
-      fireIntervalMs: ast.defenderFireIntervalMs,
-      fireCooldownMs,
-      aimAngle: Math.atan2(dir.y, dir.x),
-      phaseOffset: this.enemies.size * 1.7,
-    });
+    const enemyId1 = createEnemyId(`${ast.id}-defender-1`);
+    const enemyId2 = createEnemyId(`${ast.id}-defender-2`);
+    const defenderSpecs = [
+      {
+        id: enemyId1,
+        angleOffset: -0.55,
+        fireCooldownMs: Math.min(800, ast.defenderFireIntervalMs * 0.4),
+      },
+      {
+        id: enemyId2,
+        angleOffset: 0.55,
+        fireCooldownMs: Math.min(1150, ast.defenderFireIntervalMs * 0.65),
+      },
+    ] as const;
+
+    for (const spec of defenderSpecs) {
+      const spawnAngle = baseAngle + spec.angleOffset;
+      const spawnPos: Vec2 = {
+        x: astPos.x + Math.cos(spawnAngle) * spawnDist,
+        y: clamp(astPos.y + Math.sin(spawnAngle) * spawnDist, 44, VIEWPORT_HEIGHT - 44),
+      };
+      const toRobotFromSpawn = sub(this.robotBody.position, spawnPos);
+      const aimAngle =
+        lengthSq(toRobotFromSpawn) > 1e-6
+          ? Math.atan2(toRobotFromSpawn.y, toRobotFromSpawn.x)
+          : baseAngle;
+
+      this.enemies.set(spec.id, {
+        id: spec.id,
+        archetype: 'crawler',
+        tier: 'small',
+        baseX: spawnPos.x,
+        baseY: spawnPos.y,
+        position: spawnPos,
+        radius: 18,
+        maxHp: ast.defenderHp,
+        hp: ast.defenderHp,
+        fireIntervalMs: ast.defenderFireIntervalMs,
+        fireCooldownMs: spec.fireCooldownMs,
+        aimAngle,
+        phaseOffset: this.enemies.size * 1.7,
+      });
+    }
 
     events.push({
       kind: 'asteroidDisturbed',
       asteroidId: ast.id,
-      enemyId,
-      position: spawnPos,
+      enemyIds: [enemyId1, enemyId2],
+      position: astPos,
     });
   }
 
@@ -1660,16 +2333,52 @@ export class GameWorld {
     }
 
     const dtSec = dtMs / 1000;
-    const propellingElapsed = this.phase.elapsedMs + dtMs;
+    const prevElapsed = this.phase.elapsedMs;
+    const propellingElapsed = prevElapsed + dtMs;
 
     const maxRotateStep = PROPULSION_ROTATE_SPEED * dtSec;
     const angleDiff = shortestAngleDiff(this.aimAngle, Math.PI);
     this.aimAngle += clamp(angleDiff, -maxRotateStep, maxRotateStep);
 
-    const ramp = clamp(propellingElapsed / 250, 0.2, 1);
-    const nextVx =
-      this.robotBody.velocity.x + PROPULSION_THRUST_ACCEL * ramp * dtSec * FIXED_DT_SEC;
-    const nextVy = this.robotBody.velocity.y * Math.exp(-3.5 * dtSec);
+    if (prevElapsed < PROPULSION_CONVERT_MS && propellingElapsed >= PROPULSION_CONVERT_MS) {
+      events.push({
+        kind: 'propulsionIgnited',
+        stageIndex: this.stageIndex,
+        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+      });
+    }
+
+    let stage: PropulsionStage;
+    let cannonMorph: number;
+    let thrustRatio: number;
+    let nextVx: number;
+    const nextVy = this.robotBody.velocity.y * Math.exp(-4.5 * dtSec);
+
+    if (propellingElapsed < PROPULSION_CONVERT_MS) {
+      stage = 'converting';
+      const raw = clamp(propellingElapsed / PROPULSION_CONVERT_MS, 0, 1);
+      cannonMorph = raw * raw * (3 - 2 * raw);
+      thrustRatio = 0;
+      nextVx = this.robotBody.velocity.x * Math.exp(-2.2 * dtSec);
+    } else if (propellingElapsed < PROPULSION_CONVERT_MS + PROPULSION_IGNITE_MS) {
+      stage = 'igniting';
+      cannonMorph = 1;
+      thrustRatio = clamp(
+        (propellingElapsed - PROPULSION_CONVERT_MS) / PROPULSION_IGNITE_MS,
+        0,
+        1,
+      );
+      nextVx =
+        this.robotBody.velocity.x +
+        PROPULSION_THRUST_ACCEL * (0.25 + 0.75 * thrustRatio) * dtSec * FIXED_DT_SEC;
+    } else {
+      stage = 'cruising';
+      cannonMorph = 1;
+      thrustRatio = 1;
+      nextVx =
+        this.robotBody.velocity.x + PROPULSION_THRUST_ACCEL * dtSec * FIXED_DT_SEC;
+    }
+
     Matter.Body.setVelocity(this.robotBody, { x: nextVx, y: nextVy });
 
     Matter.Engine.update(this.engine, dtMs);
@@ -1679,9 +2388,12 @@ export class GameWorld {
       this.robotBody.position.x - VIEWPORT_WIDTH * 0.48,
     );
     this.cameraX += (targetCameraX - this.cameraX) * clamp(6 * dtSec, 0, 1);
+    this.cameraY += (0 - this.cameraY) * clamp(6 * dtSec, 0, 1);
 
     if (propellingElapsed >= this.phase.durationMs) {
       this.phase = { kind: 'cleared' };
+      const finalBreakdown = this.getScoreBreakdown();
+      this.score = finalBreakdown.totalScore;
       events.push({
         kind: 'stageCleared',
         stageIndex: this.stageIndex,
@@ -1692,32 +2404,106 @@ export class GameWorld {
         kind: 'propelling',
         elapsedMs: propellingElapsed,
         durationMs: this.phase.durationMs,
+        stage,
+        cannonMorph,
+        thrustRatio,
       };
     }
   }
 
+  private startPropulsion(events: WorldEvent[]): void {
+    this.hooks = {
+      left: { kind: 'stowed' },
+      right: { kind: 'stowed' },
+    };
+    this.cannonCharge = { kind: 'idle' };
+    this.shieldStatus = 'ready';
+    this.signalStrength = 1;
+    this.signalDrainingBoundary = null;
+    this.phase = {
+      kind: 'propelling',
+      elapsedMs: 0,
+      durationMs: PROPULSION_DURATION_MS,
+      stage: 'converting',
+      cannonMorph: 0,
+      thrustRatio: 0,
+    };
+    events.push({
+      kind: 'propulsionStarted',
+      stageIndex: this.stageIndex,
+      position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+    });
+  }
+
+  private enterBossEncounter(bossCfg: BossConfig, events: WorldEvent[]): void {
+    this.arenaBounds = bossCfg.arenaBounds;
+    for (const astCfg of bossCfg.arenaAsteroids) {
+      if (!this.asteroids.has(astCfg.id)) {
+        this.spawnAsteroid(astCfg);
+      }
+    }
+
+    const b = bossCfg.arenaBounds;
+    const width = b.maxX - b.minX;
+    const height = b.maxY - b.minY;
+    const waypoints: readonly Vec2[] = [
+      { x: bossCfg.spawnPosition.x, y: bossCfg.spawnPosition.y },
+      { x: b.minX + width * 0.78, y: b.minY + height * 0.22 },
+      { x: b.minX + width * 0.56, y: b.minY + height * 0.28 },
+      { x: b.minX + width * 0.78, y: b.minY + height * 0.78 },
+      { x: b.minX + width * 0.56, y: b.minY + height * 0.72 },
+    ];
+
+    this.boss = {
+      id: bossCfg.id,
+      designation: bossCfg.designation,
+      callsign: bossCfg.callsign,
+      radius: bossCfg.radius,
+      maxHp: bossCfg.hp,
+      hp: bossCfg.hp,
+      position: { x: bossCfg.spawnPosition.x, y: bossCfg.spawnPosition.y },
+      velocity: { x: 0, y: 0 },
+      aimAngle: Math.PI,
+      fireCooldownMs: BOSS_BASE_FIRE_INTERVAL_MS * 0.6,
+      fireIntervalMs: BOSS_BASE_FIRE_INTERVAL_MS,
+      attackIndex: 0,
+      waypointIndex: 1,
+      waypointTimerMs: BOSS_WAYPOINT_TIMEOUT_MS,
+      waypoints,
+    };
+
+    this.projectiles = this.projectiles.filter((p) => p.owner !== 'enemy');
+    this.signalStrength = 1;
+    this.signalDrainingBoundary = null;
+    this.phase = {
+      kind: 'bossIntro',
+      designation: bossCfg.designation,
+      callsign: bossCfg.callsign,
+      title: bossCfg.title,
+      storyLines: bossCfg.storyLines,
+    };
+    events.push({
+      kind: 'bossEncountered',
+      designation: bossCfg.designation,
+      callsign: bossCfg.callsign,
+      position: { x: bossCfg.spawnPosition.x, y: bossCfg.spawnPosition.y },
+    });
+  }
+
   private checkStageClear(events: WorldEvent[]): boolean {
     if (this.robotBody.position.x + ROBOT_RADIUS >= this.stage.finishLineX) {
-      this.hooks = {
-        left: { kind: 'stowed' },
-        right: { kind: 'stowed' },
-      };
-      this.cannonCharge = { kind: 'idle' };
-      this.signalStrength = 1;
-      this.signalDrainingBoundary = null;
-      this.phase = {
-        kind: 'propelling',
-        elapsedMs: 0,
-        durationMs: PROPULSION_DURATION_MS,
-      };
-      events.push({
-        kind: 'propulsionStarted',
-        stageIndex: this.stageIndex,
-        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-      });
+      if (this.stage.boss && !this.bossDefeated && this.phase.kind === 'playing') {
+        this.enterBossEncounter(this.stage.boss, events);
+        return true;
+      }
+      this.startPropulsion(events);
       return true;
     }
     return false;
+  }
+
+  private getPhase(): RunPhase {
+    return this.phase;
   }
 
   private getEffectiveScrollSpeed(): number {

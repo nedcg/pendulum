@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { VIEWPORT_HEIGHT, VIEWPORT_WIDTH } from '../game/config';
 import { PlayScene } from './scenes/PlayScene';
+import { TitleScene } from './scenes/TitleScene';
 
 export function createGame(parent: string | HTMLElement): Phaser.Game {
   const config: Phaser.Types.Core.GameConfig = {
@@ -8,7 +9,7 @@ export function createGame(parent: string | HTMLElement): Phaser.Game {
     parent,
     width: VIEWPORT_WIDTH,
     height: VIEWPORT_HEIGHT,
-    backgroundColor: '#070b14',
+    backgroundColor: '#11100e',
     render: {
       antialias: true,
       roundPixels: true,
@@ -19,7 +20,7 @@ export function createGame(parent: string | HTMLElement): Phaser.Game {
       width: VIEWPORT_WIDTH,
       height: VIEWPORT_HEIGHT,
     },
-    scene: [PlayScene],
+    scene: [TitleScene, PlayScene],
   };
 
   return new Phaser.Game(config);

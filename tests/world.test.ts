@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAMERA_FOLLOW_LEAD_RATIO,
   CANNON_COOLDOWN_MS,
   CANNON_FULL_CHARGE_MS,
   CANNON_OVERLOAD_DAMAGE,
   CANNON_OVERLOAD_MS,
+  DEFAULT_HOOK_REPAIR_TIME_MS,
   ENEMY_PROJECTILE_DAMAGE,
   ENEMY_PROJECTILE_SPEED,
+  ENEMY_TIER_SPECS,
   FIXED_DT_MS,
   HEAL_BREAKABLE,
   HEAL_HEAVY_BREAKABLE,
@@ -13,21 +16,39 @@ import {
   MAX_ASTEROID_DENSITY,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_REEL_SPEED,
+  MAX_HOOK_REPAIR_TIME_MS,
   MAX_ROBOT_SPEED,
   MIN_ENEMY_DENSITY,
+  MIN_HOOK_REPAIR_TIME_MS,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
   PROJECTILE_SPEED,
+  PROPULSION_CONVERT_MS,
   PROPULSION_DURATION_MS,
+  PROPULSION_IGNITE_MS,
   ROBOT_MAX_HP,
+  SCORE_BOSS,
   SCORE_BREAKABLE,
   SCORE_ENEMY,
   SCORE_HEAVY_BREAKABLE,
+  SCORE_OVERLOAD_KILL_BONUS_RATIO,
+  SHIELD_BLOCK_ENERGY_COST,
+  SHIELD_MAX_ENERGY,
+  SHIELD_MIN_ACTIVATE_ENERGY,
+  SHIELD_RECHARGE_DELAY_MS,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../src/game/config';
 import { distance } from '../src/game/math';
 import { STAGES } from '../src/game/stages';
+import {
+  clearSaveRun,
+  DEFAULT_GAME_OPTIONS,
+  loadOptions,
+  loadSaveRun,
+  saveOptions,
+  saveRunProgress,
+} from '../src/game/storage';
 import {
   createAsteroidId,
   createEnemyId,
@@ -436,7 +457,11 @@ describe('GameWorld', () => {
     });
 
     const rightWorld = new GameWorld([
-      makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 40, y: 360 } }),
+      makeSandboxStage({
+        length: VIEWPORT_WIDTH,
+        scrollSpeed: 1,
+        robotSpawn: { x: VIEWPORT_WIDTH - 40, y: 360 },
+      }),
     ]);
     rightWorld.step({
       aimWorld: { x: 0, y: 360 },
@@ -496,7 +521,7 @@ describe('GameWorld', () => {
     expect(world.getSnapshot().stageName).toBe('Second');
   });
 
-  it('enters propelling on finishLineX, stows hooks, rotates cannon backward, thrusts rightward, and ignores OOB/enemy damage', () => {
+  it('enters navigation-mode propelling on finishLineX, turns cannon backward to Math.PI, ignites, cruises rightward, and ignores OOB/enemy damage', () => {
     const stage = makeSandboxStage({
       length: 1400,
       scrollSpeed: 1,
@@ -542,6 +567,9 @@ describe('GameWorld', () => {
       kind: 'propelling',
       elapsedMs: 0,
       durationMs: PROPULSION_DURATION_MS,
+      stage: 'converting',
+      cannonMorph: 0,
+      thrustRatio: 0,
     });
     expect(startSnap.robot.hooks.left).toEqual({ kind: 'stowed' });
     expect(startSnap.robot.hooks.right).toEqual({ kind: 'stowed' });
@@ -553,49 +581,70 @@ describe('GameWorld', () => {
     expect(world.getSnapshot().phase.kind).toBe('propelling');
 
     const normalMaxCameraX = stage.length - VIEWPORT_WIDTH;
-    const propulsionSteps = Math.ceil(PROPULSION_DURATION_MS / FIXED_DT_MS);
-    const halfSteps = Math.floor(propulsionSteps / 2);
-    for (let i = 0; i < halfSteps; i++) {
+    const convertMidSteps = Math.floor(PROPULSION_CONVERT_MS / 2 / FIXED_DT_MS);
+    for (let i = 0; i < convertMidSteps; i++) {
       const evs = world.step(idleInput({ x: 1500, y: 360 }));
       expect(evs.some((e) => e.kind === 'robotDamaged')).toBe(false);
       expect(evs.some((e) => e.kind === 'robotDied')).toBe(false);
       expect(evs.some((e) => e.kind === 'stageCleared')).toBe(false);
     }
 
-    const midSnap = world.getSnapshot();
-    expect(midSnap.phase.kind).toBe('propelling');
-    expect(midSnap.elapsedMs).toBe(lockedElapsedMs);
-    expect(Math.abs(Math.abs(midSnap.robot.aimAngle) - Math.PI)).toBeLessThan(0.05);
-    expect(midSnap.robot.velocity.x).toBeGreaterThan(startSnap.robot.velocity.x + 200);
-    expect(midSnap.robot.hp).toBe(hpAtPropulsionStart);
-    expect(midSnap.signal.strength).toBe(1);
-    expect(midSnap.signal.drainingBoundary).toBeNull();
-    expect(midSnap.cameraX).toBeGreaterThan(normalMaxCameraX);
-    const midScreenX = midSnap.robot.position.x - midSnap.cameraX;
-    expect(midScreenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.35);
-    expect(midScreenX).toBeLessThan(VIEWPORT_WIDTH * 0.85);
+    const convertSnap = world.getSnapshot();
+    expect(convertSnap.phase.kind).toBe('propelling');
+    if (convertSnap.phase.kind === 'propelling') {
+      expect(convertSnap.phase.stage).toBe('converting');
+      expect(convertSnap.phase.cannonMorph).toBeGreaterThan(0.2);
+      expect(convertSnap.phase.cannonMorph).toBeLessThan(0.8);
+      expect(convertSnap.phase.thrustRatio).toBe(0);
+    }
+    expect(Math.abs(Math.abs(convertSnap.robot.aimAngle) - Math.PI)).toBeLessThan(0.05);
 
+    let ignitedEvent: WorldEvent | undefined;
+    let sawIgniting = false;
+    let sawCruising = false;
     let clearedEvent: WorldEvent | undefined;
-    for (let i = 0; i < propulsionSteps; i++) {
+    const maxRemainingSteps = Math.ceil(PROPULSION_DURATION_MS / FIXED_DT_MS) + 5;
+    for (let i = 0; i < maxRemainingSteps; i++) {
       const evs = world.step(idleInput({ x: 1500, y: 360 }));
+      expect(evs.some((e) => e.kind === 'robotDamaged')).toBe(false);
+      expect(evs.some((e) => e.kind === 'robotDied')).toBe(false);
+      if (!ignitedEvent) {
+        ignitedEvent = evs.find((e) => e.kind === 'propulsionIgnited');
+      }
       const snap = world.getSnapshot();
-      const screenX = snap.robot.position.x - snap.cameraX;
-      expect(screenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.35);
-      expect(screenX).toBeLessThan(VIEWPORT_WIDTH * 0.88);
+      if (snap.phase.kind === 'propelling') {
+        if (snap.phase.stage === 'igniting') {
+          sawIgniting = true;
+          expect(snap.phase.cannonMorph).toBe(1);
+          expect(snap.phase.thrustRatio).toBeGreaterThanOrEqual(0);
+          expect(snap.phase.thrustRatio).toBeLessThanOrEqual(1);
+        } else if (snap.phase.stage === 'cruising') {
+          sawCruising = true;
+          expect(snap.phase.cannonMorph).toBe(1);
+          expect(snap.phase.thrustRatio).toBe(1);
+        }
+      }
       clearedEvent = evs.find((e) => e.kind === 'stageCleared');
       if (clearedEvent) break;
     }
 
+    expect(ignitedEvent).toBeDefined();
+    expect(sawIgniting).toBe(true);
+    expect(sawCruising).toBe(true);
     expect(clearedEvent).toBeDefined();
+
     const finalSnap = world.getSnapshot();
     expect(finalSnap.phase).toEqual({ kind: 'cleared' });
     expect(finalSnap.elapsedMs).toBe(lockedElapsedMs);
+    expect(Math.abs(Math.abs(finalSnap.robot.aimAngle) - Math.PI)).toBeLessThan(0.05);
     expect(finalSnap.robot.velocity.x).toBeGreaterThan(MAX_ROBOT_SPEED);
     expect(finalSnap.robot.hp).toBe(hpAtPropulsionStart);
-    expect(finalSnap.cameraX).toBeGreaterThan(normalMaxCameraX + 1000);
-    const finalScreenX = finalSnap.robot.position.x - finalSnap.cameraX;
-    expect(finalScreenX).toBeGreaterThan(VIEWPORT_WIDTH * 0.45);
-    expect(finalScreenX).toBeLessThan(VIEWPORT_WIDTH * 0.88);
+    expect(finalSnap.signal.strength).toBe(1);
+    expect(finalSnap.signal.drainingBoundary).toBeNull();
+    expect(finalSnap.cameraX).toBeGreaterThan(normalMaxCameraX + 900);
+    expect(finalSnap.scoreBreakdown.timeBonus).toBeGreaterThan(0);
+    expect(finalSnap.score).toBe(finalSnap.scoreBreakdown.totalScore);
+    expect(PROPULSION_CONVERT_MS + PROPULSION_IGNITE_MS).toBeLessThan(PROPULSION_DURATION_MS);
   });
 
   it('applies devParams for scrollSpeedScale, asteroidDensity, enemyDensity, hookReelSpeed, and projectileSpeedScale', () => {
@@ -607,8 +656,9 @@ describe('GameWorld', () => {
     const camBefore = liveWorld.getSnapshot().cameraX;
     const elapsedBefore = liveWorld.getSnapshot().elapsedMs;
 
-    liveWorld.setDevParams({ scrollSpeedScale: 2 });
+    liveWorld.setDevParams({ scrollSpeedScale: 2, hookRepairTimeMs: 4500 });
     expect(liveWorld.getSnapshot().elapsedMs).toBe(elapsedBefore);
+    expect(liveWorld.getDevParams().hookRepairTimeMs).toBe(4500);
     expect(liveWorld.getSnapshot().effectiveScrollSpeed).toBeCloseTo(
       STAGES[0]!.scrollSpeed * 2,
       4,
@@ -707,17 +757,20 @@ describe('GameWorld', () => {
       asteroidDensity: 99,
       enemyDensity: -5,
       hookReelSpeed: 999,
+      hookRepairTimeMs: 99999,
       projectileSpeedScale: 0.01,
       scrollSpeedScale: 0.01,
     });
     expect(liveWorld.getDevParams().asteroidDensity).toBe(MAX_ASTEROID_DENSITY);
     expect(liveWorld.getDevParams().enemyDensity).toBe(MIN_ENEMY_DENSITY);
     expect(liveWorld.getDevParams().hookReelSpeed).toBe(MAX_HOOK_REEL_SPEED);
+    expect(liveWorld.getDevParams().hookRepairTimeMs).toBe(MAX_HOOK_REPAIR_TIME_MS);
     expect(liveWorld.getDevParams().projectileSpeedScale).toBe(MIN_PROJECTILE_SPEED_SCALE);
     expect(liveWorld.getDevParams().scrollSpeedScale).toBe(MIN_SCROLL_SPEED_SCALE);
 
-    liveWorld.setDevParams({ enemyDensity: 99 });
+    liveWorld.setDevParams({ enemyDensity: 99, hookRepairTimeMs: -500 });
     expect(liveWorld.getDevParams().enemyDensity).toBe(MAX_ENEMY_DENSITY);
+    expect(liveWorld.getDevParams().hookRepairTimeMs).toBe(MIN_HOOK_REPAIR_TIME_MS);
   });
 
   it('reels the robot toward an anchored asteroid and shortens chainLength while hook is held', () => {
@@ -1200,7 +1253,11 @@ describe('GameWorld', () => {
       makeSandboxStage({ scrollSpeed: 600, robotSpawn: { x: 10, y: 360 } }),
     ]);
     const rightWorld = new GameWorld([
-      makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 } }),
+      makeSandboxStage({
+        length: VIEWPORT_WIDTH,
+        scrollSpeed: 1,
+        robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 },
+      }),
     ]);
 
     leftWorld.start();
@@ -1847,8 +1904,74 @@ describe('GameWorld', () => {
     }
     expect(severedEvent).toBeDefined();
     expect(damagedRobot).toBe(false);
-    expect(enemyWorld.getSnapshot().robot.hooks.left.kind).toBe('retracting');
+    const damagedHook = enemyWorld.getSnapshot().robot.hooks.left;
+    expect(damagedHook).toEqual({
+      kind: 'damaged',
+      remainingMs: DEFAULT_HOOK_REPAIR_TIME_MS,
+      totalMs: DEFAULT_HOOK_REPAIR_TIME_MS,
+    });
     expect(enemyWorld.getSnapshot().projectiles.filter((p) => p.owner === 'enemy')).toHaveLength(0);
+
+    const ignoredEvents = enemyWorld.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(ignoredEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(false);
+    const stillDamaged = enemyWorld.getSnapshot().robot.hooks.left;
+    expect(stillDamaged.kind).toBe('damaged');
+    if (stillDamaged.kind === 'damaged') {
+      expect(stillDamaged.remainingMs).toBeLessThan(DEFAULT_HOOK_REPAIR_TIME_MS);
+    }
+
+    let repairedEvent: Extract<WorldEvent, { kind: 'hookRepaired' }> | undefined;
+    const repairSteps = Math.ceil(DEFAULT_HOOK_REPAIR_TIME_MS / FIXED_DT_MS) + 5;
+    for (let i = 0; i < repairSteps; i++) {
+      const evs = enemyWorld.step(idleInput({ x: 520, y: 200 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'hookRepaired' }> =>
+          e.kind === 'hookRepaired' && e.hand === 'left',
+      );
+      if (found) {
+        repairedEvent = found;
+        break;
+      }
+    }
+    expect(repairedEvent).toBeDefined();
+    expect(enemyWorld.getSnapshot().robot.hooks.left).toEqual({ kind: 'stowed' });
+
+    const instantWorld = new GameWorld([enemyStage], 0, { hookRepairTimeMs: 0 });
+    instantWorld.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      instantWorld.step(idleInput({ x: 520, y: 200 }));
+      if (instantWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    for (let i = 0; i < 60; i++) {
+      const evs = instantWorld.step(idleInput({ x: 520, y: 200 }));
+      if (evs.some((e) => e.kind === 'enemyFired')) break;
+    }
+    instantWorld.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    let instantSevered = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = instantWorld.step(idleInput({ x: 560, y: 360 }));
+      if (evs.some((e) => e.kind === 'hookSevered' && e.hand === 'left')) {
+        instantSevered = true;
+        break;
+      }
+    }
+    expect(instantSevered).toBe(true);
+    expect(instantWorld.getSnapshot().robot.hooks.left.kind).toBe('retracting');
 
     const playerStage = makeSandboxStage({
       scrollSpeed: 1,
@@ -1884,7 +2007,7 @@ describe('GameWorld', () => {
     expect(playerWorld.getSnapshot().robot.hooks.left.kind).toBe('anchored');
   });
 
-  it('disturbs a habited asteroid once on player hit, spawns a defender enemy, and never destroys the asteroid', () => {
+  it('disturbs a habited asteroid once on player hit, spawns two defender enemies, and never destroys the asteroid', () => {
     const habId = createAsteroidId('hive-1');
     const stage = makeSandboxStage({
       scrollSpeed: 1,
@@ -1930,30 +2053,34 @@ describe('GameWorld', () => {
 
     expect(disturbedEvent).toBeDefined();
     expect(disturbedEvent?.asteroidId).toBe(habId);
-    expect(disturbedEvent?.enemyId).toBe(createEnemyId(`${habId}-defender`));
+    const expectedIds = [
+      createEnemyId(`${habId}-defender-1`),
+      createEnemyId(`${habId}-defender-2`),
+    ];
+    expect(disturbedEvent?.enemyIds).toEqual(expectedIds);
 
     const afterFirst = world.getSnapshot();
     const habAfterFirst = afterFirst.asteroids.find((a) => a.id === habId);
     expect(habAfterFirst).toBeDefined();
     expect(habAfterFirst?.disturbed).toBe(true);
-    expect(afterFirst.enemies).toHaveLength(1);
-    expect(afterFirst.enemies[0]?.id).toBe(createEnemyId(`${habId}-defender`));
+    expect(afterFirst.enemies).toHaveLength(2);
+    expect(afterFirst.enemies.map((e) => e.id)).toEqual(expectedIds);
 
     const cooldownSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
     for (let i = 0; i < cooldownSteps; i++) {
-      world.step(idleInput({ x: 560, y: 325 }));
+      world.step(idleInput({ x: 560, y: 360 }));
     }
 
     let secondDisturbCount = 0;
     let secondHitHab = false;
     world.step({
-      aimWorld: { x: 560, y: 325 },
+      aimWorld: { x: 560, y: 360 },
       toggleLeftHook: false,
       toggleRightHook: false,
       fireCannon: true,
     });
     for (let i = 0; i < 30; i++) {
-      const evs = world.step(idleInput({ x: 560, y: 325 }));
+      const evs = world.step(idleInput({ x: 560, y: 360 }));
       for (const e of evs) {
         if (e.kind === 'asteroidDisturbed') secondDisturbCount++;
         if (e.kind === 'asteroidHit' && e.asteroidId === habId) secondHitHab = true;
@@ -1963,6 +2090,795 @@ describe('GameWorld', () => {
     expect(secondHitHab).toBe(true);
     expect(secondDisturbCount).toBe(0);
     expect(world.getSnapshot().asteroids.some((a) => a.id === habId)).toBe(true);
-    expect(world.getSnapshot().enemies.length).toBeLessThanOrEqual(1);
+    expect(world.getSnapshot().enemies.length).toBeLessThanOrEqual(2);
+  });
+
+  it('follows forward robot movement past the lead threshold without moving backward or exceeding maxCameraX', () => {
+    const stageLength = 2200;
+    const maxCameraX = stageLength - VIEWPORT_WIDTH;
+    const scrollSpeed = 20;
+    const leadX = VIEWPORT_WIDTH * CAMERA_FOLLOW_LEAD_RATIO;
+
+    const world = new GameWorld([
+      makeSandboxStage({
+        length: stageLength,
+        scrollSpeed,
+        robotSpawn: { x: leadX + 180, y: 360 },
+        finishLineX: stageLength - 100,
+      }),
+    ]);
+
+    world.step({
+      aimWorld: { x: 0, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    const baseScrollAfter60 = (scrollSpeed * 60 * FIXED_DT_MS) / 1000;
+    for (let i = 0; i < 60; i++) {
+      world.step(idleInput({ x: 0, y: 360 }));
+    }
+    const camAfterAdvance = world.getSnapshot().cameraX;
+    expect(camAfterAdvance).toBeGreaterThan(baseScrollAfter60 + 150);
+
+    world.step({
+      aimWorld: { x: stageLength + 500, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    let prevCamX = camAfterAdvance;
+    for (let i = 0; i < 30; i++) {
+      world.step(idleInput({ x: stageLength + 500, y: 360 }));
+      const nextCamX = world.getSnapshot().cameraX;
+      expect(nextCamX).toBeGreaterThanOrEqual(prevCamX);
+      prevCamX = nextCamX;
+    }
+
+    const clampWorld = new GameWorld([
+      makeSandboxStage({
+        length: stageLength,
+        scrollSpeed: 10,
+        robotSpawn: { x: stageLength - 220, y: 360 },
+        finishLineX: stageLength - 40,
+      }),
+    ]);
+    clampWorld.start();
+    for (let i = 0; i < 90; i++) {
+      clampWorld.step(idleInput());
+      expect(clampWorld.getSnapshot().cameraX).toBeLessThanOrEqual(maxCameraX);
+    }
+    expect(clampWorld.getSnapshot().cameraX).toBeCloseTo(maxCameraX, 1);
+  });
+
+  it('activates W shield, blocks enemy projectiles without hull damage, drains/depletes energy, and recharges past threshold', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      enemies: [
+        {
+          id: createEnemyId('shield-shooter'),
+          x: 560,
+          y: 360,
+          radius: 18,
+          hp: 2,
+          fireIntervalMs: 120,
+          tier: 'small',
+          archetype: 'spaceship',
+        },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    const activateEvents = world.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdShield: true,
+    });
+    expect(world.getSnapshot().phase).toEqual({ kind: 'playing' });
+    expect(activateEvents.some((e) => e.kind === 'shieldActivated')).toBe(true);
+    expect(world.getSnapshot().robot.shield.active).toBe(true);
+    expect(world.getSnapshot().robot.shield.status).toBe('active');
+    expect(world.getSnapshot().robot.shield.energy).toBeLessThan(SHIELD_MAX_ENERGY);
+
+    let blockedEvent: Extract<WorldEvent, { kind: 'shieldBlocked' }> | undefined;
+    let damagedCount = 0;
+    for (let i = 0; i < 60; i++) {
+      const evs = world.step({
+        aimWorld: { x: 560, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdShield: true,
+      });
+      for (const e of evs) {
+        if (e.kind === 'shieldBlocked' && !blockedEvent) {
+          blockedEvent = e;
+        }
+        if (e.kind === 'robotDamaged') {
+          damagedCount++;
+        }
+      }
+      if (blockedEvent) break;
+    }
+
+    expect(blockedEvent).toBeDefined();
+    expect(damagedCount).toBe(0);
+    expect(world.getSnapshot().robot.hp).toBe(ROBOT_MAX_HP);
+    expect(blockedEvent!.remainingEnergy).toBeLessThan(
+      SHIELD_MAX_ENERGY - SHIELD_BLOCK_ENERGY_COST + 1,
+    );
+
+    let brokenEvent: WorldEvent | undefined;
+    for (let i = 0; i < 180; i++) {
+      const evs = world.step({
+        aimWorld: { x: 560, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdShield: true,
+      });
+      brokenEvent = evs.find((e) => e.kind === 'shieldBroken');
+      if (brokenEvent) break;
+    }
+
+    expect(brokenEvent).toBeDefined();
+    expect(world.getSnapshot().robot.shield.status).toBe('depleted');
+    expect(world.getSnapshot().robot.shield.active).toBe(false);
+    expect(world.getSnapshot().robot.shield.energy).toBe(0);
+
+    // Holding shield while depleted does not reactivate until recharged past threshold
+    const delaySteps = Math.ceil(SHIELD_RECHARGE_DELAY_MS / FIXED_DT_MS);
+    for (let i = 0; i < delaySteps + 5; i++) {
+      const evs = world.step({
+        aimWorld: { x: 560, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdShield: true,
+      });
+      expect(evs.some((e) => e.kind === 'shieldActivated')).toBe(false);
+    }
+
+    // Release and allow recharge past SHIELD_MIN_ACTIVATE_ENERGY
+    const rechargeWorld = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
+    for (let i = 0; i < 200; i++) {
+      rechargeWorld.step({
+        aimWorld: { x: 500, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdShield: true,
+      });
+      if (rechargeWorld.getSnapshot().robot.shield.status === 'depleted') break;
+    }
+    expect(rechargeWorld.getSnapshot().robot.shield.status).toBe('depleted');
+
+    for (let i = 0; i < 120; i++) {
+      rechargeWorld.step(idleInput());
+      if (rechargeWorld.getSnapshot().robot.shield.status === 'ready') break;
+    }
+    const rechargedSnap = rechargeWorld.getSnapshot().robot.shield;
+    expect(rechargedSnap.status).toBe('ready');
+    expect(rechargedSnap.energy).toBeGreaterThanOrEqual(SHIELD_MIN_ACTIVATE_ENERGY);
+  });
+
+  it('enforces enemy tiers and archetypes: big enemies deflect non-overload shots and die to overload, while habited defenders spawn as crawlers', () => {
+    const bigId = createEnemyId('big-ship');
+    const medId = createEnemyId('med-ship');
+    const habId = createAsteroidId('hab-nest');
+
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 450, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('a-top'), kind: 'anchor', x: 450, y: 170, radius: 40 },
+        { id: createAsteroidId('a-bot'), kind: 'anchor', x: 450, y: 550, radius: 40 },
+        {
+          id: habId,
+          kind: 'habited',
+          x: 260,
+          y: 360,
+          radius: 42,
+          defenderHp: 2,
+          defenderFireIntervalMs: 2200,
+        },
+      ],
+      enemies: [
+        {
+          id: bigId,
+          x: 720,
+          y: 360,
+          radius: ENEMY_TIER_SPECS.big.radius,
+          hp: ENEMY_TIER_SPECS.big.hp,
+          fireIntervalMs: 99999,
+          tier: 'big',
+          archetype: 'spaceship',
+        },
+        {
+          id: medId,
+          x: 920,
+          y: 360,
+          radius: ENEMY_TIER_SPECS.medium.radius,
+          hp: ENEMY_TIER_SPECS.medium.hp,
+          fireIntervalMs: 99999,
+          tier: 'medium',
+          archetype: 'spaceship',
+        },
+      ],
+    });
+    const world = new GameWorld([stage]);
+
+    const initialBig = world.getSnapshot().enemies.find((e) => e.id === bigId);
+    const initialMed = world.getSnapshot().enemies.find((e) => e.id === medId);
+    expect(initialBig?.archetype).toBe('spaceship');
+    expect(initialBig?.tier).toBe('big');
+    expect(initialMed?.archetype).toBe('spaceship');
+    expect(initialMed?.tier).toBe('medium');
+
+    // Anchor both hooks so robot stays braced and can overload later
+    world.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 450, y: 170 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    world.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 450, y: 550 }));
+      if (world.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    // Fire normal shot at big enemy -> deflected, HP unchanged
+    const bigPos1 = world.getSnapshot().enemies.find((e) => e.id === bigId)!.position;
+    world.step({
+      aimWorld: bigPos1,
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    let deflectedHit: Extract<WorldEvent, { kind: 'enemyHit' }> | undefined;
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step(idleInput(bigPos1));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'enemyHit' }> =>
+          e.kind === 'enemyHit' && e.enemyId === bigId,
+      );
+      if (found) {
+        deflectedHit = found;
+        break;
+      }
+    }
+    expect(deflectedHit?.deflected).toBe(true);
+    expect(deflectedHit?.remainingHp).toBe(ENEMY_TIER_SPECS.big.hp);
+    expect(world.getSnapshot().enemies.find((e) => e.id === bigId)?.hp).toBe(
+      ENEMY_TIER_SPECS.big.hp,
+    );
+
+    // Wait for cooldown, then charge overload and fire at big enemy
+    const cooldownSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < cooldownSteps; i++) {
+      world.step(idleInput(bigPos1));
+    }
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      const target = world.getSnapshot().enemies.find((e) => e.id === bigId)!.position;
+      world.step({
+        aimWorld: target,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    const bigPos2 = world.getSnapshot().enemies.find((e) => e.id === bigId)!.position;
+    world.step(idleInput(bigPos2));
+
+    let destroyedBig: Extract<WorldEvent, { kind: 'enemyDestroyed' }> | undefined;
+    for (let i = 0; i < 40; i++) {
+      const evs = world.step(idleInput(bigPos2));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'enemyDestroyed' }> =>
+          e.kind === 'enemyDestroyed' && e.enemyId === bigId,
+      );
+      if (found) {
+        destroyedBig = found;
+        break;
+      }
+    }
+
+    expect(destroyedBig).toBeDefined();
+    expect(destroyedBig?.tier).toBe('big');
+    expect(destroyedBig?.archetype).toBe('spaceship');
+    expect(destroyedBig?.overloadKill).toBe(true);
+    const expectedBonus = Math.round(
+      ENEMY_TIER_SPECS.big.score * SCORE_OVERLOAD_KILL_BONUS_RATIO,
+    );
+    expect(destroyedBig?.overloadBonusAwarded).toBe(expectedBonus);
+    expect(destroyedBig?.scoreAwarded).toBe(ENEMY_TIER_SPECS.big.score + expectedBonus);
+
+    // Disturb habited asteroid -> defenders spawn as crawlers
+    for (let i = 0; i < cooldownSteps; i++) {
+      world.step(idleInput({ x: 260, y: 360 }));
+    }
+    world.step({
+      aimWorld: { x: 260, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step(idleInput({ x: 260, y: 360 }));
+      if (evs.some((e) => e.kind === 'asteroidDisturbed')) break;
+    }
+    const crawlers = world
+      .getSnapshot()
+      .enemies.filter((e) => e.id.startsWith(`${habId}-defender-`));
+    expect(crawlers).toHaveLength(2);
+    for (const c of crawlers) {
+      expect(c.archetype).toBe('crawler');
+      expect(c.tier).toBe('small');
+    }
+  });
+
+  it('computes final score from breakables, heavy breakables, enemies, overload kills, and completion time', () => {
+    // 1. Compare overload kill vs normal kill on a small enemy
+    const makeEnemyStage = (): StageDefinition =>
+      makeSandboxStage({
+        scrollSpeed: 1,
+        robotSpawn: { x: 450, y: 360 },
+        asteroids: [
+          { id: createAsteroidId('s-top'), kind: 'anchor', x: 450, y: 170, radius: 40 },
+          { id: createAsteroidId('s-bot'), kind: 'anchor', x: 450, y: 550, radius: 40 },
+        ],
+        enemies: [
+          {
+            id: createEnemyId('score-e'),
+            x: 680,
+            y: 360,
+            radius: 18,
+            hp: 2,
+            fireIntervalMs: 5000,
+            tier: 'small',
+            archetype: 'spaceship',
+          },
+        ],
+      });
+
+    const normalWorld = new GameWorld([makeEnemyStage()]);
+    for (let shot = 0; shot < 2; shot++) {
+      const target = normalWorld.getSnapshot().enemies[0]!.position;
+      normalWorld.step({
+        aimWorld: target,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      });
+      const cooldownSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 10;
+      for (let i = 0; i < cooldownSteps; i++) {
+        normalWorld.step(idleInput(target));
+        if (normalWorld.getSnapshot().enemies.length === 0) break;
+      }
+    }
+
+    const overloadWorld = new GameWorld([makeEnemyStage()]);
+    overloadWorld.step({
+      aimWorld: { x: 450, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 450, y: 170 }));
+      if (overloadWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    overloadWorld.step({
+      aimWorld: { x: 450, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 450, y: 550 }));
+      if (overloadWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      const target = overloadWorld.getSnapshot().enemies[0]!.position;
+      overloadWorld.step({
+        aimWorld: target,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    const targetPos = overloadWorld.getSnapshot().enemies[0]!.position;
+    overloadWorld.step(idleInput(targetPos));
+    for (let i = 0; i < 30; i++) {
+      overloadWorld.step(idleInput(targetPos));
+      if (overloadWorld.getSnapshot().enemies.length === 0) break;
+    }
+
+    const normalSnap = normalWorld.getSnapshot();
+    const overloadSnap = overloadWorld.getSnapshot();
+    expect(normalSnap.scoreBreakdown.enemiesDestroyed).toBe(1);
+    expect(normalSnap.scoreBreakdown.overloadKills).toBe(0);
+    expect(normalSnap.scoreBreakdown.overloadBonusPoints).toBe(0);
+    expect(normalSnap.score).toBe(SCORE_ENEMY);
+
+    expect(overloadSnap.scoreBreakdown.enemiesDestroyed).toBe(1);
+    expect(overloadSnap.scoreBreakdown.overloadKills).toBe(1);
+    expect(overloadSnap.scoreBreakdown.overloadBonusPoints).toBe(
+      Math.round(SCORE_ENEMY * SCORE_OVERLOAD_KILL_BONUS_RATIO),
+    );
+    expect(overloadSnap.score).toBeGreaterThan(normalSnap.score);
+
+    // 2. Compare fast vs slow clear time bonus and verify asteroid points
+    const makeClearStage = (): StageDefinition =>
+      makeSandboxStage({
+        length: 1400,
+        scrollSpeed: 10,
+        robotSpawn: { x: 860, y: 360 },
+        finishLineX: 1120,
+        asteroids: [
+          { id: createAsteroidId('b-score'), kind: 'breakable', x: 640, y: 360, radius: 30, hp: 1 },
+        ],
+      });
+
+    const runToClear = (waitStepsBeforeLaunch: number) => {
+      const w = new GameWorld([makeClearStage()]);
+      w.start();
+      for (let i = 0; i < waitStepsBeforeLaunch; i++) {
+        w.step(idleInput({ x: 640, y: 360 }));
+      }
+      // Shoot breakable to the left -> shatters breakable AND recoils robot rightward toward finishLineX
+      w.step({
+        aimWorld: { x: 640, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      });
+      for (let i = 0; i < 400; i++) {
+        w.step(idleInput({ x: 640, y: 360 }));
+        if (w.getSnapshot().phase.kind === 'cleared') break;
+      }
+      return w.getSnapshot();
+    };
+
+    const fastSnap = runToClear(0);
+    const slowSnap = runToClear(180);
+
+    expect(fastSnap.phase).toEqual({ kind: 'cleared' });
+    expect(slowSnap.phase).toEqual({ kind: 'cleared' });
+    expect(fastSnap.scoreBreakdown.breakablesDestroyed).toBe(1);
+    expect(fastSnap.scoreBreakdown.asteroidPoints).toBe(SCORE_BREAKABLE);
+    expect(fastSnap.scoreBreakdown.timeBonus).toBeGreaterThan(
+      slowSnap.scoreBreakdown.timeBonus,
+    );
+    expect(fastSnap.score).toBe(fastSnap.scoreBreakdown.totalScore);
+    expect(fastSnap.score).toBeGreaterThan(slowSnap.score);
+  });
+
+  it('pierces inferior enemy shots with overload while normal shots still cancel 1-for-1', () => {
+    const makeDuelStage = (): StageDefinition =>
+      makeSandboxStage({
+        scrollSpeed: 1,
+        robotSpawn: { x: 420, y: 360 },
+        asteroids: [
+          { id: createAsteroidId('ov-top'), kind: 'anchor', x: 420, y: 170, radius: 40 },
+          { id: createAsteroidId('ov-bot'), kind: 'anchor', x: 420, y: 550, radius: 40 },
+        ],
+        enemies: [
+          {
+            id: createEnemyId('duel-shooter'),
+            x: 820,
+            y: 360,
+            radius: 22,
+            hp: 2,
+            fireIntervalMs: 120,
+          },
+        ],
+      });
+
+    // 1. Normal shot cancels 1-for-1 with enemy shot and does not hit the enemy behind it
+    const normalWorld = new GameWorld([makeDuelStage()]);
+    normalWorld.start();
+    for (let i = 0; i < 20; i++) {
+      normalWorld.step(idleInput({ x: 820, y: 360 }));
+      if (normalWorld.getSnapshot().projectiles.some((p) => p.owner === 'enemy')) break;
+    }
+    const enemyShotBeforeNormal = normalWorld
+      .getSnapshot()
+      .projectiles.find((p) => p.owner === 'enemy');
+    expect(enemyShotBeforeNormal).toBeDefined();
+    const normalAim = enemyShotBeforeNormal!.position;
+    const normalEvents: WorldEvent[] = [];
+    normalEvents.push(
+      ...normalWorld.step({
+        aimWorld: normalAim,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      }),
+    );
+    for (let i = 0; i < 30; i++) {
+      normalEvents.push(...normalWorld.step(idleInput(normalAim)));
+    }
+    expect(normalEvents.some((e) => e.kind === 'projectilesCancelled')).toBe(true);
+    expect(normalEvents.some((e) => e.kind === 'enemyHit')).toBe(false);
+    expect(normalWorld.getSnapshot().enemies).toHaveLength(1);
+
+    // 2. Overload shot cancels enemy shot(s) AND pierces straight through to destroy the enemy behind
+    const overloadWorld = new GameWorld([makeDuelStage()]);
+    overloadWorld.step({
+      aimWorld: { x: 420, y: 170 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 420, y: 170 }));
+      if (overloadWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    overloadWorld.step({
+      aimWorld: { x: 420, y: 550 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      overloadWorld.step(idleInput({ x: 420, y: 550 }));
+      if (overloadWorld.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      const target = overloadWorld.getSnapshot().enemies[0]!.position;
+      overloadWorld.step({
+        aimWorld: target,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+        holdShield: true,
+      });
+    }
+    // Ensure at least one enemy projectile is in flight directly between robot and enemy
+    for (let i = 0; i < 15; i++) {
+      const snap = overloadWorld.getSnapshot();
+      const target = snap.enemies[0]!.position;
+      if (snap.projectiles.some((p) => p.owner === 'enemy' && p.position.x > snap.robot.position.x + 80)) {
+        break;
+      }
+      overloadWorld.step({
+        aimWorld: target,
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+        holdShield: true,
+      });
+    }
+    const targetPos = overloadWorld.getSnapshot().enemies[0]!.position;
+    const overloadEvents: WorldEvent[] = [];
+    // Release cannon to fire overload shot
+    overloadEvents.push(...overloadWorld.step(idleInput(targetPos)));
+    for (let i = 0; i < 40; i++) {
+      overloadEvents.push(...overloadWorld.step(idleInput(targetPos)));
+      if (overloadWorld.getSnapshot().enemies.length === 0) break;
+    }
+
+    expect(overloadEvents.some((e) => e.kind === 'projectilesCancelled')).toBe(true);
+    expect(overloadEvents.some((e) => e.kind === 'enemyDestroyed')).toBe(true);
+    expect(overloadWorld.getSnapshot().enemies).toHaveLength(0);
+  });
+
+  it('triggers Stage 3 boss intro, expanded 2D bossFight arena with containment, and propulsion clear on boss defeat', () => {
+    const stage3Boss = STAGES[2]!.boss!;
+    const bossStage = makeSandboxStage({
+      id: 'boss-arena-test',
+      name: 'Boss Arena Test',
+      length: 5200,
+      scrollSpeed: 10,
+      robotSpawn: { x: 4860, y: 360 },
+      finishLineX: 5010,
+      boss: {
+        ...stage3Boss,
+        hp: 4,
+        spawnPosition: { x: 5450, y: 360 },
+      },
+    });
+    const world = new GameWorld([bossStage]);
+
+    // Propel robot rightward across finishLineX
+    world.step({
+      aimWorld: { x: 4400, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let encounteredEvent: WorldEvent | undefined;
+    for (let i = 0; i < 120; i++) {
+      const evs = world.step(idleInput({ x: 4400, y: 360 }));
+      encounteredEvent = evs.find((e) => e.kind === 'bossEncountered');
+      if (encounteredEvent) break;
+    }
+
+    expect(encounteredEvent).toBeDefined();
+    const introSnap = world.getSnapshot();
+    expect(introSnap.phase.kind).toBe('bossIntro');
+    if (introSnap.phase.kind === 'bossIntro') {
+      expect(introSnap.phase.designation).toBe('RIG-04');
+      expect(introSnap.phase.callsign).toBe('BALLAST');
+      expect(introSnap.phase.storyLines.length).toBeGreaterThanOrEqual(4);
+    }
+    expect(introSnap.arenaBounds).toEqual(stage3Boss.arenaBounds);
+    expect(introSnap.boss).not.toBeNull();
+    expect(introSnap.asteroids).toHaveLength(stage3Boss.arenaAsteroids.length);
+
+    // Stepping during bossIntro holds simulation
+    const elapsedBeforeConfirm = introSnap.elapsedMs;
+    expect(world.step(idleInput())).toEqual([]);
+    expect(world.getSnapshot().elapsedMs).toBe(elapsedBeforeConfirm);
+
+    // Confirm intro -> bossFight
+    expect(world.confirmBossIntro()).toBe(true);
+    expect(world.confirmBossIntro()).toBe(false);
+    expect(world.getSnapshot().phase).toEqual({ kind: 'bossFight' });
+
+    // Pause and resume during bossFight returns to bossFight
+    expect(world.togglePause()).toBe(true);
+    expect(world.getSnapshot().phase).toEqual({ kind: 'paused' });
+    expect(world.togglePause()).toBe(false);
+    expect(world.getSnapshot().phase).toEqual({ kind: 'bossFight' });
+
+    // Fire downward repeatedly to recoil upward into top of expanded arena -> cameraY moves negative, robot stays contained without OOB death
+    const stepsPerShot = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let shot = 0; shot < 4; shot++) {
+      const pos = world.getSnapshot().robot.position;
+      world.step({
+        aimWorld: { x: pos.x, y: pos.y + 400 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: true,
+      });
+      for (let i = 0; i < stepsPerShot; i++) {
+        world.step(idleInput({ x: pos.x, y: pos.y + 400 }));
+      }
+    }
+    const afterUpwardRecoil = world.getSnapshot();
+    expect(afterUpwardRecoil.phase).toEqual({ kind: 'bossFight' });
+    expect(afterUpwardRecoil.cameraY).toBeLessThan(-10);
+    expect(afterUpwardRecoil.robot.position.y).toBeGreaterThanOrEqual(
+      stage3Boss.arenaBounds.minY + afterUpwardRecoil.robot.radius,
+    );
+    expect(afterUpwardRecoil.signal.strength).toBe(1);
+
+    // Defeat the boss in an unobstructed arena -> emits bossHit, bossDestroyed, propulsionStarted -> cleared
+    const duelWorld = new GameWorld([
+      makeSandboxStage({
+        id: 'boss-defeat-test',
+        name: 'Boss Defeat Test',
+        length: 5200,
+        scrollSpeed: 10,
+        robotSpawn: { x: 4860, y: 360 },
+        finishLineX: 5010,
+        boss: {
+          ...stage3Boss,
+          hp: 3,
+          spawnPosition: { x: 5300, y: 360 },
+          arenaAsteroids: [],
+        },
+      }),
+    ]);
+    duelWorld.step({
+      aimWorld: { x: 4400, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    for (let i = 0; i < 120; i++) {
+      duelWorld.step(idleInput({ x: 4400, y: 360 }));
+      if (duelWorld.getSnapshot().phase.kind === 'bossIntro') break;
+    }
+    expect(duelWorld.confirmBossIntro()).toBe(true);
+
+    const battleEvents: WorldEvent[] = [];
+    for (let volley = 0; volley < 10; volley++) {
+      const snap = duelWorld.getSnapshot();
+      if (snap.phase.kind !== 'bossFight' || !snap.boss) break;
+      const bossPos = snap.boss.position;
+      battleEvents.push(
+        ...duelWorld.step({
+          aimWorld: bossPos,
+          toggleLeftHook: false,
+          toggleRightHook: false,
+          fireCannon: true,
+        }),
+      );
+      for (let i = 0; i < stepsPerShot + 12; i++) {
+        const cur = duelWorld.getSnapshot();
+        if (cur.phase.kind !== 'bossFight') break;
+        battleEvents.push(...duelWorld.step(idleInput(cur.boss ? cur.boss.position : bossPos)));
+      }
+    }
+
+    expect(battleEvents.some((e) => e.kind === 'bossHit')).toBe(true);
+    expect(battleEvents.some((e) => e.kind === 'bossDestroyed')).toBe(true);
+    expect(battleEvents.some((e) => e.kind === 'propulsionStarted')).toBe(true);
+    expect(duelWorld.getSnapshot().phase.kind).toBe('propelling');
+    expect(duelWorld.getSnapshot().boss).toBeNull();
+    expect(duelWorld.getSnapshot().score).toBeGreaterThanOrEqual(SCORE_BOSS);
+
+    // Finish propulsion -> cleared and cameraY returns toward 0
+    for (let i = 0; i < 240; i++) {
+      duelWorld.step(idleInput());
+      if (duelWorld.getSnapshot().phase.kind === 'cleared') break;
+    }
+    const finalSnap = duelWorld.getSnapshot();
+    expect(finalSnap.phase).toEqual({ kind: 'cleared' });
+    expect(Math.abs(finalSnap.cameraY)).toBeLessThan(1);
+  });
+
+  it('handles save/options storage safely in Node without localStorage and round-trips when present', () => {
+    // In Node without localStorage, all functions return safe defaults and never throw
+    expect(loadSaveRun()).toBeNull();
+    expect(loadOptions()).toEqual(DEFAULT_GAME_OPTIONS);
+    expect(() => saveRunProgress({ stageIndex: 1, score: 500, updatedAt: 1000 })).not.toThrow();
+    expect(() => saveOptions({ muted: true, screenShake: false })).not.toThrow();
+    expect(() => clearSaveRun()).not.toThrow();
+
+    // Install a minimal in-memory localStorage shim to verify round-trip and validation
+    const store = new Map<string, string>();
+    const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+      },
+    });
+
+    try {
+      saveRunProgress({ stageIndex: 2, score: 2450, updatedAt: 123456 });
+      expect(loadSaveRun()).toEqual({ stageIndex: 2, score: 2450, updatedAt: 123456 });
+
+      clearSaveRun();
+      expect(loadSaveRun()).toBeNull();
+
+      saveOptions({ muted: true, screenShake: false });
+      expect(loadOptions()).toEqual({ muted: true, screenShake: false });
+
+      // Corrupt JSON falls back cleanly
+      store.set('pendulum:saveRun:v1', '{not valid json');
+      store.set('pendulum:options:v1', '"bad"');
+      expect(loadSaveRun()).toBeNull();
+      expect(loadOptions()).toEqual(DEFAULT_GAME_OPTIONS);
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', prevDescriptor);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
   });
 });

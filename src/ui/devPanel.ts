@@ -2,11 +2,13 @@ import {
   MAX_ASTEROID_DENSITY,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_REEL_SPEED,
+  MAX_HOOK_REPAIR_TIME_MS,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
   MIN_ENEMY_DENSITY,
   MIN_HOOK_REEL_SPEED,
+  MIN_HOOK_REPAIR_TIME_MS,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
 } from '../game/config';
@@ -94,6 +96,8 @@ export class DevPanel {
   private readonly enemyReadout: HTMLSpanElement | null;
   private readonly hookReelInput: HTMLInputElement | null;
   private readonly hookReelReadout: HTMLSpanElement | null;
+  private readonly hookRepairInput: HTMLInputElement | null;
+  private readonly hookRepairReadout: HTMLSpanElement | null;
   private readonly projectileSpeedInput: HTMLInputElement | null;
   private readonly projectileSpeedReadout: HTMLSpanElement | null;
   private readonly scrollInput: HTMLInputElement | null;
@@ -103,6 +107,7 @@ export class DevPanel {
   private lastDensityText = '';
   private lastEnemyText = '';
   private lastHookReelText = '';
+  private lastHookRepairText = '';
   private lastProjectileSpeedText = '';
   private lastScrollText = '';
 
@@ -117,6 +122,8 @@ export class DevPanel {
       this.enemyReadout = null;
       this.hookReelInput = null;
       this.hookReelReadout = null;
+      this.hookRepairInput = null;
+      this.hookRepairReadout = null;
       this.projectileSpeedInput = null;
       this.projectileSpeedReadout = null;
       this.scrollInput = null;
@@ -193,6 +200,18 @@ export class DevPanel {
       },
     });
 
+    const hookRepairRow = createSliderRow({
+      id: 'dev-hook-repair-time',
+      label: 'Hook Repair Time',
+      min: MIN_HOOK_REPAIR_TIME_MS,
+      max: MAX_HOOK_REPAIR_TIME_MS,
+      step: 250,
+      value: options.initialParams.hookRepairTimeMs,
+      onInput: (hookRepairTimeMs) => {
+        options.onChange({ hookRepairTimeMs });
+      },
+    });
+
     const projectileSpeedRow = createSliderRow({
       id: 'dev-projectile-speed',
       label: 'Projectile Speed',
@@ -232,6 +251,7 @@ export class DevPanel {
       densityRow.row,
       enemyRow.row,
       hookReelRow.row,
+      hookRepairRow.row,
       projectileSpeedRow.row,
       scrollRow.row,
       resetButton,
@@ -248,6 +268,8 @@ export class DevPanel {
     this.enemyReadout = enemyRow.readout;
     this.hookReelInput = hookReelRow.input;
     this.hookReelReadout = hookReelRow.readout;
+    this.hookRepairInput = hookRepairRow.input;
+    this.hookRepairReadout = hookRepairRow.readout;
     this.projectileSpeedInput = projectileSpeedRow.input;
     this.projectileSpeedReadout = projectileSpeedRow.readout;
     this.scrollInput = scrollRow.input;
@@ -280,6 +302,8 @@ export class DevPanel {
       !this.enemyReadout ||
       !this.hookReelInput ||
       !this.hookReelReadout ||
+      !this.hookRepairInput ||
+      !this.hookRepairReadout ||
       !this.projectileSpeedInput ||
       !this.projectileSpeedReadout ||
       !this.scrollInput ||
@@ -313,6 +337,15 @@ export class DevPanel {
     if (hookReelText !== this.lastHookReelText) {
       this.lastHookReelText = hookReelText;
       this.hookReelReadout.textContent = hookReelText;
+    }
+
+    if (Math.abs(Number.parseFloat(this.hookRepairInput.value) - params.hookRepairTimeMs) > 1e-6) {
+      this.hookRepairInput.value = String(params.hookRepairTimeMs);
+    }
+    const hookRepairText = `${(params.hookRepairTimeMs / 1000).toFixed(2)}s`;
+    if (hookRepairText !== this.lastHookRepairText) {
+      this.lastHookRepairText = hookRepairText;
+      this.hookRepairReadout.textContent = hookRepairText;
     }
 
     if (

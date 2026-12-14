@@ -1,4 +1,5 @@
 import {
+  ENEMY_TIER_SPECS,
   ROBOT_RADIUS,
   STAGE_SPAWN_CLEARANCE,
   VIEWPORT_HEIGHT,
@@ -10,7 +11,9 @@ import {
   createEnemyId,
   type AsteroidConfig,
   type DevParams,
+  type EnemyArchetype,
   type EnemyConfig,
+  type EnemyTier,
   type StageDefinition,
 } from './types';
 
@@ -84,6 +87,8 @@ function enemy(
   radius: number,
   hp: number,
   fireIntervalMs: number,
+  tier: EnemyTier = 'small',
+  archetype: EnemyArchetype = 'spaceship',
 ): EnemyConfig {
   return {
     id: createEnemyId(id),
@@ -92,6 +97,8 @@ function enemy(
     radius,
     hp,
     fireIntervalMs,
+    tier,
+    archetype,
   };
 }
 
@@ -125,8 +132,8 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s1-a12', 3180, 500, 42),
     ],
     enemies: [
-      enemy('s1-e1', 1080, 210, 18, 2, 2500),
-      enemy('s1-e2', 2160, 215, 18, 2, 2400),
+      enemy('s1-e1', 1080, 210, 18, 2, 2500, 'small'),
+      enemy('s1-e2', 2160, 215, 25, 5, 2100, 'medium'),
     ],
   },
   {
@@ -165,9 +172,9 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s2-a14', 3900, 510, 44),
     ],
     enemies: [
-      enemy('s2-e1', 1230, 190, 18, 2, 2400),
-      enemy('s2-e2', 2380, 525, 18, 2, 2300),
-      enemy('s2-e3', 3620, 210, 18, 2, 2250),
+      enemy('s2-e1', 1230, 190, 18, 2, 2400, 'small'),
+      enemy('s2-e2', 2380, 525, 25, 5, 2050, 'medium'),
+      enemy('s2-e3', 3620, 210, 34, 8, 1900, 'big'),
     ],
   },
   {
@@ -203,11 +210,48 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s3-a13', 4740, 230, 42),
     ],
     enemies: [
-      enemy('s3-e1', 860, 220, 18, 2, 2400),
-      enemy('s3-e2', 1940, 515, 18, 2, 2300),
-      enemy('s3-e3', 3180, 200, 18, 2, 2250),
-      enemy('s3-e4', 4420, 195, 18, 2, 2200),
+      enemy('s3-e1', 860, 220, 18, 2, 2400, 'small'),
+      enemy('s3-e2', 1940, 515, 25, 5, 2000, 'medium'),
+      enemy('s3-e3', 3180, 200, 34, 8, 1850, 'big'),
+      enemy('s3-e4', 4420, 195, 34, 8, 1850, 'big'),
     ],
+    boss: {
+      id: createEnemyId('s3-boss-rig04'),
+      designation: 'RIG-04',
+      callsign: 'BALLAST',
+      title: 'WARDEN OF THE OUTER OCULUS',
+      storyLines: [
+        'INCOMING HAIL // RIG-04 "BALLAST" // SECTOR 03 BULKHEAD WARDEN',
+        'Commissioned twelve years before RIG-09 Pendulum to seal the outer concrete rings.',
+        'When the builders vanished, Ballast welded its locks shut under Civic Order 44: NO VESSEL PASSES THE OCULUS.',
+        'Arena bulkhead expanding. Use the radar minimap to track Ballast, anchor on the masonry ribs, and break its hull.',
+      ],
+      radius: 44,
+      hp: 40,
+      arenaBounds: {
+        minX: 4650,
+        maxX: 7050,
+        minY: -360,
+        maxY: 1080,
+      },
+      spawnPosition: { x: 6450, y: 360 },
+      arenaAsteroids: [
+        anchor('s3-ba1', 5240, -180, 48),
+        anchor('s3-ba2', 5260, 210, 46),
+        anchor('s3-ba3', 5260, 560, 46),
+        anchor('s3-ba4', 5240, 900, 48),
+        breakable('s3-bb1', 5580, 360, 34, 2),
+        anchor('s3-ba5', 5660, -100, 48),
+        anchor('s3-ba6', 5660, 820, 48),
+        breakable('s3-bb2', 5960, 140, 34, 2),
+        breakable('s3-bb3', 5960, 580, 34, 2),
+        anchor('s3-ba7', 6120, -180, 48),
+        anchor('s3-ba8', 6120, 900, 48),
+        anchor('s3-ba9', 6660, -120, 46),
+        breakable('s3-bb4', 6740, 360, 34, 2),
+        anchor('s3-ba10', 6660, 840, 46),
+      ],
+    },
   },
 ];
 
@@ -328,6 +372,70 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
       const centerDist = distance({ x: enemyCfg.x, y: enemyCfg.y }, { x: other.x, y: other.y });
       if (centerDist < enemyCfg.radius + other.radius) {
         errors.push(`Enemies ${enemyCfg.id} and ${other.id} overlap`);
+      }
+    }
+  }
+
+  if (stage.boss) {
+    const boss = stage.boss;
+    const bounds = boss.arenaBounds;
+    if (seenEnemyIds.has(boss.id)) {
+      errors.push(`Boss id duplicates an enemy id: ${boss.id}`);
+    }
+    if (boss.radius <= 0) {
+      errors.push(`Boss ${boss.id} must have positive radius`);
+    }
+    if (boss.hp <= 0) {
+      errors.push(`Boss ${boss.id} must have positive hp`);
+    }
+    if (bounds.maxX - bounds.minX < VIEWPORT_WIDTH || bounds.maxY - bounds.minY < VIEWPORT_HEIGHT) {
+      errors.push(`Boss ${boss.id} arenaBounds must be at least viewport size`);
+    }
+    if (
+      boss.spawnPosition.x - boss.radius < bounds.minX ||
+      boss.spawnPosition.x + boss.radius > bounds.maxX ||
+      boss.spawnPosition.y - boss.radius < bounds.minY ||
+      boss.spawnPosition.y + boss.radius > bounds.maxY
+    ) {
+      errors.push(`Boss ${boss.id} spawnPosition must lie inside arenaBounds`);
+    }
+
+    for (let i = 0; i < boss.arenaAsteroids.length; i++) {
+      const ast = boss.arenaAsteroids[i];
+      if (!ast) continue;
+      if (seenIds.has(ast.id)) {
+        errors.push(`Duplicate boss arena asteroid id: ${ast.id}`);
+      }
+      seenIds.add(ast.id);
+
+      if (ast.radius <= 0) {
+        errors.push(`Boss arena asteroid ${ast.id} must have positive radius`);
+      }
+      if ((ast.kind === 'breakable' || ast.kind === 'heavyBreakable') && ast.hp <= 0) {
+        errors.push(`Boss arena breakable asteroid ${ast.id} must have positive hp`);
+      }
+      if (
+        ast.x - ast.radius < bounds.minX ||
+        ast.x + ast.radius > bounds.maxX ||
+        ast.y - ast.radius < bounds.minY ||
+        ast.y + ast.radius > bounds.maxY
+      ) {
+        errors.push(`Boss arena asteroid ${ast.id} lies outside arenaBounds`);
+      }
+      if (ast.x - ast.radius <= stage.finishLineX) {
+        errors.push(`Boss arena asteroid ${ast.id} overlaps finishLineX`);
+      }
+      const distToBoss = distance(boss.spawnPosition, { x: ast.x, y: ast.y });
+      if (distToBoss < boss.radius + ast.radius) {
+        errors.push(`Boss arena asteroid ${ast.id} overlaps boss spawn`);
+      }
+      for (let j = i + 1; j < boss.arenaAsteroids.length; j++) {
+        const other = boss.arenaAsteroids[j];
+        if (!other) continue;
+        const centerDist = distance({ x: ast.x, y: ast.y }, { x: other.x, y: other.y });
+        if (centerDist < ast.radius + other.radius) {
+          errors.push(`Boss arena asteroids ${ast.id} and ${other.id} overlap`);
+        }
       }
     }
   }
@@ -529,15 +637,18 @@ function scaleEnemies(
   const enemies: EnemyConfig[] = [...stage.enemies];
   const rand = createPrng(hashSeed(`${stage.id}:enemies`));
   const toAdd = targetCount - enemies.length;
-  const radius = 18;
-  const hp = 2;
-  const fireIntervalMs = 2400;
   const maxAttemptsPerEnemy = 100;
   const asteroidPadding = 16;
   const enemyPadding = 24;
   const spawnPadding = 8;
 
   for (let extraIndex = 1; extraIndex <= toAdd; extraIndex++) {
+    const tierRoll = rand();
+    const tier: EnemyTier =
+      tierRoll < 0.55 ? 'small' : tierRoll < 0.85 ? 'medium' : 'big';
+    const spec = ENEMY_TIER_SPECS[tier];
+    const { radius, hp, fireIntervalMs } = spec;
+
     for (let attempt = 0; attempt < maxAttemptsPerEnemy; attempt++) {
       const minX = Math.max(
         stage.robotSpawn.x + ROBOT_RADIUS + radius + STAGE_SPAWN_CLEARANCE + 40,
@@ -585,6 +696,8 @@ function scaleEnemies(
         radius,
         hp,
         fireIntervalMs,
+        tier,
+        archetype: 'spaceship',
       });
       break;
     }

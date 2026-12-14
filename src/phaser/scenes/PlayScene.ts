@@ -8,6 +8,13 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../../game/config';
+import { STAGES } from '../../game/stages';
+import {
+  clearSaveRun,
+  loadOptions,
+  saveOptions,
+  saveRunProgress,
+} from '../../game/storage';
 import type {
   CannonChargeTier,
   DeathBoundary,
@@ -28,25 +35,36 @@ const FONT_FAMILY = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, mono
 const TEXT_RESOLUTION =
   typeof window !== 'undefined' ? Math.min(Math.max(window.devicePixelRatio || 1, 2), 3) : 2;
 
-const PROGRESS_BAR_X = 276;
+const PROGRESS_BAR_X = 240;
 const PROGRESS_BAR_Y = 20;
-const PROGRESS_BAR_W = 160;
+const PROGRESS_BAR_W = 104;
 const PROGRESS_BAR_H = 12;
 
-const HP_BAR_X = 456;
+const HP_BAR_X = 356;
 const HP_BAR_Y = 20;
-const HP_BAR_W = 86;
+const HP_BAR_W = 60;
 const HP_BAR_H = 12;
+
+const SHIELD_BAR_X = 478;
+const SHIELD_BAR_Y = 20;
+const SHIELD_BAR_W = 54;
+const SHIELD_BAR_H = 12;
+
+interface PlaySceneInitData {
+  readonly stageIndex?: number;
+}
 
 interface HudElements {
   readonly topBar: Phaser.GameObjects.Graphics;
   readonly stageText: Phaser.GameObjects.Text;
   readonly hpText: Phaser.GameObjects.Text;
+  readonly shieldText: Phaser.GameObjects.Text;
   readonly scoreText: Phaser.GameObjects.Text;
   readonly leftHookText: Phaser.GameObjects.Text;
   readonly rightHookText: Phaser.GameObjects.Text;
   readonly cannonText: Phaser.GameObjects.Text;
   readonly muteText: Phaser.GameObjects.Text;
+  readonly bossHudText: Phaser.GameObjects.Text;
   readonly hintText: Phaser.GameObjects.Text;
 }
 
@@ -66,6 +84,8 @@ function formatHookStatus(hook: HookState): { readonly label: string; readonly c
       return { label: 'FLYING', color: '#e2e8f0' };
     case 'retracting':
       return { label: 'RETRACT', color: '#94a3b8' };
+    case 'damaged':
+      return { label: `REPAIR ${(hook.remainingMs / 1000).toFixed(1)}s`, color: '#f87171' };
     case 'anchored':
       if (hook.reeling) {
         return { label: 'REELING', color: '#22d3ee' };
@@ -171,6 +191,8 @@ export class PlayScene extends Phaser.Scene {
   private hud!: HudElements;
   private overlay!: OverlayElements;
 
+  private initialStageIndex = 0;
+  private screenShakeEnabled = true;
   private accumulatorMs = 0;
   private shakeIntensity = 0;
   private pointerScreen: Vec2 = {
@@ -183,6 +205,7 @@ export class PlayScene extends Phaser.Scene {
   private leftHookHeld = false;
   private rightHookHeld = false;
   private cannonHeld = false;
+  private shieldHeld = false;
   private lastOverlaySignature = '';
 
   private readonly handleWindowBlur = (): void => {
@@ -193,18 +216,37 @@ export class PlayScene extends Phaser.Scene {
     super({ key: 'PlayScene' });
   }
 
+  init(data?: PlaySceneInitData): void {
+    const requested = data?.stageIndex;
+    if (typeof requested === 'number' && Number.isInteger(requested) && requested >= 0) {
+      this.initialStageIndex = Phaser.Math.Clamp(requested, 0, Math.max(0, STAGES.length - 1));
+    } else {
+      this.initialStageIndex = 0;
+    }
+  }
+
   create(): void {
     this.input.mouse?.disableContextMenu();
 
-    this.world = new GameWorld();
+    const options = loadOptions();
+    this.screenShakeEnabled = options.screenShake;
+
+    this.world = new GameWorld(STAGES, this.initialStageIndex);
     this.worldRenderer = new WorldRenderer(this);
     this.audio = new GameAudio();
+    this.audio.setMuted(options.muted);
     this.accumulatorMs = 0;
     this.shakeIntensity = 0;
     this.pendingLeftHook = false;
     this.pendingRightHook = false;
     this.clearHeldInputs();
     this.lastOverlaySignature = '';
+
+    saveRunProgress({
+      stageIndex: this.initialStageIndex,
+      score: 0,
+      updatedAt: Date.now(),
+    });
 
     this.devPanel = new DevPanel({
       initialParams: this.world.getDevParams(),
@@ -235,8 +277,8 @@ export class PlayScene extends Phaser.Scene {
     });
 
     const initial = this.world.getSnapshot();
-    this.cameras.main.setScroll(initial.cameraX, 0);
-    const aimWorld = this.getAimWorldPoint(initial.cameraX);
+    this.cameras.main.setScroll(initial.cameraX, initial.cameraY);
+    const aimWorld = this.getAimWorldPoint(initial.cameraX, initial.cameraY);
     this.worldRenderer.render(initial, aimWorld, 0);
     this.updateHud(initial);
     this.updateOverlay(initial);
@@ -253,7 +295,7 @@ export class PlayScene extends Phaser.Scene {
     this.accumulatorMs += clampedDelta;
 
     let snapshot = this.world.getSnapshot();
-    let aimWorld = this.getAimWorldPoint(snapshot.cameraX);
+    let aimWorld = this.getAimWorldPoint(snapshot.cameraX, snapshot.cameraY);
 
     while (this.accumulatorMs >= FIXED_DT_MS) {
       this.accumulatorMs -= FIXED_DT_MS;
@@ -266,6 +308,7 @@ export class PlayScene extends Phaser.Scene {
         holdRightHook: this.rightHookHeld,
         fireCannon: !this.cannonHeld && this.pendingCannonTap,
         holdCannon: this.cannonHeld,
+        holdShield: this.shieldHeld,
       };
       this.pendingLeftHook = false;
       this.pendingRightHook = false;
@@ -274,20 +317,21 @@ export class PlayScene extends Phaser.Scene {
       const events = this.world.step(inputFrame, FIXED_DT_MS);
       this.handleWorldEvents(events);
       snapshot = this.world.getSnapshot();
-      if (snapshot.phase.kind === 'propelling') {
-        this.worldRenderer.emitPropulsionExhaust(snapshot.robot, snapshot.phase.elapsedMs);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 1.8);
+      if (snapshot.phase.kind === 'propelling' && snapshot.phase.thrustRatio > 0.05) {
+        this.worldRenderer.emitPropulsionExhaust(snapshot.robot, snapshot.phase.thrustRatio);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 1.8 * snapshot.phase.thrustRatio);
       }
-      if (snapshot.phase.kind !== 'paused') {
+      if (snapshot.phase.kind !== 'paused' && snapshot.phase.kind !== 'bossIntro') {
         this.worldRenderer.updateParticles(FIXED_DT_SEC);
       }
-      aimWorld = this.getAimWorldPoint(snapshot.cameraX);
+      aimWorld = this.getAimWorldPoint(snapshot.cameraX, snapshot.cameraY);
     }
 
     this.shakeIntensity = Math.max(0, this.shakeIntensity - clampedDelta * 0.025);
-    const shakeX = this.shakeIntensity > 0.1 ? (Math.random() * 2 - 1) * this.shakeIntensity : 0;
-    const shakeY = this.shakeIntensity > 0.1 ? (Math.random() * 2 - 1) * this.shakeIntensity : 0;
-    this.cameras.main.setScroll(snapshot.cameraX + shakeX, shakeY);
+    const activeShake = this.screenShakeEnabled ? this.shakeIntensity : 0;
+    const shakeX = activeShake > 0.1 ? (Math.random() * 2 - 1) * activeShake : 0;
+    const shakeY = activeShake > 0.1 ? (Math.random() * 2 - 1) * activeShake : 0;
+    this.cameras.main.setScroll(snapshot.cameraX + shakeX, snapshot.cameraY + shakeY);
 
     this.worldRenderer.render(snapshot, aimWorld, time);
     this.updateHud(snapshot);
@@ -300,8 +344,8 @@ export class PlayScene extends Phaser.Scene {
     });
   }
 
-  private getAimWorldPoint(cameraX: number): Vec2 {
-    this.cameras.main.setScroll(cameraX, 0);
+  private getAimWorldPoint(cameraX: number, cameraY: number): Vec2 {
+    this.cameras.main.setScroll(cameraX, cameraY);
     const worldPt = this.cameras.main.getWorldPoint(this.pointerScreen.x, this.pointerScreen.y);
     return { x: worldPt.x, y: worldPt.y };
   }
@@ -329,11 +373,26 @@ export class PlayScene extends Phaser.Scene {
         this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 5.0));
       } else if (event.kind === 'robotDied') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 8.5));
-      } else if (event.kind === 'propulsionStarted') {
-        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 5.5));
+      } else if (event.kind === 'shieldBlocked') {
+        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 2.5));
+      } else if (event.kind === 'shieldBroken') {
+        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 4.8));
+      } else if (event.kind === 'bossEncountered') {
+        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 6.5));
         this.clearHeldInputs();
         this.pendingLeftHook = false;
         this.pendingRightHook = false;
+      } else if (event.kind === 'bossHit') {
+        this.shakeIntensity = Math.min(11, Math.max(this.shakeIntensity, 5.2));
+      } else if (event.kind === 'bossDestroyed') {
+        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 12));
+      } else if (event.kind === 'propulsionStarted') {
+        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 3.5));
+        this.clearHeldInputs();
+        this.pendingLeftHook = false;
+        this.pendingRightHook = false;
+      } else if (event.kind === 'propulsionIgnited') {
+        this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 9.5));
       }
     }
   }
@@ -342,6 +401,7 @@ export class PlayScene extends Phaser.Scene {
     this.leftHookHeld = false;
     this.rightHookHeld = false;
     this.cannonHeld = false;
+    this.shieldHeld = false;
     this.pendingCannonTap = false;
   }
 
@@ -354,14 +414,38 @@ export class PlayScene extends Phaser.Scene {
     this.pendingRightHook = false;
     this.clearHeldInputs();
     this.lastOverlaySignature = '';
+    if (stageIndex !== undefined) {
+      const snap = this.world.getSnapshot();
+      saveRunProgress({
+        stageIndex: snap.stageIndex,
+        score: snap.score,
+        updatedAt: Date.now(),
+      });
+    }
   }
 
   private advanceOrRetryOnConfirm(allowFireWhenActive: boolean): void {
-    const phase = this.world.getSnapshot().phase;
+    const snap = this.world.getSnapshot();
+    const phase = snap.phase;
+    if (phase.kind === 'bossIntro') {
+      this.world.confirmBossIntro();
+      this.lastOverlaySignature = '';
+      return;
+    }
     if (phase.kind === 'cleared') {
-      const snap = this.world.getSnapshot();
-      const nextStage = (snap.stageIndex + 1) % snap.stageCount;
-      this.resetStage(nextStage);
+      const isFinal = snap.stageIndex + 1 >= snap.stageCount;
+      if (isFinal) {
+        clearSaveRun();
+        this.resetStage(0);
+      } else {
+        const nextStage = snap.stageIndex + 1;
+        this.resetStage(nextStage);
+        saveRunProgress({
+          stageIndex: nextStage,
+          score: snap.score,
+          updatedAt: Date.now(),
+        });
+      }
       return;
     }
     if (phase.kind === 'dead') {
@@ -382,7 +466,7 @@ export class PlayScene extends Phaser.Scene {
       this.audio.unlock();
       this.pointerScreen = { x: pointer.x, y: pointer.y };
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (phaseKind === 'paused' || phaseKind === 'propelling') {
+      if (phaseKind === 'paused' || phaseKind === 'propelling' || phaseKind === 'bossIntro') {
         return;
       }
       if (pointer.button === 0) {
@@ -414,7 +498,12 @@ export class PlayScene extends Phaser.Scene {
 
     keyboard.on(`${kd}Q`, (event: KeyboardEvent) => {
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (event.repeat || phaseKind === 'paused' || phaseKind === 'propelling') {
+      if (
+        event.repeat ||
+        phaseKind === 'paused' ||
+        phaseKind === 'propelling' ||
+        phaseKind === 'bossIntro'
+      ) {
         return;
       }
       this.audio.unlock();
@@ -428,7 +517,12 @@ export class PlayScene extends Phaser.Scene {
 
     keyboard.on(`${kd}E`, (event: KeyboardEvent) => {
       const phaseKind = this.world.getSnapshot().phase.kind;
-      if (event.repeat || phaseKind === 'paused' || phaseKind === 'propelling') {
+      if (
+        event.repeat ||
+        phaseKind === 'paused' ||
+        phaseKind === 'propelling' ||
+        phaseKind === 'bossIntro'
+      ) {
         return;
       }
       this.audio.unlock();
@@ -449,7 +543,7 @@ export class PlayScene extends Phaser.Scene {
       if (phaseKind === 'paused' || phaseKind === 'propelling') {
         return;
       }
-      if (phaseKind === 'cleared' || phaseKind === 'dead') {
+      if (phaseKind === 'cleared' || phaseKind === 'dead' || phaseKind === 'bossIntro') {
         this.advanceOrRetryOnConfirm(false);
         return;
       }
@@ -459,6 +553,24 @@ export class PlayScene extends Phaser.Scene {
 
     keyboard.on(`${ku}SPACE`, () => {
       this.cannonHeld = false;
+    });
+
+    keyboard.on(`${kd}W`, (event: KeyboardEvent) => {
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (
+        event.repeat ||
+        phaseKind === 'paused' ||
+        phaseKind === 'propelling' ||
+        phaseKind === 'bossIntro'
+      ) {
+        return;
+      }
+      this.audio.unlock();
+      this.shieldHeld = true;
+    });
+
+    keyboard.on(`${ku}W`, () => {
+      this.shieldHeld = false;
     });
 
     const handlePauseToggle = (event: KeyboardEvent): void => {
@@ -511,7 +623,26 @@ export class PlayScene extends Phaser.Scene {
         return;
       }
       this.audio.unlock();
-      this.audio.toggleMute();
+      const muted = this.audio.toggleMute();
+      saveOptions({
+        muted,
+        screenShake: this.screenShakeEnabled,
+      });
+    });
+
+    keyboard.on(`${kd}T`, (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (
+        phaseKind === 'ready' ||
+        phaseKind === 'paused' ||
+        phaseKind === 'dead' ||
+        phaseKind === 'cleared'
+      ) {
+        this.scene.start('TitleScene');
+      }
     });
 
     keyboard.on(`${kd}ONE`, (event: KeyboardEvent) => {
@@ -545,56 +676,65 @@ export class PlayScene extends Phaser.Scene {
     const baseStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       fontFamily: FONT_FAMILY,
       fontSize: '12px',
-      color: '#e2e8f0',
+      color: '#e5dfd3',
       resolution: TEXT_RESOLUTION,
     };
 
     const stageText = this.add
-      .text(16, 17, '', {
+      .text(14, 17, '', {
         ...baseStyle,
-        fontSize: '13px',
+        fontSize: '12.5px',
         fontStyle: 'bold',
-        color: '#f8fafc',
+        color: '#e5dfd3',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
     const hpText = this.add
-      .text(550, 18, '', {
+      .text(422, 18, '', {
         ...baseStyle,
         fontStyle: 'bold',
-        color: '#4ade80',
+        color: '#68b5a6',
+      })
+      .setScrollFactor(0)
+      .setDepth(31);
+
+    const shieldText = this.add
+      .text(538, 18, '', {
+        ...baseStyle,
+        fontStyle: 'bold',
+        color: '#4cb8d8',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
     const scoreText = this.add
-      .text(620, 18, '', {
+      .text(600, 18, '', {
         ...baseStyle,
         fontStyle: 'bold',
-        color: '#fef08a',
+        color: '#d4a853',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
     const leftHookText = this.add
-      .text(735, 18, '', {
+      .text(696, 18, '', {
         ...baseStyle,
-        color: '#38bdf8',
+        color: '#4cb8d8',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
     const rightHookText = this.add
-      .text(878, 18, '', {
+      .text(856, 18, '', {
         ...baseStyle,
-        color: '#f59e0b',
+        color: '#e59532',
       })
       .setScrollFactor(0)
       .setDepth(31);
 
     const cannonText = this.add
-      .text(1022, 18, '', {
+      .text(1018, 18, '', {
         ...baseStyle,
         fontStyle: 'bold',
       })
@@ -604,22 +744,34 @@ export class PlayScene extends Phaser.Scene {
     const muteText = this.add
       .text(VIEWPORT_WIDTH - 14, 18, '', {
         ...baseStyle,
-        color: '#94a3b8',
+        color: '#aba193',
       })
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(31);
 
+    const bossHudText = this.add
+      .text(VIEWPORT_WIDTH / 2, 62, '', {
+        ...baseStyle,
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#f6cf88',
+      })
+      .setOrigin(0.5, 0)
+      .setScrollFactor(0)
+      .setDepth(31)
+      .setVisible(false);
+
     const hintText = this.add
       .text(
         VIEWPORT_WIDTH / 2,
         VIEWPORT_HEIGHT - 16,
-        'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge/Overload) | P/ESC Pause | R Restart | 1-3 Stage | M Mute | `/F2 Dev',
+        'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge) | W Shield | P/ESC Pause | R Restart | T Title | 1-3 Stage | M Mute | `/F2 Dev',
         {
           fontFamily: FONT_FAMILY,
           fontSize: '12px',
-          color: '#cbd5e1',
-          backgroundColor: '#070b14b3',
+          color: '#c9bfb0',
+          backgroundColor: '#141210cc',
           padding: { x: 10, y: 4 },
           resolution: TEXT_RESOLUTION,
         },
@@ -632,11 +784,13 @@ export class PlayScene extends Phaser.Scene {
       topBar,
       stageText,
       hpText,
+      shieldText,
       scoreText,
       leftHookText,
       rightHookText,
       cannonText,
       muteText,
+      bossHudText,
       hintText,
     };
   }
@@ -645,18 +799,18 @@ export class PlayScene extends Phaser.Scene {
     const g = this.hud.topBar;
     g.clear();
 
-    g.fillStyle(0x0b1220, 0.86);
+    g.fillStyle(0x161412, 0.92);
     g.fillRect(0, 0, VIEWPORT_WIDTH, 48);
-    g.lineStyle(1, 0x1e293b, 0.95);
+    g.lineStyle(1.5, 0x8f7244, 0.92);
     g.lineBetween(0, 48, VIEWPORT_WIDTH, 48);
 
-    g.fillStyle(0x1e293b, 1);
+    g.fillStyle(0x28241f, 1);
     g.fillRoundedRect(PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W, PROGRESS_BAR_H, 4);
 
     const maxX = Math.max(1, snapshot.stageLength);
     const camStartRatio = Phaser.Math.Clamp(snapshot.cameraX / maxX, 0, 1);
     const camWidthRatio = Phaser.Math.Clamp(snapshot.viewportWidth / maxX, 0, 1 - camStartRatio);
-    g.fillStyle(0x334155, 0.9);
+    g.fillStyle(0x453e35, 0.9);
     g.fillRoundedRect(
       PROGRESS_BAR_X + camStartRatio * PROGRESS_BAR_W,
       PROGRESS_BAR_Y + 1,
@@ -667,34 +821,94 @@ export class PlayScene extends Phaser.Scene {
 
     const finishRatio = Phaser.Math.Clamp(snapshot.finishLineX / maxX, 0, 1);
     const finishX = PROGRESS_BAR_X + finishRatio * PROGRESS_BAR_W;
-    g.fillStyle(0x22d3ee, 0.35);
+    g.fillStyle(0x68b5a6, 0.35);
     g.fillRect(finishX - 2.5, PROGRESS_BAR_Y + 1, 5, PROGRESS_BAR_H - 2);
-    g.fillStyle(0xa7f3d0, 1);
+    g.fillStyle(0xa7e3d4, 1);
     g.fillRect(finishX - 1, PROGRESS_BAR_Y + 1, 2, PROGRESS_BAR_H - 2);
 
     const robotRatio = Phaser.Math.Clamp(snapshot.robot.position.x / maxX, 0, 1);
     const robotX = PROGRESS_BAR_X + robotRatio * PROGRESS_BAR_W;
-    g.fillStyle(0xf8fafc, 1);
+    g.fillStyle(0xe5dfd3, 1);
     g.fillCircle(robotX, PROGRESS_BAR_Y + PROGRESS_BAR_H / 2, 4);
 
-    g.lineStyle(1, 0x475569, 0.9);
+    g.lineStyle(1, 0x6e5633, 0.92);
     g.strokeRoundedRect(PROGRESS_BAR_X, PROGRESS_BAR_Y, PROGRESS_BAR_W, PROGRESS_BAR_H, 4);
 
     const hpRatio =
       snapshot.robot.maxHp > 0
         ? Phaser.Math.Clamp(snapshot.robot.hp / snapshot.robot.maxHp, 0, 1)
         : 0;
-    const hpColorHex = hpRatio <= 0.3 ? 0xef4444 : hpRatio <= 0.6 ? 0xf59e0b : 0x4ade80;
-    const hpColorCss = hpRatio <= 0.3 ? '#f87171' : hpRatio <= 0.6 ? '#fbbf24' : '#4ade80';
+    const hpColorHex = hpRatio <= 0.3 ? 0xd9483b : hpRatio <= 0.6 ? 0xe59532 : 0x68b5a6;
+    const hpColorCss = hpRatio <= 0.3 ? '#f87171' : hpRatio <= 0.6 ? '#e59532' : '#99d6c8';
 
-    g.fillStyle(0x1e293b, 1);
+    g.fillStyle(0x28241f, 1);
     g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
     if (hpRatio > 0) {
       g.fillStyle(hpColorHex, 0.95);
       g.fillRoundedRect(HP_BAR_X, HP_BAR_Y, Math.max(4, HP_BAR_W * hpRatio), HP_BAR_H, 4);
     }
-    g.lineStyle(1, 0x475569, 0.9);
+    g.lineStyle(1, 0x6e5633, 0.92);
     g.strokeRoundedRect(HP_BAR_X, HP_BAR_Y, HP_BAR_W, HP_BAR_H, 4);
+
+    const shield = snapshot.robot.shield;
+    const shieldRatio = Phaser.Math.Clamp(shield.ratio, 0, 1);
+    const shieldColorHex =
+      shield.status === 'depleted' ? 0x5c554a : shield.active ? 0x7dd3fc : 0x4cb8d8;
+    const shieldColorCss =
+      shield.status === 'depleted' ? '#8f8575' : shield.active ? '#7dd3fc' : '#4cb8d8';
+
+    g.fillStyle(0x28241f, 1);
+    g.fillRoundedRect(SHIELD_BAR_X, SHIELD_BAR_Y, SHIELD_BAR_W, SHIELD_BAR_H, 4);
+    if (shieldRatio > 0) {
+      g.fillStyle(shieldColorHex, 0.95);
+      g.fillRoundedRect(
+        SHIELD_BAR_X,
+        SHIELD_BAR_Y,
+        Math.max(4, SHIELD_BAR_W * shieldRatio),
+        SHIELD_BAR_H,
+        4,
+      );
+    }
+    g.lineStyle(1, shield.active ? 0x7dd3fc : 0x6e5633, 0.95);
+    g.strokeRoundedRect(SHIELD_BAR_X, SHIELD_BAR_Y, SHIELD_BAR_W, SHIELD_BAR_H, 4);
+
+    // Boss HP bar at top-center during bossFight
+    if (snapshot.boss !== null && snapshot.phase.kind === 'bossFight') {
+      const boss = snapshot.boss;
+      const bossRatio = boss.maxHp > 0 ? Phaser.Math.Clamp(boss.hp / boss.maxHp, 0, 1) : 0;
+      const bossPct = Math.ceil(bossRatio * 100);
+      const panelW = 390;
+      const panelH = 38;
+      const panelX = (VIEWPORT_WIDTH - panelW) / 2;
+      const panelY = 56;
+      const barW = panelW - 24;
+      const barH = 10;
+      const barX = panelX + 12;
+      const barY = panelY + 22;
+
+      g.fillStyle(0x161412, 0.92);
+      g.fillRoundedRect(panelX, panelY, panelW, panelH, 6);
+      g.lineStyle(1.6, boss.phaseNumber === 2 ? 0xd9483b : 0x8f7244, 0.95);
+      g.strokeRoundedRect(panelX, panelY, panelW, panelH, 6);
+
+      g.fillStyle(0x28241f, 1);
+      g.fillRoundedRect(barX, barY, barW, barH, 3);
+      if (bossRatio > 0) {
+        g.fillStyle(boss.phaseNumber === 2 ? 0xd9483b : 0xe59532, 0.95);
+        g.fillRoundedRect(barX, barY, Math.max(4, barW * bossRatio), barH, 3);
+      }
+      g.lineStyle(1, 0x6e5633, 0.9);
+      g.strokeRoundedRect(barX, barY, barW, barH, 3);
+
+      this.hud.bossHudText.setVisible(true);
+      syncText(
+        this.hud.bossHudText,
+        `${boss.designation} "${boss.callsign}" · HULL ${bossPct}%`,
+        boss.phaseNumber === 2 ? '#fca5a5' : '#f6cf88',
+      );
+    } else {
+      this.hud.bossHudText.setVisible(false);
+    }
 
     syncText(
       this.hud.stageText,
@@ -702,20 +916,21 @@ export class PlayScene extends Phaser.Scene {
     );
 
     syncText(this.hud.hpText, `HP ${Math.ceil(snapshot.robot.hp)}`, hpColorCss);
+    syncText(this.hud.shieldText, 'SHD [W]', shieldColorCss);
     syncText(this.hud.scoreText, `SCORE ${snapshot.score}`);
 
     const leftStatus = formatHookStatus(snapshot.robot.hooks.left);
     syncText(
       this.hud.leftHookText,
       `L [Q/LMB] ${leftStatus.label}`,
-      snapshot.robot.hooks.left.kind === 'stowed' ? '#38bdf8' : leftStatus.color,
+      snapshot.robot.hooks.left.kind === 'stowed' ? '#4cb8d8' : leftStatus.color,
     );
 
     const rightStatus = formatHookStatus(snapshot.robot.hooks.right);
     syncText(
       this.hud.rightHookText,
       `R [E/RMB] ${rightStatus.label}`,
-      snapshot.robot.hooks.right.kind === 'stowed' ? '#f59e0b' : rightStatus.color,
+      snapshot.robot.hooks.right.kind === 'stowed' ? '#e59532' : rightStatus.color,
     );
 
     const cannonStatus = formatCannonStatus(snapshot.robot);
@@ -724,11 +939,15 @@ export class PlayScene extends Phaser.Scene {
     syncText(
       this.hud.muteText,
       this.audio.isMuted() ? 'SFX OFF [M]' : 'SFX ON [M]',
-      this.audio.isMuted() ? '#f87171' : '#94a3b8',
+      this.audio.isMuted() ? '#f87171' : '#aba193',
     );
 
     this.hud.hintText.setAlpha(
-      snapshot.phase.kind === 'playing' || snapshot.phase.kind === 'propelling' ? 0.35 : 0.88,
+      snapshot.phase.kind === 'playing' ||
+        snapshot.phase.kind === 'propelling' ||
+        snapshot.phase.kind === 'bossFight'
+        ? 0.35
+        : 0.88,
     );
   }
 
@@ -739,7 +958,7 @@ export class PlayScene extends Phaser.Scene {
         fontFamily: FONT_FAMILY,
         fontSize: '32px',
         fontStyle: 'bold',
-        color: '#f8fafc',
+        color: '#e5dfd3',
         align: 'center',
         resolution: TEXT_RESOLUTION,
       })
@@ -749,9 +968,10 @@ export class PlayScene extends Phaser.Scene {
       .text(0, 2, '', {
         fontFamily: FONT_FAMILY,
         fontSize: '15px',
-        color: '#cbd5e1',
+        color: '#c9bfb0',
         align: 'center',
         lineSpacing: 6,
+        wordWrap: { width: 700 },
         resolution: TEXT_RESOLUTION,
       })
       .setOrigin(0.5);
@@ -761,7 +981,7 @@ export class PlayScene extends Phaser.Scene {
         fontFamily: FONT_FAMILY,
         fontSize: '14px',
         fontStyle: 'bold',
-        color: '#38bdf8',
+        color: '#c2a162',
         align: 'center',
         resolution: TEXT_RESOLUTION,
       })
@@ -789,41 +1009,56 @@ export class PlayScene extends Phaser.Scene {
     }
     this.lastOverlaySignature = signature;
 
-    if (phase.kind === 'playing' || phase.kind === 'propelling') {
+    if (
+      phase.kind === 'playing' ||
+      phase.kind === 'propelling' ||
+      phase.kind === 'bossFight'
+    ) {
       this.overlay.container.setVisible(false);
       return;
     }
 
     this.overlay.container.setVisible(true);
 
-    let borderColor = 0x38bdf8;
-    let titleColor = '#f8fafc';
-    let promptColor = '#38bdf8';
+    let borderColor = 0x8f7244;
+    let titleColor = '#e5dfd3';
+    let promptColor = '#c2a162';
 
     switch (phase.kind) {
       case 'ready': {
-        this.overlay.title.setText('THE PENDULUM');
+        this.overlay.title.setText('RIG-09 "PENDULUM"');
         this.overlay.body.setText(
           `Stage ${snapshot.stageIndex + 1}/${snapshot.stageCount} · ${snapshot.stageName}\n` +
-            'Q/LMB & E/RMB toggle hooks (hold to reel)\n' +
+            'Q/LMB & E/RMB toggle hooks (hold to reel) · W Shield\n' +
             'SPACE fires cannon (hold to charge · dual-hook overload)',
         );
-        this.overlay.prompt.setText('Fire cannon or launch either hook to begin');
+        this.overlay.prompt.setText('Fire cannon or launch either hook to begin · [T] Title');
         break;
       }
       case 'paused': {
-        borderColor = 0x94a3b8;
-        titleColor = '#f8fafc';
-        promptColor = '#38bdf8';
+        borderColor = 0x8f7244;
+        titleColor = '#e5dfd3';
+        promptColor = '#c2a162';
         this.overlay.title.setText('PAUSED');
         this.overlay.body.setText('Simulation paused');
-        this.overlay.prompt.setText('Press P or ESC to Resume · R Restart');
+        this.overlay.prompt.setText('Press P or ESC to Resume · R Restart · [T] Title');
+        break;
+      }
+      case 'bossIntro': {
+        borderColor = 0xd4943a;
+        titleColor = '#f6cf88';
+        promptColor = '#e59532';
+        this.overlay.title.setText(`${phase.designation} "${phase.callsign}"`);
+        this.overlay.body.setText(
+          `${phase.title.toUpperCase()}\n\n${phase.storyLines.join('\n')}`,
+        );
+        this.overlay.prompt.setText('PRESS SPACE OR ENTER TO ENGAGE');
         break;
       }
       case 'dead': {
-        borderColor = 0xef4444;
+        borderColor = 0xd9483b;
         titleColor = '#fca5a5';
-        promptColor = '#fbbf24';
+        promptColor = '#e59532';
         if (phase.reason.kind === 'hullDestroyed') {
           this.overlay.title.setText('HULL DESTROYED');
           this.overlay.body.setText(
@@ -835,22 +1070,27 @@ export class PlayScene extends Phaser.Scene {
             `${formatBoundaryReason(phase.reason.boundary)}\nTime: ${formatElapsedTime(snapshot.elapsedMs)} · Score: ${snapshot.score}`,
           );
         }
-        this.overlay.prompt.setText('Press R or SPACE to Retry');
+        this.overlay.prompt.setText('Press R or SPACE to Retry · [T] Title');
         break;
       }
       case 'cleared': {
-        borderColor = 0x22d3ee;
-        titleColor = '#a7f3d0';
-        promptColor = '#22d3ee';
+        borderColor = 0x68b5a6;
+        titleColor = '#a7e3d4';
+        promptColor = '#68b5a6';
         const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
+        const b = snapshot.scoreBreakdown;
+        const totalAsteroids = b.breakablesDestroyed + b.heavyBreakablesDestroyed;
         this.overlay.title.setText(isFinal ? 'ALL STAGES CLEARED' : 'STAGE CLEARED');
         this.overlay.body.setText(
-          `${snapshot.stageName} complete in ${formatElapsedTime(snapshot.elapsedMs)}\nScore: ${snapshot.score}`,
+          `${snapshot.stageName} complete in ${formatElapsedTime(b.elapsedMs)} · Time Bonus +${b.timeBonus}\n` +
+            `Asteroids Destroyed: ${totalAsteroids} (+${b.asteroidPoints}) · Enemies: ${b.enemiesDestroyed} (+${b.enemyPoints})\n` +
+            `Overload Kills: ${b.overloadKills} (+${b.overloadBonusPoints})\n` +
+            `FINAL SCORE: ${b.totalScore}`,
         );
         this.overlay.prompt.setText(
           isFinal
-            ? 'Press SPACE or ENTER to Loop to Stage 1'
-            : 'Press SPACE or ENTER for Next Stage',
+            ? 'Press SPACE or ENTER to Loop to Stage 1 · [T] Title'
+            : 'Press SPACE or ENTER for Next Stage · [T] Title',
         );
         break;
       }
@@ -863,13 +1103,19 @@ export class PlayScene extends Phaser.Scene {
     this.overlay.title.setColor(titleColor);
     this.overlay.prompt.setColor(promptColor);
 
-    const cardW = 740;
-    const cardH = 224;
+    const isCleared = phase.kind === 'cleared';
+    const isBossIntro = phase.kind === 'bossIntro';
+    const cardW = isBossIntro ? 780 : 740;
+    const cardH = isBossIntro ? 300 : isCleared ? 268 : 224;
+    this.overlay.title.setY(isBossIntro ? -108 : isCleared ? -90 : -66);
+    this.overlay.body.setY(isBossIntro ? 2 : isCleared ? 4 : 2);
+    this.overlay.prompt.setY(isBossIntro ? 116 : isCleared ? 102 : 72);
+
     const panel = this.overlay.panel;
     panel.clear();
-    panel.fillStyle(0x09101f, 0.9);
-    panel.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 12);
-    panel.lineStyle(2, borderColor, 0.88);
-    panel.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 12);
+    panel.fillStyle(0x161412, 0.94);
+    panel.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 10);
+    panel.lineStyle(2, borderColor, 0.92);
+    panel.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 10);
   }
 }
