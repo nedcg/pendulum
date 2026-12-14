@@ -3,16 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_GAME_OPTIONS,
   loadOptions,
+  loadSavedLocale,
   saveOptions,
 } from '../src/game/storage';
 import {
   DEFAULT_EN_MESSAGES,
   DEFAULT_EN_STORY_CONTENT,
+  DEFAULT_LOCALES,
   type TranslationKey,
 } from '../src/i18n/defaultEn';
 import {
   I18nService,
   interpolate,
+  matchBrowserLocale,
   resolveBaseUrl,
   resolveInitialLocale,
 } from '../src/i18n/i18n';
@@ -53,15 +56,19 @@ function createMockFetch(files: Readonly<Record<string, string>>): typeof fetch 
 }
 
 describe('external locale catalogs on disk', () => {
-  it('ships a valid manifest.json with en as default', () => {
+  it('ships a valid manifest.json with en, es, es-ve, and pt-br', () => {
     const manifest = JSON.parse(readPublicFile('locales/manifest.json')) as {
       defaultLocale: string;
       locales: { code: string; label: string }[];
     };
     expect(manifest.defaultLocale).toBe('en');
     expect(Array.isArray(manifest.locales)).toBe(true);
-    expect(manifest.locales.some((l) => l.code === 'en' && l.label === 'ENGLISH')).toBe(true);
-    expect(manifest.locales.some((l) => l.code === 'es' && l.label === 'ESPAÑOL')).toBe(true);
+    expect(manifest.locales).toEqual([
+      { code: 'en', label: 'ENGLISH' },
+      { code: 'es', label: 'ESPAÑOL' },
+      { code: 'es-ve', label: 'ESPAÑOL (VE)' },
+      { code: 'pt-br', label: 'PORTUGUÊS (BR)' },
+    ]);
   });
 
   it('keeps public/locales/en.json in 100% key and value parity with DEFAULT_EN_MESSAGES', () => {
@@ -75,26 +82,31 @@ describe('external locale catalogs on disk', () => {
     }
   });
 
-  it('keeps public/locales/es.json in 100% key and placeholder parity with en.json', () => {
+  it('keeps es.json, es-ve.json, and pt-br.json in 100% key and placeholder parity with en.json', () => {
     const enJson = JSON.parse(readPublicFile('locales/en.json')) as Record<string, string>;
-    const esJson = JSON.parse(readPublicFile('locales/es.json')) as Record<string, string>;
-
     const enKeys = Object.keys(enJson).sort();
-    const esKeys = Object.keys(esJson).sort();
-    expect(esKeys).toEqual(enKeys);
 
-    for (const key of enKeys) {
-      const enVal = enJson[key];
-      const esVal = esJson[key];
-      expect(typeof esVal).toBe('string');
-      expect((esVal ?? '').trim().length).toBeGreaterThan(0);
-      expect(extractPlaceholders(esVal ?? '')).toEqual(extractPlaceholders(enVal ?? ''));
+    for (const localeCode of ['es', 'es-ve', 'pt-br'] as const) {
+      const localeJson = JSON.parse(readPublicFile(`locales/${localeCode}.json`)) as Record<
+        string,
+        string
+      >;
+      const localeKeys = Object.keys(localeJson).sort();
+      expect(localeKeys).toEqual(enKeys);
+
+      for (const key of enKeys) {
+        const enVal = enJson[key];
+        const localeVal = localeJson[key];
+        expect(typeof localeVal).toBe('string');
+        expect((localeVal ?? '').trim().length).toBeGreaterThan(0);
+        expect(extractPlaceholders(localeVal ?? '')).toEqual(extractPlaceholders(enVal ?? ''));
+      }
     }
   });
 });
 
 describe('external markdown content files on disk', () => {
-  it('parses all 6 narrative markdown files cleanly', () => {
+  it('parses all 12 narrative markdown files cleanly', () => {
     const historyEn = parseHistoryDossierMarkdown(
       readPublicFile('content/history.en.md'),
       DEFAULT_EN_STORY_CONTENT.history,
@@ -113,6 +125,24 @@ describe('external markdown content files on disk', () => {
     expect(historyEs.sections).toHaveLength(3);
     expect(historyEs.sections[0]?.heading).toBe('01 // PUESTA EN SERVICIO');
 
+    const historyEsVe = parseHistoryDossierMarkdown(
+      readPublicFile('content/history.es-ve.md'),
+      DEFAULT_EN_STORY_CONTENT.history,
+    );
+    expect(historyEsVe.title).toContain('EXPEDIENTE DEL ARCHIVO CÍVICO');
+    expect(historyEsVe.subtitle).toContain('BATISCAFO');
+    expect(historyEsVe.sections).toHaveLength(3);
+    expect(historyEsVe.sections[0]?.heading).toBe('01 // PUESTA EN SERVICIO');
+
+    const historyPtBr = parseHistoryDossierMarkdown(
+      readPublicFile('content/history.pt-br.md'),
+      DEFAULT_EN_STORY_CONTENT.history,
+    );
+    expect(historyPtBr.title).toContain('DOSSIÊ DO ARQUIVO CÍVICO');
+    expect(historyPtBr.subtitle).toContain('BATISCAFO');
+    expect(historyPtBr.sections).toHaveLength(3);
+    expect(historyPtBr.sections[0]?.heading).toBe('01 // COMISSIONAMENTO');
+
     const bossEn = parseBossStoryMarkdown(
       readPublicFile('content/boss-rig04.en.md'),
       DEFAULT_EN_STORY_CONTENT.bossRig04,
@@ -128,6 +158,20 @@ describe('external markdown content files on disk', () => {
     expect(bossEs.title).toBe('GUARDIÁN DEL ÓCULO EXTERIOR');
     expect(bossEs.lines).toHaveLength(4);
 
+    const bossEsVe = parseBossStoryMarkdown(
+      readPublicFile('content/boss-rig04.es-ve.md'),
+      DEFAULT_EN_STORY_CONTENT.bossRig04,
+    );
+    expect(bossEsVe.title).toBe('GUARDIÁN DEL ÓCULO EXTERIOR');
+    expect(bossEsVe.lines).toHaveLength(4);
+
+    const bossPtBr = parseBossStoryMarkdown(
+      readPublicFile('content/boss-rig04.pt-br.md'),
+      DEFAULT_EN_STORY_CONTENT.bossRig04,
+    );
+    expect(bossPtBr.title).toBe('GUARDIÃO DO ÓCULO EXTERNO');
+    expect(bossPtBr.lines).toHaveLength(4);
+
     const epilogueEn = parseEpilogueMarkdown(
       readPublicFile('content/epilogue.en.md'),
       DEFAULT_EN_STORY_CONTENT.epilogue,
@@ -141,6 +185,20 @@ describe('external markdown content files on disk', () => {
     );
     expect(epilogueEs.title).toBe('ÓCULO EXTERIOR FRANQUEADO');
     expect(epilogueEs.lines).toHaveLength(3);
+
+    const epilogueEsVe = parseEpilogueMarkdown(
+      readPublicFile('content/epilogue.es-ve.md'),
+      DEFAULT_EN_STORY_CONTENT.epilogue,
+    );
+    expect(epilogueEsVe.title).toBe('ÓCULO EXTERIOR FRANQUEADO');
+    expect(epilogueEsVe.lines).toHaveLength(3);
+
+    const epiloguePtBr = parseEpilogueMarkdown(
+      readPublicFile('content/epilogue.pt-br.md'),
+      DEFAULT_EN_STORY_CONTENT.epilogue,
+    );
+    expect(epiloguePtBr.title).toBe('ÓCULO EXTERNO ROMPIDO');
+    expect(epiloguePtBr.lines).toHaveLength(3);
   });
 
   it('falls back cleanly on empty or malformed markdown', () => {
@@ -195,12 +253,42 @@ describe('i18n helpers and URL query resolution', () => {
     expect(resolveBaseUrl('?contentBase=//evil.example.com/pack')).toBe('.');
   });
 
-  it('resolves ?lang= over saved locale and ignores invalid values', () => {
+  it('matches browser language preferences against available locales', () => {
+    expect(matchBrowserLocale(['pt-BR', 'en-US'], DEFAULT_LOCALES)).toBe('pt-br');
+    expect(matchBrowserLocale(['pt-PT', 'en-US'], DEFAULT_LOCALES)).toBe('pt-br');
+    expect(matchBrowserLocale(['pt'], DEFAULT_LOCALES)).toBe('pt-br');
+    expect(matchBrowserLocale(['es-VE', 'es'], DEFAULT_LOCALES)).toBe('es-ve');
+    expect(matchBrowserLocale(['es-MX', 'en-US'], DEFAULT_LOCALES)).toBe('es');
+    expect(matchBrowserLocale(['fr-FR', 'de-DE'], DEFAULT_LOCALES)).toBe('en');
+    expect(matchBrowserLocale(['fr-FR', 'es-VE'], DEFAULT_LOCALES)).toBe('es-ve');
+    expect(matchBrowserLocale([], DEFAULT_LOCALES)).toBe('en');
+  });
+
+  it('resolves ?lang= over saved locale, saved over browser, and ignores invalid values', () => {
     expect(resolveInitialLocale('es', '')).toBe('es');
     expect(resolveInitialLocale('en', '?lang=es')).toBe('es');
     expect(resolveInitialLocale('es', '?lang=fr-CA')).toBe('fr-ca');
     expect(resolveInitialLocale('es', '?lang=../../bad')).toBe('es');
     expect(resolveInitialLocale('invalid!', '')).toBe('en');
+
+    expect(
+      resolveInitialLocale(null, { search: '', browserLanguages: ['pt-BR'] }),
+    ).toBe('pt-br');
+    expect(
+      resolveInitialLocale(null, { search: '', browserLanguages: ['es-VE'] }),
+    ).toBe('es-ve');
+    expect(
+      resolveInitialLocale(null, { search: '', browserLanguages: ['es-MX'] }),
+    ).toBe('es');
+    expect(
+      resolveInitialLocale(null, { search: '', browserLanguages: ['fr-FR'] }),
+    ).toBe('en');
+    expect(
+      resolveInitialLocale('es-ve', { search: '', browserLanguages: ['pt-BR'] }),
+    ).toBe('es-ve');
+    expect(
+      resolveInitialLocale('es-ve', { search: '?lang=pt-br', browserLanguages: ['en-US'] }),
+    ).toBe('pt-br');
   });
 });
 
@@ -294,6 +382,28 @@ describe('I18nService runtime loading and fallbacks', () => {
     expect(service.getStoryContent().epilogue.title).toBe('OUTER OCULUS BREACHED');
   });
 
+  it('autodetects browser language during init when no saved locale exists', async () => {
+    const fetchImpl = createMockFetch({
+      './locales/manifest.json': readPublicFile('locales/manifest.json'),
+      './locales/en.json': enJsonText,
+      './locales/pt-br.json': readPublicFile('locales/pt-br.json'),
+      './content/history.en.md': historyEnMd,
+      './content/history.pt-br.md': readPublicFile('content/history.pt-br.md'),
+      './content/boss-rig04.en.md': bossEnMd,
+      './content/boss-rig04.pt-br.md': readPublicFile('content/boss-rig04.pt-br.md'),
+      './content/epilogue.en.md': epilogueEnMd,
+      './content/epilogue.pt-br.md': readPublicFile('content/epilogue.pt-br.md'),
+    });
+
+    const service = new I18nService();
+    await service.init(null, { fetchImpl, search: '', browserLanguages: ['pt-BR'] });
+
+    expect(service.getLocale()).toBe('pt-br');
+    expect(service.getLocaleLabel()).toBe('PORTUGUÊS (BR)');
+    expect(service.t('title.menuNewGame')).toBe('NOVO JOGO');
+    expect(service.getStoryContent().bossRig04.title).toBe('GUARDIÃO DO ÓCULO EXTERNO');
+  });
+
   it('falls back to built-in English defaults when offline or fetch rejects', async () => {
     const failingFetch = (async () => {
       throw new Error('Network unavailable');
@@ -328,8 +438,12 @@ describe('storage GameOptions locale and touchControls persistence', () => {
     });
 
     try {
+      // Unset storage returns null for saved locale
+      expect(loadSavedLocale()).toBeNull();
+
       // Legacy saved payload missing locale & touchControls
       store.set('pendulum:options:v1', JSON.stringify({ muted: true, screenShake: false }));
+      expect(loadSavedLocale()).toBeNull();
       expect(loadOptions()).toEqual({
         muted: true,
         screenShake: false,
@@ -337,26 +451,32 @@ describe('storage GameOptions locale and touchControls persistence', () => {
         touchControls: 'auto',
       });
 
+      // Saving non-locale options does not lock in a saved locale
+      saveOptions({ muted: false });
+      expect(loadSavedLocale()).toBeNull();
+
       // Full round-trip with new fields
       saveOptions({
         muted: false,
         screenShake: true,
-        locale: 'es',
+        locale: 'es-ve',
         touchControls: 'on',
       });
+      expect(loadSavedLocale()).toBe('es-ve');
       expect(loadOptions()).toEqual({
         muted: false,
         screenShake: true,
-        locale: 'es',
+        locale: 'es-ve',
         touchControls: 'on',
       });
 
       // Partial save preserves existing locale and touchControls
       saveOptions({ muted: true });
+      expect(loadSavedLocale()).toBe('es-ve');
       expect(loadOptions()).toEqual({
         muted: true,
         screenShake: true,
-        locale: 'es',
+        locale: 'es-ve',
         touchControls: 'on',
       });
 
@@ -370,6 +490,7 @@ describe('storage GameOptions locale and touchControls persistence', () => {
           touchControls: 'gamepad',
         }),
       );
+      expect(loadSavedLocale()).toBeNull();
       expect(loadOptions()).toEqual(DEFAULT_GAME_OPTIONS);
     } finally {
       if (prevDescriptor) {

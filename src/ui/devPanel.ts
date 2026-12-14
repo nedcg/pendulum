@@ -14,6 +14,7 @@ import {
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
 } from '../game/config';
+import { saveOptions } from '../game/storage';
 import type { DevParams } from '../game/types';
 import type { TranslationKey } from '../i18n/defaultEn';
 import { i18n } from '../i18n/i18n';
@@ -100,6 +101,7 @@ export class DevPanel {
   private readonly root: HTMLDivElement | null;
   private readonly toggleButton: HTMLButtonElement | null;
   private readonly panelBody: HTMLDivElement | null;
+  private readonly languageSelect: HTMLSelectElement | null;
   private readonly densityInput: HTMLInputElement | null;
   private readonly densityReadout: HTMLSpanElement | null;
   private readonly enemyInput: HTMLInputElement | null;
@@ -131,6 +133,7 @@ export class DevPanel {
       this.root = null;
       this.toggleButton = null;
       this.panelBody = null;
+      this.languageSelect = null;
       this.densityInput = null;
       this.densityReadout = null;
       this.enemyInput = null;
@@ -182,6 +185,31 @@ export class DevPanel {
     const title = document.createElement('div');
     title.className = 'dev-panel-title';
     title.textContent = i18n.t('dev.title');
+
+    const languageRow = document.createElement('div');
+    languageRow.className = 'dev-panel-row';
+
+    const languageHeader = document.createElement('div');
+    languageHeader.className = 'dev-panel-row-header';
+
+    const languageLabel = document.createElement('label');
+    languageLabel.className = 'dev-panel-label';
+    languageLabel.htmlFor = 'dev-language';
+    languageLabel.textContent = i18n.t('dev.language');
+
+    languageHeader.append(languageLabel);
+
+    const languageSelect = document.createElement('select');
+    languageSelect.id = 'dev-language';
+    languageSelect.className = 'dev-panel-select';
+    languageSelect.addEventListener('change', () => {
+      const nextLocale = languageSelect.value;
+      saveOptions({ locale: nextLocale });
+      void i18n.setLocale(nextLocale);
+      languageSelect.blur();
+    });
+
+    languageRow.append(languageHeader, languageSelect);
 
     const densityRow = createSliderRow({
       id: 'dev-asteroid-density',
@@ -279,6 +307,7 @@ export class DevPanel {
 
     panelBody.append(
       title,
+      languageRow,
       densityRow.row,
       enemyRow.row,
       hookChainLengthRow.row,
@@ -294,6 +323,7 @@ export class DevPanel {
     this.root = root;
     this.toggleButton = toggleButton;
     this.panelBody = panelBody;
+    this.languageSelect = languageSelect;
     this.densityInput = densityRow.input;
     this.densityReadout = densityRow.readout;
     this.enemyInput = enemyRow.input;
@@ -311,6 +341,7 @@ export class DevPanel {
     this.localizedElements = [
       { element: toggleButton, key: 'dev.toggle' },
       { element: title, key: 'dev.title' },
+      { element: languageLabel, key: 'dev.language' },
       { element: densityRow.labelEl, key: 'dev.asteroidDensity' },
       { element: enemyRow.labelEl, key: 'dev.enemyCount' },
       { element: hookChainLengthRow.labelEl, key: 'dev.hookChainLength' },
@@ -320,15 +351,39 @@ export class DevPanel {
       { element: scrollRow.labelEl, key: 'dev.scrollSpeedScale' },
       { element: resetButton, key: 'dev.resetDefaults' },
     ];
+    this.syncLanguageSelect();
     this.unsubscribeI18n = i18n.onChange(() => {
       this.refreshLabels();
     });
+  }
+
+  private syncLanguageSelect(): void {
+    if (!this.languageSelect) {
+      return;
+    }
+    const locales = i18n.getAvailableLocales();
+    const activeLocale = i18n.getLocale();
+    this.languageSelect.textContent = '';
+    for (const entry of locales) {
+      const option = document.createElement('option');
+      option.value = entry.code;
+      option.textContent = entry.label;
+      this.languageSelect.append(option);
+    }
+    if (!locales.some((entry) => entry.code === activeLocale)) {
+      const fallbackOption = document.createElement('option');
+      fallbackOption.value = activeLocale;
+      fallbackOption.textContent = i18n.getLocaleLabel(activeLocale);
+      this.languageSelect.append(fallbackOption);
+    }
+    this.languageSelect.value = activeLocale;
   }
 
   refreshLabels(): void {
     for (const item of this.localizedElements) {
       item.element.textContent = i18n.t(item.key);
     }
+    this.syncLanguageSelect();
   }
 
   toggle(): void {

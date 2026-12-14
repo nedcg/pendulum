@@ -110,6 +110,7 @@ export const DEFAULT_EN_MESSAGES = {
 
   'dev.toggle': 'DEV',
   'dev.title': 'DEV PARAMETERS',
+  'dev.language': 'Language',
   'dev.asteroidDensity': 'Asteroid Density',
   'dev.enemyCount': 'Enemy Count',
   'dev.hookChainLength': 'Hook Chain Length',
@@ -140,6 +141,8 @@ export type TranslationKey = keyof typeof DEFAULT_EN_MESSAGES;
 export const DEFAULT_LOCALES: readonly LocaleEntry[] = [
   { code: 'en', label: 'ENGLISH' },
   { code: 'es', label: 'ESPAÑOL' },
+  { code: 'es-ve', label: 'ESPAÑOL (VE)' },
+  { code: 'pt-br', label: 'PORTUGUÊS (BR)' },
 ];
 
 export const DEFAULT_EN_STORY_CONTENT: StoryContentBundle = {

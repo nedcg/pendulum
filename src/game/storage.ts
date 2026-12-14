@@ -1,6 +1,7 @@
 import {
   DEFAULT_LOCALE,
   DEFAULT_TOUCH_CONTROLS_MODE,
+  isValidLocaleCode,
   parseTouchControlsMode,
   sanitizeLocaleCode,
   type TouchControlsMode,
@@ -145,6 +146,26 @@ export function clearSaveRun(): void {
   }
 }
 
+export function loadSavedLocale(): string | null {
+  const storage = getStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(GAME_OPTIONS_KEY);
+    if (raw === null) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainRecord(parsed) || !isValidLocaleCode(parsed.locale)) {
+      return null;
+    }
+    return sanitizeLocaleCode(parsed.locale);
+  } catch {
+    return null;
+  }
+}
+
 export function loadOptions(): GameOptions {
   const storage = getStorage();
   if (!storage) {
@@ -168,11 +189,14 @@ export function saveOptions(options: Partial<GameOptions>): void {
     return;
   }
   const current = loadOptions();
-  const next: GameOptions = {
+  const existingLocale = loadSavedLocale();
+  const nextLocale =
+    options.locale !== undefined ? sanitizeLocaleCode(options.locale) : existingLocale;
+  const next: Omit<GameOptions, 'locale'> & { readonly locale?: string } = {
     muted: typeof options.muted === 'boolean' ? options.muted : current.muted,
     screenShake:
       typeof options.screenShake === 'boolean' ? options.screenShake : current.screenShake,
-    locale: options.locale !== undefined ? sanitizeLocaleCode(options.locale) : current.locale,
+    ...(nextLocale !== null ? { locale: nextLocale } : {}),
     touchControls:
       options.touchControls !== undefined
         ? parseTouchControlsMode(options.touchControls)

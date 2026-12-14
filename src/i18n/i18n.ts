@@ -24,6 +24,16 @@ export interface LoadOptions {
   readonly search?: string;
 }
 
+export interface ResolveInitialLocaleOptions {
+  readonly search?: string;
+  readonly browserLanguages?: readonly string[];
+  readonly availableLocales?: readonly LocaleEntry[];
+}
+
+export interface InitOptions extends LoadOptions {
+  readonly browserLanguages?: readonly string[];
+}
+
 type MessageCatalog = Record<TranslationKey, string>;
 
 const PLACEHOLDER_PATTERN = /\{([a-zA-Z0-9_]+)\}/g;
@@ -93,8 +103,64 @@ export function resolveBaseUrl(search?: string): string {
   return sanitizeBaseUrl(params.get('contentBase'));
 }
 
-export function resolveInitialLocale(savedLocale: string, search?: string): string {
-  const rawSearch = getLocationSearch(search);
+function readNavigatorLanguages(): readonly string[] {
+  if (typeof globalThis === 'undefined' || !('navigator' in globalThis)) {
+    return [];
+  }
+  const nav = globalThis.navigator;
+  if (!nav) {
+    return [];
+  }
+  if (Array.isArray(nav.languages) && nav.languages.length > 0) {
+    return nav.languages.filter((lang): lang is string => typeof lang === 'string');
+  }
+  if (typeof nav.language === 'string' && nav.language.length > 0) {
+    return [nav.language];
+  }
+  return [];
+}
+
+export function matchBrowserLocale(
+  browserLanguages: readonly string[],
+  availableLocales: readonly LocaleEntry[],
+): string {
+  const availableCodes = availableLocales.map((entry) => sanitizeLocaleCode(entry.code));
+
+  for (const rawCandidate of browserLanguages) {
+    const normalized = rawCandidate.trim().replace(/_/g, '-');
+    if (!isValidLocaleCode(normalized)) {
+      continue;
+    }
+    const lower = normalized.toLowerCase();
+
+    if (availableCodes.includes(lower)) {
+      return lower;
+    }
+
+    const base = lower.split('-')[0];
+    if (base) {
+      if (availableCodes.includes(base)) {
+        return base;
+      }
+
+      const regionalMatch = availableCodes.find((code) => code.startsWith(`${base}-`));
+      if (regionalMatch !== undefined) {
+        return regionalMatch;
+      }
+    }
+  }
+
+  return DEFAULT_LOCALE;
+}
+
+export function resolveInitialLocale(
+  savedLocale: string | null,
+  options?: string | ResolveInitialLocaleOptions,
+): string {
+  const resolvedOptions: ResolveInitialLocaleOptions =
+    typeof options === 'string' ? { search: options } : (options ?? {});
+
+  const rawSearch = getLocationSearch(resolvedOptions.search);
   if (rawSearch.length > 0) {
     const params = new URLSearchParams(rawSearch);
     const queryLang = params.get('lang');
@@ -102,7 +168,14 @@ export function resolveInitialLocale(savedLocale: string, search?: string): stri
       return sanitizeLocaleCode(queryLang);
     }
   }
-  return sanitizeLocaleCode(savedLocale);
+
+  if (savedLocale !== null) {
+    return sanitizeLocaleCode(savedLocale);
+  }
+
+  const browserLanguages = resolvedOptions.browserLanguages ?? readNavigatorLanguages();
+  const availableLocales = resolvedOptions.availableLocales ?? DEFAULT_LOCALES;
+  return matchBrowserLocale(browserLanguages, availableLocales);
 }
 
 function parseManifestLocales(raw: unknown): readonly LocaleEntry[] | null {
@@ -243,7 +316,7 @@ export class I18nService {
     };
   }
 
-  async init(initialLocale: string, options?: LoadOptions): Promise<void> {
+  async init(savedLocale: string | null, options?: InitOptions): Promise<void> {
     this.baseUrl =
       options?.baseUrl !== undefined
         ? sanitizeBaseUrl(options.baseUrl)
@@ -257,7 +330,13 @@ export class I18nService {
       this.availableLocales = parsedLocales;
     }
 
-    const resolvedLocale = resolveInitialLocale(initialLocale, options?.search);
+    const resolvedLocale = resolveInitialLocale(savedLocale, {
+      ...(options?.search !== undefined ? { search: options.search } : {}),
+      ...(options?.browserLanguages !== undefined
+        ? { browserLanguages: options.browserLanguages }
+        : {}),
+      availableLocales: this.availableLocales,
+    });
     await this.setLocale(resolvedLocale, {
       baseUrl: this.baseUrl,
       ...(this.fetchImpl !== undefined ? { fetchImpl: this.fetchImpl } : {}),

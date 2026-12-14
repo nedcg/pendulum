@@ -2,6 +2,8 @@
   "defaultLocale": "en",
   "locales": [
     { "code": "en", "label": "ENGLISH" },
-    { "code": "es", "label": "ESPAÑOL" }
+    { "code": "es", "label": "ESPAÑOL" },
+    { "code": "es-ve", "label": "ESPAÑOL (VE)" },
+    { "code": "pt-br", "label": "PORTUGUÊS (BR)" }
   ]
 }

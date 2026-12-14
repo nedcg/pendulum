@@ -121,6 +121,29 @@ body,
   cursor: pointer;
 }
 
+.dev-panel-select {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid #8f7244;
+  border-radius: 3px;
+  background-color: #1c1916;
+  color: #e5dfd3;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.dev-panel-select:hover,
+.dev-panel-select:focus {
+  background-color: #2b2622;
+  border-color: #c2a162;
+  color: #f4eee2;
+  outline: none;
+}
+
 .dev-panel-reset {
   appearance: none;
   margin-top: 2px;

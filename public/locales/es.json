@@ -100,6 +100,7 @@
 
   "dev.toggle": "DEV",
   "dev.title": "PARÁMETROS DEV",
+  "dev.language": "Idioma",
   "dev.asteroidDensity": "Densidad de asteroides",
   "dev.enemyCount": "Cantidad de enemigos",
   "dev.hookChainLength": "Longitud de cadena",
