@@ -45,6 +45,7 @@ export interface DevParams {
   readonly enemyDensity: number;
   readonly hookMaxChainLength: number;
   readonly hookReelSpeed: number;
+  readonly hookRetractTimeMs: number;
   readonly hookRepairTimeMs: number;
   readonly projectileSpeedScale: number;
   readonly scrollSpeedScale: number;
@@ -83,11 +84,17 @@ export type HookState =
   | {
       readonly kind: 'retracting';
       readonly position: Vec2;
+      readonly initialDistance: number;
+      readonly remainingMs: number;
+      readonly totalMs: number;
+      readonly startOffset: Vec2;
     }
   | {
       readonly kind: 'damaged';
       readonly remainingMs: number;
       readonly totalMs: number;
+      readonly position: Vec2;
+      readonly startOffset: Vec2;
     };
 
 export type AsteroidKind = 'anchor' | 'habited' | 'breakable' | 'heavyBreakable';

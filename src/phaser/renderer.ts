@@ -25,6 +25,15 @@ import type {
   WorldEvent,
   WorldSnapshot,
 } from '../game/types';
+import {
+  createCannonMorphState,
+  evaluateCannonMorphPose,
+  resolveCannonMorphTrigger,
+  stepCannonMorph,
+  type CannonMorphPose,
+  type CannonMorphState,
+  type CannonMorphStepResult,
+} from './cannonMorph';
 
 const COLOR_BG = 0x11100e;
 const COLOR_LEFT_HOOK = 0x4cb8d8;
@@ -42,10 +51,11 @@ const COLOR_BREAKABLE_FILL = 0x4a2915;
 const COLOR_BREAKABLE_INNER = 0x753c1b;
 const COLOR_BREAKABLE_RIM = 0xc97b32;
 const COLOR_BREAKABLE_CRACK = 0xf59e0b;
-const COLOR_HEAVY_FILL = 0x261a2b;
-const COLOR_HEAVY_INNER = 0x3d2445;
-const COLOR_HEAVY_RIM = 0xb452c7;
-const COLOR_HEAVY_SEAM = 0xe89df5;
+const COLOR_HEAVY_FILL = 0x181f2b;
+const COLOR_HEAVY_INNER = 0x243044;
+const COLOR_HEAVY_RIM = 0x5b88c9;
+const COLOR_HEAVY_SEAM = 0xa8d1ff;
+const COLOR_OVERLOAD_ARC = 0x7cb4ff;
 const COLOR_ENEMY_INNER = 0x4a3529;
 const COLOR_ENEMY_RIM = 0xd9533b;
 const COLOR_BRASS_DARK = 0x6e5633;
@@ -56,6 +66,17 @@ const COLOR_HAZARD = 0xd9483b;
 const COLOR_PORTAL_OUTER = 0x68b5a6;
 const COLOR_PORTAL_INNER = 0xa7e3d4;
 const EDGE_WARNING_DISTANCE = 110;
+const HOOK_LATCH_ANIM_DURATION_SEC = 0.42;
+const HOOK_STONE_CHIP_COLORS: readonly [number, number, number] = [0x5b554c, 0x7c7468, 0x3f3b35];
+const HOOK_STONE_CHIP_RIM = 0x9b9285;
+const HOOK_DUST_COLORS: readonly [number, number, number] = [0x8c8478, 0x756e64, 0x9f9688];
+const FLUKE_MORPH_VERTICES: readonly (readonly [number, number, number, number])[] = [
+  [-4.5, -2.4, -4.5, -2.5],
+  [-9.2, -5.8, -7.2, -9.8],
+  [-5.2, -5.1, 1.8, -8.4],
+  [-2.2, -4.6, -1.4, -5.6],
+  [2.6, -2.2, 2.6, -2.4],
+];
 
 interface Star {
   readonly x: number;
@@ -170,6 +191,20 @@ interface LatchParticle {
   readonly y: number;
   readonly normalAngle: number;
   readonly color: number;
+  readonly seed: number;
+  age: number;
+  maxAge: number;
+}
+
+interface DustParticle {
+  readonly kind: 'dust';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  startRadius: number;
+  endRadius: number;
+  color: number;
   age: number;
   maxAge: number;
 }
@@ -184,9 +219,16 @@ interface FlashParticle {
   maxAge: number;
 }
 
+interface HookLatchAnim {
+  elapsed: number;
+  readonly duration: number;
+  readonly normalAngle: number;
+}
+
 type Particle =
   | SparkParticle
   | ShardParticle
+  | DustParticle
   | RingParticle
   | ClashParticle
   | LatchParticle
@@ -227,6 +269,12 @@ export class WorldRenderer {
   private readonly speedStreaks: readonly SpeedStreak[];
   private readonly asteroidShapes = new Map<AsteroidId, AsteroidShape>();
   private particles: Particle[] = [];
+  private cannonMorph: CannonMorphState = createCannonMorphState();
+  private lastRenderTimeMs: number | null = null;
+  private hookLatchAnim: Record<HookHand, HookLatchAnim | null> = {
+    left: null,
+    right: null,
+  };
 
   constructor(scene: Phaser.Scene) {
     this.bgGraphics = scene.add.graphics().setScrollFactor(0).setDepth(0);
@@ -238,44 +286,113 @@ export class WorldRenderer {
 
   clearParticles(): void {
     this.particles = [];
+    this.cannonMorph = createCannonMorphState();
+    this.lastRenderTimeMs = null;
+    this.hookLatchAnim = { left: null, right: null };
   }
 
   consumeEvents(events: readonly WorldEvent[]): void {
     for (const event of events) {
       switch (event.kind) {
         case 'hookLaunched':
+          this.hookLatchAnim[event.hand] = null;
           this.spawnSparks(event.origin, event.direction, hookAccentColor(event.hand), 5, 110, 0.18);
           break;
         case 'hookAnchored': {
           const accent = hookAccentColor(event.hand);
           const normalAngle = Math.atan2(event.normal.y, event.normal.x);
-          this.spawnSparks(event.point, event.normal, accent, 8, 200, 0.26);
-          this.spawnSparks(event.point, event.normal, 0xe2e8f0, 5, 165, 0.22);
+          this.hookLatchAnim[event.hand] = {
+            elapsed: 0,
+            duration: HOOK_LATCH_ANIM_DURATION_SEC,
+            normalAngle,
+          };
+
+          const chipCount = 7 + Math.floor(Math.random() * 3);
+          for (let i = 0; i < chipCount; i++) {
+            const chipAngle = normalAngle + (Math.random() - 0.5) * 1.95;
+            const speed = 90 + Math.random() * 150;
+            const chipColor =
+              HOOK_STONE_CHIP_COLORS[Math.floor(Math.random() * HOOK_STONE_CHIP_COLORS.length)] ??
+              0x5b554c;
+            this.particles.push({
+              kind: 'shard',
+              x: event.point.x + Math.cos(normalAngle) * 2,
+              y: event.point.y + Math.sin(normalAngle) * 2,
+              vx: Math.cos(chipAngle) * speed,
+              vy: Math.sin(chipAngle) * speed,
+              angle: Math.random() * Phaser.Math.TAU,
+              spin: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10),
+              size: 2.8 + Math.random() * 3.5,
+              color: chipColor,
+              rimColor: HOOK_STONE_CHIP_RIM,
+              age: 0,
+              maxAge: 0.34 + Math.random() * 0.24,
+            });
+          }
+
+          const dustCount = 6;
+          for (let i = 0; i < dustCount; i++) {
+            const dustAngle = normalAngle + (Math.random() - 0.5) * 1.65;
+            const dustSpeed = 42 + Math.random() * 88;
+            const dustColor =
+              HOOK_DUST_COLORS[Math.floor(Math.random() * HOOK_DUST_COLORS.length)] ?? 0x8c8478;
+            this.particles.push({
+              kind: 'dust',
+              x: event.point.x + Math.cos(dustAngle) * (2 + Math.random() * 4),
+              y: event.point.y + Math.sin(dustAngle) * (2 + Math.random() * 4),
+              vx: Math.cos(dustAngle) * dustSpeed,
+              vy: Math.sin(dustAngle) * dustSpeed,
+              startRadius: 3.5 + Math.random() * 2.5,
+              endRadius: 13 + Math.random() * 9,
+              color: dustColor,
+              age: 0,
+              maxAge: 0.38 + Math.random() * 0.14,
+            });
+          }
+
+          const tangentA: Vec2 = {
+            x: Math.cos(normalAngle + Math.PI * 0.44),
+            y: Math.sin(normalAngle + Math.PI * 0.44),
+          };
+          const tangentB: Vec2 = {
+            x: Math.cos(normalAngle - Math.PI * 0.44),
+            y: Math.sin(normalAngle - Math.PI * 0.44),
+          };
+          this.spawnSparks(event.point, event.normal, accent, 6, 225, 0.28);
+          this.spawnSparks(event.point, tangentA, COLOR_BRASS_BRIGHT, 2, 195, 0.26);
+          this.spawnSparks(event.point, tangentB, COLOR_BRASS_BRIGHT, 2, 195, 0.26);
+          this.spawnSparks(event.point, event.normal, 0xf8fafc, 4, 210, 0.22);
+          this.spawnSparks(event.point, tangentA, 0xffffff, 1, 185, 0.19);
+          this.spawnSparks(event.point, tangentB, 0xffffff, 1, 185, 0.19);
+
           this.particles.push({
             kind: 'latch',
             x: event.point.x,
             y: event.point.y,
             normalAngle,
             color: accent,
+            seed: Math.random() * Phaser.Math.TAU,
             age: 0,
-            maxAge: 0.26,
+            maxAge: 0.4,
           });
           this.particles.push({
             kind: 'ring',
             x: event.point.x,
             y: event.point.y,
             startRadius: 4,
-            endRadius: 28,
+            endRadius: 32,
             color: accent,
             age: 0,
-            maxAge: 0.24,
+            maxAge: 0.26,
           });
           break;
         }
         case 'hookReleased':
+          this.hookLatchAnim[event.hand] = null;
           this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 4, 80, 0.16);
           break;
         case 'hookSevered':
+          this.hookLatchAnim[event.hand] = null;
           this.spawnRadialSparks(event.point, 0xfef08a, 12, 230, 0.28);
           this.spawnRadialSparks(event.point, 0x22d3ee, 8, 180, 0.24);
           this.particles.push({
@@ -683,12 +800,12 @@ export class WorldRenderer {
             y: event.position.y,
             startRadius: 6,
             endRadius: event.radius * 0.78,
-            color: 0xe879f9,
+            color: COLOR_OVERLOAD_ARC,
             age: 0,
             maxAge: 0.26,
           });
           this.spawnRadialSparks(event.position, 0x22d3ee, 16, Math.max(220, event.radius * 2.4), 0.36);
-          this.spawnRadialSparks(event.position, 0xe879f9, 12, Math.max(180, event.radius * 2.0), 0.32);
+          this.spawnRadialSparks(event.position, COLOR_OVERLOAD_ARC, 12, Math.max(180, event.radius * 2.0), 0.32);
           this.spawnRadialSparks(event.position, COLOR_RIGHT_HOOK, 10, Math.max(150, event.radius * 1.6), 0.28);
           break;
         }
@@ -701,6 +818,16 @@ export class WorldRenderer {
   }
 
   updateParticles(dtSec: number): void {
+    for (const hand of ['left', 'right'] as const) {
+      const anim = this.hookLatchAnim[hand];
+      if (anim !== null) {
+        anim.elapsed += dtSec;
+        if (anim.elapsed >= anim.duration) {
+          this.hookLatchAnim[hand] = null;
+        }
+      }
+    }
+
     if (this.particles.length === 0) {
       return;
     }
@@ -721,6 +848,11 @@ export class WorldRenderer {
         p.angle += p.spin * dtSec;
         p.vx *= 0.985;
         p.vy *= 0.985;
+      } else if (p.kind === 'dust') {
+        p.x += p.vx * dtSec;
+        p.y += p.vy * dtSec;
+        p.vx *= 0.92;
+        p.vy *= 0.92;
       }
       next.push(p);
     }
@@ -848,7 +980,37 @@ export class WorldRenderer {
     }
   }
 
-  render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): void {
+  render(snapshot: WorldSnapshot, aimWorld: Vec2, timeMs: number): CannonMorphStepResult {
+    const dtSec =
+      this.lastRenderTimeMs === null
+        ? 0
+        : Phaser.Math.Clamp((timeMs - this.lastRenderTimeMs) / 1000, 0, 0.05);
+    this.lastRenderTimeMs = timeMs;
+
+    const trigger = resolveCannonMorphTrigger(
+      snapshot.robot.walking.kind,
+      snapshot.robot.hooks.left.kind,
+      snapshot.robot.hooks.right.kind,
+    );
+    const armed =
+      snapshot.phase.kind !== 'propelling' && snapshot.robot.cannonCharge.canOverload;
+    let morphStep: CannonMorphStepResult = {
+      state: this.cannonMorph,
+      deployStarted: false,
+      lockCompleted: false,
+      retractStarted: false,
+    };
+    if (snapshot.phase.kind !== 'paused') {
+      morphStep = stepCannonMorph(this.cannonMorph, armed, trigger, dtSec);
+      this.cannonMorph = morphStep.state;
+      if (morphStep.deployStarted) {
+        this.emitOverloadDeploySparks(snapshot.robot);
+      }
+      if (morphStep.lockCompleted) {
+        this.emitOverloadLockSparks(snapshot.robot);
+      }
+    }
+
     this.drawBackground(snapshot, timeMs);
 
     const g = this.worldGraphics;
@@ -936,6 +1098,7 @@ export class WorldRenderer {
       );
     }
     this.drawOverlayElements(snapshot, timeMs);
+    return morphStep;
   }
 
   destroy(): void {
@@ -943,6 +1106,7 @@ export class WorldRenderer {
     this.worldGraphics.destroy();
     this.overlayGraphics.destroy();
     this.particles = [];
+    this.hookLatchAnim = { left: null, right: null };
   }
 
   private generateStars(): Star[] {
@@ -1423,16 +1587,16 @@ export class WorldRenderer {
         return {
           fill: COLOR_HEAVY_FILL,
           inner: COLOR_HEAVY_INNER,
-          highlight: 0x553361,
-          shadow: 0x160e19,
+          highlight: 0x354866,
+          shadow: 0x0f141c,
           rim: COLOR_HEAVY_RIM,
           sunlitRim: COLOR_HEAVY_SEAM,
-          craterShadow: 0x120a14,
-          craterFloor: 0x211526,
-          craterRim: 0x7c3e8c,
-          ridge: 0x653473,
-          fleckBright: 0xc97ce0,
-          fleckDark: 0x120a14,
+          craterShadow: 0x0c1017,
+          craterFloor: 0x161f2e,
+          craterRim: 0x476b9e,
+          ridge: 0x3c5a85,
+          fleckBright: 0x82aee8,
+          fleckDark: 0x0c1017,
         };
       case 'breakable':
         return {
@@ -1551,7 +1715,7 @@ export class WorldRenderer {
             ay + (p2.x * sinA + p2.y * cosA) * rad,
           ),
         ];
-        g.fillStyle(0x7c3aed, 0.24);
+        g.fillStyle(0x3b67a8, 0.24);
         g.fillPoints(tri, true, true);
         g.lineStyle(1, COLOR_HEAVY_SEAM, 0.28);
         g.strokePoints(tri, true, true);
@@ -2192,7 +2356,7 @@ export class WorldRenderer {
         }
 
         // Outer massive cast-iron caisson barge block
-        g.fillStyle(0x231d21, 1);
+        g.fillStyle(0x1c2129, 1);
         g.fillRoundedRect(-r * 0.9, -r * 0.84, r * 1.66, r * 1.68, 9);
 
         // Heavy side armor caisson sponsons
@@ -2441,7 +2605,7 @@ export class WorldRenderer {
     hook: HookState,
     timeMs: number,
   ): void {
-    if (hook.kind === 'stowed' || hook.kind === 'damaged') {
+    if (hook.kind === 'stowed') {
       return;
     }
 
@@ -2459,6 +2623,8 @@ export class WorldRenderer {
     const isAnchored = hook.kind === 'anchored';
     const isTaut = isAnchored && hook.taut;
     const isReeling = isAnchored && hook.reeling;
+    const isRetracting = hook.kind === 'retracting';
+    const isDamaged = hook.kind === 'damaged';
     const slack = isAnchored && !isTaut ? Math.max(0, hook.chainLength - dist) : 0;
 
     const midX = (shoulder.x + tip.x) * 0.5;
@@ -2466,7 +2632,16 @@ export class WorldRenderer {
     const perpX = -dy / dist;
     const perpY = dx / dist;
     const sagSign = hand === 'left' ? -1 : 1;
-    const sagAmount = Math.min(48, slack * 0.45) * sagSign;
+    let sagAmount = Math.min(48, slack * 0.45) * sagSign;
+    if (isDamaged) {
+      const swayPhase = timeMs * 0.0085 + (hand === 'left' ? 0 : 2.1);
+      sagAmount =
+        Math.min(26, dist * 0.24) * Math.sin(swayPhase) +
+        Math.min(10, dist * 0.08) * sagSign;
+    } else if (isRetracting) {
+      const swayPhase = timeMs * 0.02 + (hand === 'left' ? 0.5 : 3.4);
+      sagAmount = Math.min(16, dist * 0.14) * Math.sin(swayPhase);
+    }
     const ctrlX = midX + perpX * sagAmount;
     const ctrlY = midY + perpY * sagAmount;
 
@@ -2484,6 +2659,9 @@ export class WorldRenderer {
       g.lineStyle(7.5, accent, 0.22);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
       g.lineStyle(3.2, 0xe2e8f0, 0.28);
+      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
+    } else if (isRetracting) {
+      g.lineStyle(4.2, accent, 0.16);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
     }
 
@@ -2511,19 +2689,54 @@ export class WorldRenderer {
         g.translateCanvas(mx, my);
         g.rotateCanvas(segAngle);
 
-        if (i % 2 === 1) {
+        if (isDamaged) {
+          const nearCut = t >= 0.72;
+          const scorched = t >= 0.45 && !nearCut;
+          if (i % 2 === 1) {
+            const linkLen = Math.max(7.5, segLen * 1.24);
+            const linkW = 5.0;
+            const outerColor = nearCut
+              ? COLOR_HAZARD
+              : scorched
+                ? 0xf59e0b
+                : 0x706a60;
+            const fillCol = nearCut ? 0x3a1816 : 0x24211d;
+
+            g.fillStyle(fillCol, 0.94);
+            g.fillRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
+            g.fillStyle(COLOR_BG, 0.95);
+            g.fillRoundedRect(
+              -linkLen * 0.26,
+              -linkW * 0.22,
+              linkLen * 0.52,
+              linkW * 0.44,
+              linkW * 0.22,
+            );
+            g.lineStyle(1.3, outerColor, nearCut ? 0.92 : 0.78);
+            g.strokeRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
+          } else {
+            const barLen = Math.max(6.2, segLen * 1.08);
+            const barH = 2.4;
+            const barColor = nearCut ? 0xf59e0b : scorched ? 0x8f7244 : 0x595247;
+
+            g.fillStyle(0x11100e, 0.95);
+            g.fillRoundedRect(-barLen * 0.5, -barH * 0.5 - 0.5, barLen, barH + 1.0, 1.3);
+            g.fillStyle(barColor, nearCut ? 0.94 : 0.8);
+            g.fillRoundedRect(-barLen * 0.46, -barH * 0.44, barLen * 0.92, barH * 0.88, 1.0);
+          }
+        } else if (i % 2 === 1) {
           const linkLen = Math.max(8, segLen * 1.3);
           const linkW = 5.4;
           const outerColor = isReeling ? 0x67e8f9 : isTaut ? 0xe2e8f0 : accent;
           const fillCol = isReeling ? 0x164e63 : 0x1e293b;
 
-          g.fillStyle(fillCol, 0.96);
+          g.fillStyle(fillCol, isRetracting ? 0.88 : 0.96);
           g.fillRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
           g.fillStyle(COLOR_BG, 0.95);
           g.fillRoundedRect(-linkLen * 0.26, -linkW * 0.22, linkLen * 0.52, linkW * 0.44, linkW * 0.22);
-          g.lineStyle(1.4, outerColor, straight ? 0.98 : 0.88);
+          g.lineStyle(1.4, outerColor, straight ? 0.98 : isRetracting ? 0.76 : 0.88);
           g.strokeRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
-          g.lineStyle(0.9, 0xf8fafc, straight ? 0.85 : 0.52);
+          g.lineStyle(0.9, 0xf8fafc, straight ? 0.85 : isRetracting ? 0.36 : 0.52);
           g.lineBetween(-linkLen * 0.22, -linkW * 0.42, linkLen * 0.22, -linkW * 0.42);
         } else {
           const barLen = Math.max(6.5, segLen * 1.12);
@@ -2532,9 +2745,9 @@ export class WorldRenderer {
 
           g.fillStyle(0x0f172a, 0.98);
           g.fillRoundedRect(-barLen * 0.5, -barH * 0.5 - 0.6, barLen, barH + 1.2, 1.5);
-          g.fillStyle(barColor, straight ? 0.98 : 0.9);
+          g.fillStyle(barColor, straight ? 0.98 : isRetracting ? 0.76 : 0.9);
           g.fillRoundedRect(-barLen * 0.46, -barH * 0.44, barLen * 0.92, barH * 0.88, 1.1);
-          g.lineStyle(0.85, 0xf8fafc, straight ? 0.88 : 0.5);
+          g.lineStyle(0.85, 0xf8fafc, straight ? 0.88 : isRetracting ? 0.34 : 0.5);
           g.lineBetween(-barLen * 0.28, -0.35, barLen * 0.28, -0.35);
         }
 
@@ -2548,7 +2761,31 @@ export class WorldRenderer {
     const tangentX = straight ? dx : tip.x - ctrlX;
     const tangentY = straight ? dy : tip.y - ctrlY;
     const headAngle = Math.atan2(tangentY, tangentX);
-    this.drawHarpoonHead(g, tip, headAngle, accent, isAnchored, isTaut, isReeling, timeMs);
+
+    if (isDamaged) {
+      this.drawSeveredChainTip(g, tip, headAngle, hand, timeMs);
+      return;
+    }
+
+    const latchAnim = isAnchored ? this.hookLatchAnim[hand] : null;
+    const latchProgress = isAnchored
+      ? latchAnim !== null
+        ? Phaser.Math.Clamp(latchAnim.elapsed / latchAnim.duration, 0, 1)
+        : 1
+      : 0;
+    const normalAngle = latchAnim !== null ? latchAnim.normalAngle : headAngle + Math.PI;
+    this.drawHarpoonHead(
+      g,
+      tip,
+      headAngle,
+      accent,
+      isAnchored,
+      isTaut,
+      isReeling,
+      latchProgress,
+      normalAngle,
+      timeMs,
+    );
 
     if (robot.shield.active && (hook.kind === 'anchored' || hook.kind === 'flying')) {
       const timeStep = Math.floor(timeMs / 42);
@@ -2597,6 +2834,54 @@ export class WorldRenderer {
     }
   }
 
+  private drawSeveredChainTip(
+    g: Phaser.GameObjects.Graphics,
+    tip: Vec2,
+    angle: number,
+    hand: HookHand,
+    timeMs: number,
+  ): void {
+    const seed = hand === 'left' ? 0.8 : 3.7;
+    const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.022 + seed);
+
+    g.save();
+    g.translateCanvas(tip.x, tip.y);
+    g.rotateCanvas(angle);
+
+    // Smoldering hazard ember halo
+    g.fillStyle(COLOR_HAZARD, 0.24 + 0.2 * pulse);
+    g.fillCircle(0, 0, 7.2 + pulse * 2.2);
+
+    // Jagged torn iron shackle halves
+    g.lineStyle(1.9, 0x3e3a34, 0.96);
+    g.lineBetween(-4.2, -2.6, 2.8, -4.4);
+    g.lineBetween(-4.2, 2.6, 3.2, 4.0);
+    g.lineStyle(1.3, 0xf59e0b, 0.92);
+    g.lineBetween(-1.5, -2.2, 3.6, -4.1);
+    g.lineBetween(-1.5, 2.2, 3.8, 3.6);
+    g.lineBetween(0.2, 0, 4.6, -1.2);
+
+    // Glowing cut-metal core
+    g.fillStyle(0xf59e0b, 0.88);
+    g.fillCircle(0.8, 0, 2.5);
+    g.fillStyle(0xfef08a, 0.95 * pulse);
+    g.fillCircle(1.0, 0, 1.3);
+
+    // Flickering frayed sparks along the cut end
+    for (let s = 0; s < 3; s++) {
+      const sparkPhase = ((timeMs * 0.0045 + seed + s * 0.37) % 1);
+      const spreadAngle = (s - 1) * 0.65 + Math.sin(timeMs * 0.015 + s * 2.1) * 0.25;
+      const dist = 3.5 + sparkPhase * 9.5;
+      const sx = Math.cos(spreadAngle) * dist;
+      const sy = Math.sin(spreadAngle) * dist;
+      const alpha = (1 - sparkPhase) * 0.92;
+      g.fillStyle(s === 1 ? 0xf59e0b : COLOR_HAZARD, alpha);
+      g.fillCircle(sx, sy, 1.6 * (1 - sparkPhase * 0.45));
+    }
+
+    g.restore();
+  }
+
   private drawHarpoonHead(
     g: Phaser.GameObjects.Graphics,
     tip: Vec2,
@@ -2605,13 +2890,107 @@ export class WorldRenderer {
     isAnchored: boolean,
     isTaut: boolean,
     isReeling: boolean,
+    latchProgress: number,
+    normalAngle: number,
     timeMs: number,
   ): void {
     const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.028);
 
+    if (isAnchored) {
+      g.save();
+      g.translateCanvas(tip.x, tip.y);
+      g.rotateCanvas(angle);
+
+      const socketAlpha = latchProgress < 0.15 ? 0.45 + (latchProgress / 0.15) * 0.55 : 1;
+      const socketX = 2.6;
+
+      for (let i = 0; i < 5; i++) {
+        const crackAngle = -1.25 + i * 0.625 + (i % 2 === 0 ? 0.09 : -0.07);
+        const midR = 7.2 + (i % 2) * 1.6;
+        const endR = 11.8 + (i % 3) * 2.1;
+        const bend = i % 2 === 0 ? 0.2 : -0.22;
+        const mx = socketX + Math.cos(crackAngle) * midR;
+        const my = Math.sin(crackAngle) * midR;
+        const ex = socketX + Math.cos(crackAngle + bend) * endR;
+        const ey = Math.sin(crackAngle + bend) * endR;
+        g.lineStyle(2.1, 0x11100e, 0.85 * socketAlpha);
+        g.lineBetween(socketX, 0, mx, my);
+        g.lineBetween(mx, my, ex, ey);
+        g.lineStyle(0.9, 0x7c7468, 0.55 * socketAlpha);
+        g.lineBetween(socketX, 0, mx, my);
+      }
+
+      g.fillStyle(0x0c0b09, 0.9 * socketAlpha);
+      g.fillEllipse(socketX, 0, 14.5, 16.8);
+      g.fillStyle(0x1f1c18, 0.88 * socketAlpha);
+      g.fillEllipse(socketX - 0.6, 0, 10.6, 12.6);
+      g.lineStyle(1.3, 0x6b6358, 0.78 * socketAlpha);
+      g.strokeEllipse(socketX, 0, 14.5, 16.8);
+
+      g.lineStyle(1.3, isTaut ? color : COLOR_BRASS_MID, (isTaut ? 0.82 : 0.62) * socketAlpha);
+      g.strokeCircle(socketX - 0.4, 0, 8.6);
+      for (const toothSide of [-1, 1] as const) {
+        g.fillStyle(0x3f3b35, 0.92 * socketAlpha);
+        g.fillCircle(socketX + 1.2, toothSide * 8.2, 1.9);
+        g.fillStyle(COLOR_BRASS_BRIGHT, 0.72 * socketAlpha);
+        g.fillCircle(socketX + 1.2, toothSide * 8.2, 0.9);
+      }
+
+      if (latchProgress < 0.45) {
+        const emberAlpha = 1 - latchProgress / 0.45;
+        g.fillStyle(color, 0.42 * emberAlpha);
+        g.fillCircle(socketX, 0, 9.5 * (0.7 + 0.3 * emberAlpha));
+        g.fillStyle(COLOR_BRASS_BRIGHT, 0.7 * emberAlpha);
+        g.fillCircle(socketX, 0, 5.2 * emberAlpha);
+      }
+
+      g.restore();
+
+      if (latchProgress < 0.4) {
+        const seamAlpha = 1 - latchProgress / 0.4;
+        g.save();
+        g.translateCanvas(tip.x, tip.y);
+        g.rotateCanvas(normalAngle);
+        g.lineStyle(2.4 * seamAlpha, COLOR_BRASS_BRIGHT, 0.85 * seamAlpha);
+        g.lineBetween(0, -11.5, 0, 11.5);
+        g.lineStyle(1.2 * seamAlpha, 0xffffff, 0.92 * seamAlpha);
+        g.lineBetween(0, -7.5, 0, 7.5);
+        g.restore();
+      }
+    }
+
+    let slamOffset = 0;
+    if (isAnchored && latchProgress < 1) {
+      if (latchProgress < 0.18) {
+        slamOffset = Math.sin((latchProgress / 0.18) * (Math.PI * 0.5)) * 7.5;
+      } else if (latchProgress < 0.45) {
+        const u = (latchProgress - 0.18) / 0.27;
+        slamOffset = 7.5 - 10.5 * (0.5 - 0.5 * Math.cos(u * Math.PI));
+      } else {
+        const u = (latchProgress - 0.45) / 0.55;
+        slamOffset = -3.0 * Math.pow(1 - u, 2) * Math.cos(u * Math.PI * 1.5);
+      }
+    }
+
+    let clawDeploy = 0;
+    if (isAnchored) {
+      if (latchProgress >= 1) {
+        clawDeploy = 1;
+      } else {
+        const clawT = Phaser.Math.Clamp((latchProgress - 0.06) / 0.44, 0, 1);
+        const c1 = 2.1;
+        const c3 = c1 + 1;
+        const backEase = 1 + c3 * Math.pow(clawT - 1, 3) + c1 * Math.pow(clawT - 1, 2);
+        clawDeploy = clawT <= 0 ? 0 : Math.min(1.18, backEase);
+      }
+    }
+
     g.save();
     g.translateCanvas(tip.x, tip.y);
     g.rotateCanvas(angle);
+    if (slamOffset !== 0) {
+      g.translateCanvas(slamOffset, 0);
+    }
 
     if (isReeling) {
       g.fillStyle(0x22d3ee, 0.24 * pulse);
@@ -2633,20 +3012,10 @@ export class WorldRenderer {
     g.lineStyle(1.1, 0xcbd5e1, 0.86);
     g.strokeRoundedRect(-9, -3.1, 5.2, 6.2, 1.4);
 
-    const upperFluke = isAnchored
-      ? [
-          new Phaser.Math.Vector2(-4.5, -2.5),
-          new Phaser.Math.Vector2(-7.2, -9.8),
-          new Phaser.Math.Vector2(1.8, -8.4),
-          new Phaser.Math.Vector2(-1.4, -5.6),
-          new Phaser.Math.Vector2(2.6, -2.4),
-        ]
-      : [
-          new Phaser.Math.Vector2(-4.5, -2.4),
-          new Phaser.Math.Vector2(-9.2, -5.8),
-          new Phaser.Math.Vector2(-2.2, -4.6),
-          new Phaser.Math.Vector2(2.6, -2.2),
-        ];
+    const upperFluke = FLUKE_MORPH_VERTICES.map(
+      ([cx, cy, ax, ay]) =>
+        new Phaser.Math.Vector2(cx + (ax - cx) * clawDeploy, cy + (ay - cy) * clawDeploy),
+    );
 
     const lowerFluke = upperFluke.map((p) => new Phaser.Math.Vector2(p.x, -p.y));
     const flukeFill = isReeling ? 0x164e63 : 0x1e293b;
@@ -2658,6 +3027,21 @@ export class WorldRenderer {
     g.lineStyle(1.3, flukeRim, 0.95);
     g.strokePoints(upperFluke, true, true);
     g.strokePoints(lowerFluke, true, true);
+
+    if (isAnchored && latchProgress < 0.35) {
+      const hingeFlash = 1 - latchProgress / 0.35;
+      const hingeGlowR = 2.4 + 3.0 * (1 - hingeFlash);
+      for (const side of [-1, 1] as const) {
+        g.fillStyle(COLOR_BRASS_BRIGHT, 0.82 * hingeFlash);
+        g.fillCircle(-4.2, side * 2.6, hingeGlowR);
+        g.fillCircle(2.2, side * 2.5, hingeGlowR * 0.85);
+        g.fillStyle(0xffffff, 0.96 * hingeFlash);
+        g.fillCircle(-4.2, side * 2.6, 1.7 * hingeFlash);
+        g.fillCircle(2.2, side * 2.5, 1.4 * hingeFlash);
+        g.lineStyle(1.3 * hingeFlash, 0xfff8e6, 0.9 * hingeFlash);
+        g.lineBetween(-4.2, side * 2.6, -7.2, side * (6.2 + 2.5 * (1 - hingeFlash)));
+      }
+    }
 
     const spearShaft = [
       new Phaser.Math.Vector2(-5.2, -3.0),
@@ -2714,8 +3098,10 @@ export class WorldRenderer {
     }
     const dirX = Math.cos(robot.aimAngle);
     const dirY = Math.sin(robot.aimAngle);
-    const startX = robot.position.x + dirX * (CANNON_MUZZLE_OFFSET + 6);
-    const startY = robot.position.y + dirY * (CANNON_MUZZLE_OFFSET + 6);
+    const morphPose = this.getActiveCannonMorphPose(robot, phaseKind);
+    const barrelExtend = 12 * morphPose.barrelExtend - 1.8 * morphPose.recoilKick;
+    const startX = robot.position.x + dirX * (CANNON_MUZZLE_OFFSET + 6 + barrelExtend);
+    const startY = robot.position.y + dirY * (CANNON_MUZZLE_OFFSET + 6 + barrelExtend);
     const dx = aimWorld.x - startX;
     const dy = aimWorld.y - startY;
     const dist = Math.hypot(dx, dy);
@@ -2841,8 +3227,9 @@ export class WorldRenderer {
     const leftShoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, 'left');
     const rightShoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, 'right');
 
-    const barrelEnd = CANNON_MUZZLE_OFFSET + 2;
     const charge = robot.cannonCharge;
+    const pose = this.getActiveCannonMorphPose(robot, phase.kind);
+    const barrelEnd = CANNON_MUZZLE_OFFSET + 2 + 12 * pose.barrelExtend - 1.8 * pose.recoilKick;
 
     // RIG-09 "PENDULUM": 1960s deep-sea bathyscaphe + heavy salvage tug
     // Bulbous riveted ovoid-spherical pressure hull with NO wings and NO pointy nose
@@ -2850,112 +3237,255 @@ export class WorldRenderer {
     g.translateCanvas(x, y);
     g.rotateCanvas(robot.aimAngle);
 
-    // Compact rear ballast tank housing (rounded, no wings)
+    // Bolted shoulder winch mounting gussets connecting pressure hull to both shoulder pods
+    for (const side of [-1, 1] as const) {
+      const gussetY = side * (r * 0.56);
+      const gussetPoly = [
+        new Phaser.Math.Vector2(-r * 0.34, gussetY - side * 3.2),
+        new Phaser.Math.Vector2(r * 0.24, gussetY - side * 2.4),
+        new Phaser.Math.Vector2(r * 0.16, gussetY + side * 4.4),
+        new Phaser.Math.Vector2(-r * 0.24, gussetY + side * 4.4),
+      ];
+      g.fillStyle(0x24211d, 1);
+      g.fillPoints(gussetPoly, true, true);
+      g.lineStyle(1.3, COLOR_BRASS_MID, 0.9);
+      g.strokePoints(gussetPoly, true, true);
+      g.fillStyle(COLOR_BRASS_DARK, 0.95);
+      g.fillRect(-r * 0.18, gussetY + side * 0.6 - 1.2, r * 0.3, 2.4);
+      g.fillStyle(0x1b1814, 0.92);
+      g.fillCircle(-r * 0.12, gussetY + side * 2.2, 1.1);
+      g.fillCircle(r * 0.08, gussetY + side * 2.2, 1.1);
+    }
+
+    // Bolted rear hydro-ballast tank housing (rounded, no wings)
     g.fillStyle(0x28241f, 1);
-    g.fillRoundedRect(-r * 1.06, -9.5, r * 0.48, 19, 4.5);
-    g.lineStyle(1.3, 0x6b6052, 0.92);
-    g.strokeRoundedRect(-r * 1.06, -9.5, r * 0.48, 19, 4.5);
-    g.fillStyle(COLOR_BRASS_DARK, 0.85);
-    g.fillRect(-r * 0.92, -9, 2.5, 18);
+    g.fillRoundedRect(-r * 1.12, -10.5, r * 0.56, 21, 4.5);
+    g.lineStyle(1.4, 0x595247, 0.9);
+    g.strokeRoundedRect(-r * 1.12, -10.5, r * 0.56, 21, 4.5);
+    g.lineStyle(1.1, 0x24211d, 0.95);
+    g.strokeRoundedRect(-r * 1.14, -10.9, r * 0.6, 21.8, 4.8);
 
-    // Outer cast-iron pressure hull silhouette (bulbous ovoid-sphere)
+    // Brass hydro-ballast retention straps
+    g.fillStyle(COLOR_BRASS_DARK, 0.95);
+    g.fillRect(-r * 0.97, -10.2, 2.6, 20.4);
+    g.fillRect(-r * 0.74, -10.2, 2.2, 20.4);
+    g.fillStyle(COLOR_BRASS_MID, 0.8);
+    g.fillRect(-r * 0.96, -10.2, 1.0, 20.4);
+
+    // Dual rear exhaust louver slots aligned with RCS nozzles
+    for (const louverY of [-6.2, 6.2] as const) {
+      g.fillStyle(0x161412, 1);
+      g.fillRoundedRect(-r * 1.14, louverY - 2.4, 3.6, 4.8, 1.1);
+      g.lineStyle(1.0, 0x595247, 0.88);
+      g.strokeRoundedRect(-r * 1.14, louverY - 2.4, 3.6, 4.8, 1.1);
+    }
+
+    // Rear ballast perimeter rivets
+    g.fillStyle(0x1b1814, 0.92);
+    for (const [bx, by] of [
+      [-r * 1.04, -8.0],
+      [-r * 1.04, 8.0],
+      [-r * 0.84, -8.2],
+      [-r * 0.84, 8.2],
+    ] as const) {
+      g.fillCircle(bx, by, 1.05);
+    }
+
+    // Heavy riveted cast-iron bathyscaphe pressure sphere (outer collar -> main shell -> sunlit bevel)
     g.fillStyle(0x24211d, 1);
-    g.fillEllipse(-r * 0.04, 0, r * 2.04, r * 1.94);
+    g.fillEllipse(-r * 0.04, 0, r * 2.08, r * 1.96);
 
-    // Main weathered cast-iron shell
     g.fillStyle(0x3e3a34, 1);
-    g.fillEllipse(-r * 0.03, 0, r * 1.9, r * 1.82);
+    g.fillEllipse(-r * 0.03, 0, r * 1.92, r * 1.82);
 
-    // Upper dome highlight
-    g.fillStyle(0x595247, 0.72);
-    g.fillEllipse(-r * 0.08, -r * 0.16, r * 1.45, r * 1.18);
+    // Sunlit upper-left cast-iron bevel
+    g.fillStyle(0x595247, 0.78);
+    g.fillEllipse(-r * 0.14, -r * 0.22, r * 1.38, r * 1.08);
+    g.lineStyle(1.2, 0x595247, 0.65);
+    g.beginPath();
+    g.arc(-r * 0.03, 0, r * 0.84, Math.PI * 0.95, Math.PI * 1.62, false);
+    g.strokePath();
 
-    // Mismatched weld-patched ochre & oxidized-iron heat plates
+    // Field-welded asymmetrical heat plates: upper-left ochre patch + lower-right oxidized-iron plate
     const ochrePatch = [
-      new Phaser.Math.Vector2(-r * 0.62, -r * 0.56),
-      new Phaser.Math.Vector2(-r * 0.04, -r * 0.68),
-      new Phaser.Math.Vector2(r * 0.06, -r * 0.28),
-      new Phaser.Math.Vector2(-r * 0.68, -r * 0.18),
+      new Phaser.Math.Vector2(-r * 0.7, -r * 0.56),
+      new Phaser.Math.Vector2(-r * 0.02, -r * 0.72),
+      new Phaser.Math.Vector2(r * 0.08, -r * 0.24),
+      new Phaser.Math.Vector2(-r * 0.74, -r * 0.14),
     ];
-    g.fillStyle(0x7d5d33, 0.88);
+    g.fillStyle(0x7d5d33, 0.94);
     g.fillPoints(ochrePatch, true, true);
-    g.lineStyle(1.1, 0x26211c, 0.82);
+    const ochreBevel = [
+      new Phaser.Math.Vector2(-r * 0.64, -r * 0.52),
+      new Phaser.Math.Vector2(-r * 0.06, -r * 0.64),
+      new Phaser.Math.Vector2(-r * 0.02, -r * 0.44),
+      new Phaser.Math.Vector2(-r * 0.66, -r * 0.36),
+    ];
+    g.fillStyle(0x87673e, 0.86);
+    g.fillPoints(ochreBevel, true, true);
+    g.lineStyle(1.3, 0x211e1a, 0.92);
     g.strokePoints(ochrePatch, true, true);
 
     const ironPatch = [
-      new Phaser.Math.Vector2(-r * 0.58, r * 0.16),
-      new Phaser.Math.Vector2(r * 0.08, r * 0.24),
-      new Phaser.Math.Vector2(-r * 0.06, r * 0.64),
-      new Phaser.Math.Vector2(-r * 0.64, r * 0.52),
+      new Phaser.Math.Vector2(-r * 0.62, r * 0.18),
+      new Phaser.Math.Vector2(r * 0.16, r * 0.26),
+      new Phaser.Math.Vector2(r * 0.02, r * 0.68),
+      new Phaser.Math.Vector2(-r * 0.68, r * 0.54),
     ];
-    g.fillStyle(0x4d3c2e, 0.9);
+    g.fillStyle(0x4d3c2e, 0.94);
     g.fillPoints(ironPatch, true, true);
-    g.lineStyle(1.1, 0x26211c, 0.82);
+    g.lineStyle(1.3, 0x211e1a, 0.9);
     g.strokePoints(ironPatch, true, true);
 
-    // Tarnished brass structural trim ring around the bathyscaphe waist
-    g.lineStyle(2.1, 0xa88a54, 0.92);
-    g.strokeEllipse(-r * 0.03, 0, r * 1.9, r * 1.82);
+    // Thick tarnished-brass equatorial waist band & vertical bulkhead seam
+    g.lineStyle(2.6, COLOR_BRASS_MID, 0.95);
+    g.strokeEllipse(-r * 0.03, 0, r * 1.92, r * 1.82);
+    g.lineStyle(1.1, COLOR_BRASS_BRIGHT, 0.86);
+    g.strokeEllipse(-r * 0.03, 0, r * 1.82, r * 1.72);
 
-    // Hull weld seam line & tiny dark rivet dots
-    g.lineStyle(1.1, 0x211e1a, 0.72);
-    g.lineBetween(-r * 0.34, -r * 0.82, -r * 0.34, r * 0.82);
+    g.lineStyle(1.4, 0x211e1a, 0.82);
+    g.lineBetween(-r * 0.36, -r * 0.84, -r * 0.36, r * 0.84);
+    g.lineStyle(1.1, COLOR_BRASS_DARK, 0.72);
+    g.lineBetween(-r * 0.31, -r * 0.82, -r * 0.31, r * 0.82);
+
+    // Corner heat-plate and perimeter rivets
     const rivetPositions: readonly [number, number][] = [
-      [-r * 0.52, -r * 0.44],
-      [-r * 0.2, -r * 0.56],
-      [-r * 0.52, r * 0.44],
-      [-r * 0.2, r * 0.56],
-      [-r * 0.72, -r * 0.12],
-      [-r * 0.72, r * 0.12],
+      [-r * 0.62, -r * 0.48],
+      [-r * 0.1, -r * 0.6],
+      [-r * 0.02, -r * 0.32],
+      [-r * 0.64, -r * 0.24],
+      [-r * 0.56, r * 0.26],
+      [r * 0.06, r * 0.34],
+      [-r * 0.04, r * 0.58],
+      [-r * 0.58, r * 0.48],
+      [-r * 0.78, -r * 0.08],
+      [-r * 0.78, r * 0.08],
     ];
-    g.fillStyle(0x1b1814, 0.9);
+    g.fillStyle(0x1b1814, 0.94);
     for (const [rx, ry] of rivetPositions) {
-      g.fillCircle(rx, ry, 1.35);
+      g.fillCircle(rx, ry, 1.25);
     }
 
-    // Curved brass-rimmed bathyscaphe glass viewport dome near the front
-    const vpX = r * 0.18;
-    g.fillStyle(0x1c1814, 1);
-    g.fillCircle(vpX, 0, 7.6);
-    g.lineStyle(2.0, COLOR_BRASS_BRIGHT, 0.96);
-    g.strokeCircle(vpX, 0, 7.2);
+    // Deep-sea bathyscaphe amber observation cupola with riveted brass bezel and guard bars
+    const vpX = r * 0.2;
+    g.fillStyle(0x1b1814, 1);
+    g.fillCircle(vpX, 0, 8.4);
+    g.fillStyle(COLOR_BRASS_DARK, 1);
+    g.fillCircle(vpX, 0, 7.8);
+    g.lineStyle(1.8, COLOR_BRASS_BRIGHT, 0.96);
+    g.strokeCircle(vpX, 0, 7.1);
 
-    g.fillStyle(0xc98f3a, 0.94);
-    g.fillCircle(vpX + 0.4, 0, 5.4);
-    g.fillStyle(0xf2d08a, 0.86);
-    g.fillEllipse(vpX + 1.2, -1.2, 5.2, 4.4);
-    g.fillStyle(0xfff8e6, 0.95);
-    g.fillCircle(vpX + 2.2, -2.0, 1.45);
+    // 6 bezel bolts around the cupola ring
+    g.fillStyle(0x1b1814, 0.92);
+    for (let i = 0; i < 6; i++) {
+      const boltAngle = (i / 6) * Phaser.Math.TAU + Math.PI / 6;
+      g.fillCircle(vpX + Math.cos(boltAngle) * 7.2, Math.sin(boltAngle) * 7.2, 0.95);
+    }
 
-    // Stubby, heavy-bore cast-iron demolition cannon mounted on the nose
+    // Multi-stop amber glass dome (#c98f3a -> #f2d08a -> #fff8e6)
+    g.fillStyle(0x4a2f15, 1);
+    g.fillCircle(vpX, 0, 5.8);
+    g.fillStyle(0xc98f3a, 0.95);
+    g.fillCircle(vpX + 0.35, 0, 5.2);
+    g.fillStyle(0xf2d08a, 0.88);
+    g.fillEllipse(vpX + 1.1, -1.1, 5.4, 4.5);
+    g.fillStyle(0xfff8e6, 0.96);
+    g.fillCircle(vpX + 2.1, -2.0, 1.45);
+
+    // Subtle crossed brass viewport guard bars
+    g.lineStyle(0.95, COLOR_BRASS_DARK, 0.78);
+    g.lineBetween(vpX - 5.2, 0, vpX + 5.2, 0);
+    g.lineBetween(vpX, -5.2, vpX, 5.2);
+    g.lineStyle(0.6, COLOR_BRASS_MID, 0.55);
+    g.lineBetween(vpX - 4.8, -0.35, vpX + 4.8, -0.35);
+
     const collarX = r * 0.56;
     const barrelStart = r * 0.68;
     const barrelLen = Math.max(9, barrelEnd - barrelStart);
+    const collarHalfH = 6.4 + 2.6 * pose.collarExpand;
+    const collarW = 7.5 + 1.8 * pose.collarExpand;
+    const barrelHalfH = 5.2 + 3.8 * pose.barrelExtend;
+    const overloadActive =
+      charge.tier === 'overload' || (charge.canOverload && charge.overloadRatio > 0);
 
-    // Thick riveted recoil collar
     g.fillStyle(0x26221e, 1);
-    g.fillRoundedRect(collarX, -6.4, 7.5, 12.8, 2.2);
-    g.lineStyle(1.3, COLOR_BRASS_MID, 0.94);
-    g.strokeRoundedRect(collarX, -6.4, 7.5, 12.8, 2.2);
+    g.fillRoundedRect(collarX, -collarHalfH, collarW, collarHalfH * 2, 2.2);
+    g.lineStyle(1.3, pose.collarExpand > 0.25 ? COLOR_BRASS_BRIGHT : COLOR_BRASS_MID, 0.94);
+    g.strokeRoundedRect(collarX, -collarHalfH, collarW, collarHalfH * 2, 2.2);
+    if (pose.collarExpand > 0.15) {
+      const lockAlpha = Phaser.Math.Clamp((pose.collarExpand - 0.15) / 0.35, 0, 1);
+      g.fillStyle(COLOR_BRASS_BRIGHT, 0.9 * lockAlpha);
+      g.fillCircle(collarX + collarW * 0.48, -(collarHalfH - 2.1), 1.25);
+      g.fillCircle(collarX + collarW * 0.48, collarHalfH - 2.1, 1.25);
+    }
+    if (pose.lockFlash > 0.01) {
+      g.lineStyle(2.0, COLOR_BRASS_BRIGHT, 0.85 * pose.lockFlash);
+      g.strokeRoundedRect(collarX - 0.8, -(collarHalfH + 0.8), collarW + 1.6, (collarHalfH + 0.8) * 2, 2.6);
+      g.lineStyle(1.2, COLOR_HEAVY_SEAM, 0.72 * pose.lockFlash);
+      g.strokeRoundedRect(collarX - 1.6, -(collarHalfH + 1.6), collarW + 3.2, (collarHalfH + 1.6) * 2, 3.0);
+    }
 
-    // Heavy-bore cast-iron cannon barrel
     g.fillStyle(0x2e2b27, 1);
-    g.fillRoundedRect(barrelStart, -5.2, barrelLen, 10.4, 1.8);
-    g.lineStyle(1.2, 0x706a60, 0.92);
-    g.strokeRoundedRect(barrelStart, -5.2, barrelLen, 10.4, 1.8);
+    g.fillRoundedRect(barrelStart, -barrelHalfH, barrelLen, barrelHalfH * 2, 1.8 + 0.5 * pose.barrelExtend);
+    g.lineStyle(1.2 + 0.3 * Math.min(1, pose.barrelExtend), 0x706a60, 0.92);
+    g.strokeRoundedRect(barrelStart, -barrelHalfH, barrelLen, barrelHalfH * 2, 1.8 + 0.5 * pose.barrelExtend);
 
-    // Tarnished brass cooling bands along the stubby barrel
     g.fillStyle(COLOR_BRASS_MID, 0.92);
-    g.fillRect(barrelStart + 2.4, -5.6, 2.4, 11.2);
-    g.fillRect(barrelStart + barrelLen * 0.56, -5.6, 2.2, 11.2);
+    g.fillRect(barrelStart + 2.4, -(barrelHalfH + 0.4), 2.4, (barrelHalfH + 0.4) * 2);
+    if (pose.shroudOpen < 0.35) {
+      g.fillStyle(COLOR_BRASS_MID, 0.92 * (1 - pose.shroudOpen / 0.35));
+      g.fillRect(barrelStart + barrelLen * 0.56, -(barrelHalfH + 0.4), 2.2, (barrelHalfH + 0.4) * 2);
+    }
 
-    // Charge / overload / thruster glow conduit strip along barrel centerline
+    if (pose.shroudOpen > 0.04 || pose.barrelExtend > 0.04) {
+      const bayVis = Phaser.Math.Clamp(Math.max(pose.shroudOpen, pose.barrelExtend) / 0.45, 0, 1);
+      const coilBayStart = barrelStart + 5.2;
+      const coilBayEnd = barrelEnd - (4.6 + 2.4 * pose.muzzleFlare);
+      const coilBayW = Math.max(4, coilBayEnd - coilBayStart);
+      const coilBayHalfH = barrelHalfH * 0.68;
+
+      g.fillStyle(0x13110f, 0.94 * bayVis);
+      g.fillRoundedRect(coilBayStart, -coilBayHalfH, coilBayW, coilBayHalfH * 2, 1.4);
+
+      const coilFreq = overloadActive ? 0.032 + 0.026 * charge.overloadRatio : 0.01;
+      for (let i = 0; i < 3; i++) {
+        const cx = coilBayStart + ((i + 0.5) / 3) * coilBayW;
+        const ignite = pose.coilIgnition[i] ?? 0;
+        const wave = 0.58 + 0.42 * Math.sin(timeMs * coilFreq - i * 1.15);
+        let coilColor = i === 1 ? 0xf6cf88 : COLOR_LEFT_HOOK;
+        if (charge.tier === 'overload') {
+          coilColor = i === 1 ? COLOR_HEAVY_SEAM : 0x67e8f9;
+        } else if (charge.canOverload && charge.overloadRatio > 0) {
+          coilColor = i === 1 && charge.overloadRatio > 0.45 ? COLOR_HEAVY_SEAM : 0x22d3ee;
+        } else if (charge.tier !== 'none') {
+          coilColor = i === 1 ? COLOR_RIGHT_HOOK : 0x67e8f9;
+        }
+
+        const barHalfH = Math.max(2.5, coilBayHalfH - 1.1);
+        if (ignite > 0.01) {
+          g.fillStyle(coilColor, (0.34 + 0.24 * charge.overloadRatio) * ignite * wave);
+          g.fillRect(cx - 2.6, -barHalfH - 0.5, 5.2, (barHalfH + 0.5) * 2);
+          g.fillStyle(coilColor, (0.76 + 0.24 * wave) * ignite);
+          g.fillRoundedRect(cx - 1.35, -barHalfH, 2.7, barHalfH * 2, 1);
+          g.fillStyle(0xffffff, (0.42 + 0.52 * charge.overloadRatio) * ignite * wave);
+          g.fillRect(cx - 0.6, -barHalfH * 0.68, 1.2, barHalfH * 1.36);
+        } else {
+          g.fillStyle(0x2a2723, 0.85 * bayVis);
+          g.fillRoundedRect(cx - 1.25, -barHalfH, 2.5, barHalfH * 2, 1);
+        }
+
+        g.fillStyle(COLOR_BRASS_DARK, 0.92 * bayVis);
+        g.fillRect(cx - 1.7, -coilBayHalfH - 0.6, 3.4, 1.6);
+        g.fillRect(cx - 1.7, coilBayHalfH - 1.0, 3.4, 1.6);
+      }
+    }
+
     let conduitColor = COLOR_LEFT_HOOK;
     let conduitAlpha = readyRatio >= 1 ? 0.68 : 0.32;
     if (isPropelling && thrustRatio > 0.02) {
       conduitColor = COLOR_RIGHT_HOOK;
       conduitAlpha = 0.7 + 0.3 * thrustRatio;
-    } else if (charge.tier === 'overload' || (charge.canOverload && charge.overloadRatio > 0)) {
+    } else if (overloadActive) {
       const overloadPulse = 0.7 + 0.3 * Math.sin(timeMs * 0.045);
       conduitColor = charge.tier === 'overload' ? COLOR_HEAVY_SEAM : COLOR_LEFT_HOOK;
       conduitAlpha = 0.88 * overloadPulse;
@@ -2968,13 +3498,104 @@ export class WorldRenderer {
     g.fillStyle(conduitColor, conduitAlpha);
     g.fillRect(barrelStart + 0.5, -1.2, barrelLen - 1, 2.4);
 
-    // Flared cast-iron muzzle rim & dark bore opening
+    if (pose.shroudOpen > 0.02) {
+      const shroudAlpha = Phaser.Math.Clamp(pose.shroudOpen / 0.24, 0, 1);
+      const shroudStart = barrelStart + 1.8;
+      const shroudEnd = barrelEnd - (4.6 + 2.2 * pose.muzzleFlare);
+      const shroudSpan = Math.max(7.5, shroudEnd - shroudStart);
+      const shroudCenterY = 5.5 + 3.2 * pose.shroudOpen;
+      const shroudThick = 3.0 + 1.0 * Math.min(1.16, pose.shroudOpen);
+
+      for (const side of [-1, 1] as const) {
+        const innerY = side * (shroudCenterY - shroudThick * 0.5);
+        const outerY = side * (shroudCenterY + shroudThick * 0.5);
+        const strutBaseY = side * Math.max(2.5, barrelHalfH * 0.52);
+
+        g.lineStyle(1.6, COLOR_BRASS_MID, 0.9 * shroudAlpha);
+        g.lineBetween(shroudStart + shroudSpan * 0.24, strutBaseY, shroudStart + shroudSpan * 0.24, innerY);
+        g.lineBetween(shroudStart + shroudSpan * 0.74, strutBaseY, shroudStart + shroudSpan * 0.74, innerY);
+
+        const shroudPoly = [
+          new Phaser.Math.Vector2(shroudStart, innerY),
+          new Phaser.Math.Vector2(shroudStart + 2.2, outerY),
+          new Phaser.Math.Vector2(shroudEnd - 1.6, outerY),
+          new Phaser.Math.Vector2(shroudEnd + 1.2, innerY),
+        ];
+        g.fillStyle(0x3a352e, 0.98 * shroudAlpha);
+        g.fillPoints(shroudPoly, true, true);
+        g.lineStyle(1.1, 0x1b1814, 0.88 * shroudAlpha);
+        g.strokePoints(shroudPoly, true, true);
+        g.lineStyle(1.8, COLOR_BRASS_BRIGHT, 0.96 * shroudAlpha);
+        g.lineBetween(shroudStart + 2.2, outerY, shroudEnd - 1.6, outerY);
+
+        const pipColor =
+          charge.tier === 'overload' ? COLOR_HEAVY_SEAM : overloadActive ? 0x67e8f9 : COLOR_LEFT_HOOK;
+        g.fillStyle(pipColor, 0.9 * shroudAlpha);
+        g.fillCircle(shroudEnd - 2.6, side * shroudCenterY, 1.25);
+      }
+    }
+
+    const muzzleW = 4.2 + 3.2 * pose.muzzleFlare;
+    const muzzleHalfH = 6.2 + 4.4 * pose.muzzleFlare;
+    const muzzleLeft = barrelEnd - muzzleW + 0.6;
     g.fillStyle(0x3e3a34, 1);
-    g.fillRoundedRect(barrelEnd - 3.6, -6.2, 4.2, 12.4, 1.5);
-    g.lineStyle(1.2, COLOR_BRASS_BRIGHT, 0.94);
-    g.strokeRoundedRect(barrelEnd - 3.6, -6.2, 4.2, 12.4, 1.5);
+    g.fillRoundedRect(muzzleLeft, -muzzleHalfH, muzzleW, muzzleHalfH * 2, 1.5 + 0.4 * pose.muzzleFlare);
+    g.lineStyle(1.2 + 0.35 * Math.min(1, pose.muzzleFlare), COLOR_BRASS_BRIGHT, 0.95);
+    g.strokeRoundedRect(muzzleLeft, -muzzleHalfH, muzzleW, muzzleHalfH * 2, 1.5 + 0.4 * pose.muzzleFlare);
+    if (pose.lockFlash > 0.01) {
+      g.lineStyle(2.1, COLOR_BRASS_BRIGHT, 0.88 * pose.lockFlash);
+      g.strokeRoundedRect(
+        muzzleLeft - 0.9,
+        -(muzzleHalfH + 0.9),
+        muzzleW + 1.8,
+        (muzzleHalfH + 0.9) * 2,
+        2.1,
+      );
+      g.lineStyle(1.3, COLOR_HEAVY_SEAM, 0.82 * pose.lockFlash);
+      g.strokeRoundedRect(
+        muzzleLeft - 1.8,
+        -(muzzleHalfH + 1.8),
+        muzzleW + 3.6,
+        (muzzleHalfH + 1.8) * 2,
+        2.6,
+      );
+    }
+
+    if (pose.muzzleFlare > 0.14) {
+      const ventAlpha = Phaser.Math.Clamp((pose.muzzleFlare - 0.14) / 0.35, 0, 1);
+      const ventGlow = overloadActive ? COLOR_HEAVY_SEAM : COLOR_LEFT_HOOK;
+      const ventPulse = 0.62 + 0.38 * Math.sin(timeMs * (overloadActive ? 0.04 : 0.014));
+      for (const side of [-1, 1] as const) {
+        const vy = side * (muzzleHalfH - 2.4) - 1.0;
+        g.fillStyle(0x12100e, 0.96 * ventAlpha);
+        g.fillRect(muzzleLeft + 1.1, vy, Math.max(2.2, muzzleW - 2.4), 2.0);
+        g.fillStyle(ventGlow, (0.62 + 0.35 * charge.overloadRatio) * ventAlpha * ventPulse);
+        g.fillRect(muzzleLeft + 1.5, vy + 0.4, Math.max(1.4, muzzleW - 3.2), 1.2);
+      }
+    }
+
+    const boreHalfH = 3.2 + 2.0 * pose.muzzleFlare;
+    const boreW = 2.4 + 0.8 * pose.muzzleFlare;
+    const boreX = barrelEnd - 1.6 - 0.8 * pose.muzzleFlare;
     g.fillStyle(0x0f0e0c, 1);
-    g.fillRect(barrelEnd - 1.6, -3.2, 2.4, 6.4);
+    g.fillRect(boreX, -boreHalfH, boreW, boreHalfH * 2);
+    if (pose.muzzleFlare > 0.08) {
+      const borePulse = 0.68 + 0.32 * Math.sin(timeMs * (overloadActive ? 0.042 : 0.015));
+      const boreAlpha =
+        Phaser.Math.Clamp((pose.muzzleFlare - 0.08) / 0.4, 0, 1) *
+        (0.58 + 0.42 * charge.overloadRatio) *
+        borePulse;
+      const boreColor =
+        charge.tier === 'overload'
+          ? COLOR_HEAVY_SEAM
+          : charge.overloadRatio > 0
+            ? 0x67e8f9
+            : COLOR_LEFT_HOOK;
+      g.fillStyle(boreColor, boreAlpha);
+      g.fillRoundedRect(boreX + 0.35, -(boreHalfH - 0.8), boreW - 0.4, (boreHalfH - 0.8) * 2, 1.0);
+      g.fillStyle(0xffffff, boreAlpha * (0.55 + 0.4 * charge.overloadRatio));
+      g.fillRect(boreX + 0.7, -(boreHalfH * 0.45), Math.max(0.9, boreW - 1.1), boreHalfH * 0.9);
+    }
 
     g.restore();
 
@@ -3064,6 +3685,83 @@ export class WorldRenderer {
     if (!isPropelling) {
       this.drawRobotShield(g, robot, timeMs);
     }
+  }
+
+  private getActiveCannonMorphPose(
+    robot: RobotSnapshot,
+    phaseKind: RunPhase['kind'],
+  ): CannonMorphPose {
+    if (phaseKind === 'propelling') {
+      return evaluateCannonMorphPose(createCannonMorphState(), 0);
+    }
+    return evaluateCannonMorphPose(
+      this.cannonMorph,
+      robot.cannonCharge.canOverload ? robot.cannonCharge.overloadRatio : 0,
+    );
+  }
+
+  private emitOverloadDeploySparks(robot: RobotSnapshot): void {
+    const cosA = Math.cos(robot.aimAngle);
+    const sinA = Math.sin(robot.aimAngle);
+    const perpX = -sinA;
+    const perpY = cosA;
+    const collarDist = robot.radius * 0.72;
+    const collarPos: Vec2 = {
+      x: robot.position.x + cosA * collarDist,
+      y: robot.position.y + sinA * collarDist,
+    };
+
+    for (const side of [-1, 1] as const) {
+      const ventDir: Vec2 = {
+        x: cosA * 0.35 + perpX * side,
+        y: sinA * 0.35 + perpY * side,
+      };
+      this.spawnSparks(collarPos, ventDir, COLOR_BRASS_BRIGHT, 5, 135, 0.22);
+      this.spawnSparks(collarPos, ventDir, 0x67e8f9, 4, 165, 0.24);
+    }
+
+    this.particles.push({
+      kind: 'ring',
+      x: collarPos.x,
+      y: collarPos.y,
+      startRadius: 5,
+      endRadius: 22,
+      color: COLOR_LEFT_HOOK,
+      age: 0,
+      maxAge: 0.22,
+    });
+  }
+
+  private emitOverloadLockSparks(robot: RobotSnapshot): void {
+    const cosA = Math.cos(robot.aimAngle);
+    const sinA = Math.sin(robot.aimAngle);
+    const perpX = -sinA;
+    const perpY = cosA;
+    const muzzleDist = CANNON_MUZZLE_OFFSET + 14;
+    const muzzlePos: Vec2 = {
+      x: robot.position.x + cosA * muzzleDist,
+      y: robot.position.y + sinA * muzzleDist,
+    };
+
+    for (const side of [-1, 1] as const) {
+      const ventDir: Vec2 = {
+        x: cosA * 0.28 + perpX * side,
+        y: sinA * 0.28 + perpY * side,
+      };
+      this.spawnSparks(muzzlePos, ventDir, COLOR_BRASS_BRIGHT, 5, 150, 0.2);
+      this.spawnSparks(muzzlePos, ventDir, COLOR_HEAVY_SEAM, 5, 180, 0.22);
+    }
+
+    this.particles.push({
+      kind: 'ring',
+      x: muzzlePos.x,
+      y: muzzlePos.y,
+      startRadius: 4,
+      endRadius: 20,
+      color: COLOR_HEAVY_SEAM,
+      age: 0,
+      maxAge: 0.2,
+    });
   }
 
   private drawRobotWalkingLegs(
@@ -3182,6 +3880,8 @@ export class WorldRenderer {
   ): void {
     const accent = hookAccentColor(hand);
     const isDamaged = hook.kind === 'damaged';
+    const isRetracting = hook.kind === 'retracting';
+    const handDir = hand === 'left' ? -1 : 1;
 
     g.save();
     g.translateCanvas(pos.x, pos.y);
@@ -3190,22 +3890,44 @@ export class WorldRenderer {
     // Cast-iron industrial winch-boom housing
     g.fillStyle(0x24201c, 1);
     g.fillRoundedRect(-6.2, -5.8, 12.4, 11.6, 3.0);
-    g.lineStyle(1.4, isDamaged ? 0x6b6052 : COLOR_BRASS_BRIGHT, 0.95);
+    g.lineStyle(
+      1.4,
+      isDamaged ? COLOR_HAZARD : isRetracting ? 0xd4a853 : COLOR_BRASS_BRIGHT,
+      0.95,
+    );
     g.strokeRoundedRect(-6.2, -5.8, 12.4, 11.6, 3.0);
 
     // Cable drum & brass collar
     g.fillStyle(0x3a342d, 1);
     g.fillCircle(0, 0, 3.8);
-    g.lineStyle(1.6, isDamaged ? 0x52493f : accent, 0.95);
+    g.lineStyle(
+      1.6,
+      isDamaged ? 0xf59e0b : isRetracting ? 0xd4a853 : accent,
+      0.95,
+    );
     g.strokeCircle(0, 0, 3.8);
 
     if (isDamaged) {
       const warnPulse = 0.55 + 0.45 * Math.sin(timeMs * 0.02);
-      g.fillStyle(COLOR_HAZARD, 0.35 * warnPulse);
+      g.fillStyle(COLOR_HAZARD, 0.28 * warnPulse);
       g.fillCircle(0, 0, 5.2);
-      g.lineStyle(1.5, 0xf6cf88, 0.9 * warnPulse);
-      g.lineBetween(-2.2, -2.2, 2.2, 2.2);
-      g.lineBetween(-2.2, 2.2, 2.2, -2.2);
+      const spin = -timeMs * 0.005 * handDir;
+      g.lineStyle(1.1, 0xf59e0b, 0.92);
+      for (let s = 0; s < 3; s++) {
+        const a = spin + (s * Phaser.Math.TAU) / 3;
+        g.lineBetween(0, 0, Math.cos(a) * 3.4, Math.sin(a) * 3.4);
+      }
+      g.fillStyle(COLOR_HAZARD, 0.95);
+      g.fillCircle(0, 0, 1.3);
+    } else if (isRetracting) {
+      const spin = -timeMs * 0.011 * handDir;
+      g.lineStyle(1.1, 0xf6cf88, 0.92);
+      for (let s = 0; s < 3; s++) {
+        const a = spin + (s * Phaser.Math.TAU) / 3;
+        g.lineBetween(0, 0, Math.cos(a) * 3.4, Math.sin(a) * 3.4);
+      }
+      g.fillStyle(accent, 0.9);
+      g.fillCircle(0, 0, 1.3);
     } else {
       g.fillStyle(accent, 0.95);
       g.fillCircle(0, 0, 1.6);
@@ -3278,7 +4000,7 @@ export class WorldRenderer {
       if (speed > 1) {
         const ux = proj.velocity.x / speed;
         const uy = proj.velocity.y / speed;
-        g.lineStyle(proj.radius * 2.1, 0xe879f9, 0.34);
+        g.lineStyle(proj.radius * 2.1, COLOR_OVERLOAD_ARC, 0.34);
         g.lineBetween(
           proj.position.x - ux * 54,
           proj.position.y - uy * 54,
@@ -3301,11 +4023,11 @@ export class WorldRenderer {
         );
       }
 
-      g.fillStyle(0xe879f9, 0.24);
+      g.fillStyle(COLOR_OVERLOAD_ARC, 0.24);
       g.fillCircle(proj.position.x, proj.position.y, proj.radius * 2.2);
       g.fillStyle(0x22d3ee, 0.48);
       g.fillCircle(proj.position.x, proj.position.y, proj.radius * 1.45);
-      g.lineStyle(2.2, 0xe879f9, 0.85);
+      g.lineStyle(2.2, COLOR_OVERLOAD_ARC, 0.85);
       g.strokeCircle(proj.position.x, proj.position.y, proj.radius * 1.65);
       g.lineStyle(1.8, 0x22d3ee, 0.92);
       g.strokeCircle(proj.position.x, proj.position.y, proj.radius * 1.15);
@@ -3963,6 +4685,17 @@ export class WorldRenderer {
           g.strokePoints(pts, true, true);
           break;
         }
+        case 'dust': {
+          const eased = 1 - Math.pow(1 - progress, 2);
+          const r = p.startRadius + (p.endRadius - p.startRadius) * eased;
+          const fadeIn = Math.sin(Math.min(1, progress * 4) * (Math.PI * 0.5));
+          const puffAlpha = 0.42 * alpha * fadeIn;
+          g.fillStyle(p.color, puffAlpha);
+          g.fillCircle(p.x, p.y, r);
+          g.fillStyle(0xb5ac9e, puffAlpha * 0.45);
+          g.fillCircle(p.x - r * 0.2, p.y - r * 0.2, r * 0.54);
+          break;
+        }
         case 'ring': {
           const r = p.startRadius + (p.endRadius - p.startRadius) * progress;
           g.lineStyle(2.5 * alpha, p.color, alpha);
@@ -3992,26 +4725,83 @@ export class WorldRenderer {
           break;
         }
         case 'latch': {
-          const arcR = 8 + 24 * progress;
-          const span = 1.15;
-          g.lineStyle(3.0 * alpha, p.color, alpha);
+          const crackGrow = Math.min(1, progress / 0.22);
+          const crackFade = Math.max(0, 1 - Math.max(0, progress - 0.14) / 0.86);
+          const seamFade = Math.max(0, 1 - progress / 0.75);
+          for (let i = 0; i < 5; i++) {
+            const baseA =
+              p.normalAngle + Math.PI + (i - 2) * 0.68 + Math.sin(p.seed + i * 2.17) * 0.18;
+            const len = (17 + ((i * 7) % 11)) * crackGrow;
+            const kink1 = (i % 2 === 0 ? 1 : -1) * 0.22;
+            const kink2 = -kink1 * 0.85;
+            const p1x = p.x + Math.cos(baseA) * (len * 0.38);
+            const p1y = p.y + Math.sin(baseA) * (len * 0.38);
+            const p2x = p1x + Math.cos(baseA + kink1) * (len * 0.34);
+            const p2y = p1y + Math.sin(baseA + kink1) * (len * 0.34);
+            const p3x = p2x + Math.cos(baseA + kink2) * (len * 0.32);
+            const p3y = p2y + Math.sin(baseA + kink2) * (len * 0.32);
+
+            g.lineStyle(3.1 * crackFade, 0x141210, 0.92 * crackFade);
+            g.lineBetween(p.x, p.y, p1x, p1y);
+            g.lineBetween(p1x, p1y, p2x, p2y);
+            g.lineBetween(p2x, p2y, p3x, p3y);
+
+            if (seamFade > 0.02) {
+              g.lineStyle(1.35 * seamFade, i % 2 === 0 ? p.color : COLOR_BRASS_BRIGHT, 0.9 * seamFade);
+              g.lineBetween(p.x, p.y, p1x, p1y);
+              g.lineBetween(p1x, p1y, p2x, p2y);
+            }
+          }
+
+          const shockT = 1 - Math.pow(1 - progress, 2.2);
+          const arcR = 7 + 30 * shockT;
+          const span = 1.25 - 0.18 * shockT;
+          g.lineStyle(3.4 * alpha, p.color, alpha);
           g.beginPath();
           g.arc(p.x, p.y, arcR, p.normalAngle - span, p.normalAngle + span, false);
           g.strokePath();
-          g.lineStyle(1.6 * alpha, 0xffffff, alpha * 0.9);
+          g.lineStyle(1.8 * alpha, 0xffffff, alpha * 0.92);
           g.beginPath();
-          g.arc(p.x, p.y, arcR * 0.72, p.normalAngle - span * 0.8, p.normalAngle + span * 0.8, false);
+          g.arc(p.x, p.y, arcR * 0.72, p.normalAngle - span * 0.82, p.normalAngle + span * 0.82, false);
           g.strokePath();
+
+          if (progress < 0.28) {
+            const flashAlpha = 1 - progress / 0.28;
+            g.fillStyle(0xfff8e6, 0.85 * flashAlpha);
+            g.fillCircle(p.x, p.y, 7.2 * flashAlpha);
+          }
+
+          const snapT = Math.min(1, progress / 0.42);
+          const snapEase = 1 - Math.pow(1 - snapT, 3);
+          const chevronDist = 24 - 15.5 * snapEase;
+          const chevronAlpha = Math.max(0, 1 - Math.max(0, progress - 0.22) / 0.78);
+          const chevronArm = 6.8;
           for (const side of [-1, 1] as const) {
-            const a = p.normalAngle + side * 0.75;
-            const r0 = 5 + 8 * progress;
-            const r1 = 12 + 18 * progress;
-            g.lineStyle(2.0 * alpha, COLOR_BRASS_BRIGHT, alpha);
+            const approachA = p.normalAngle + side * (Math.PI * 0.5);
+            const tipX = p.x + Math.cos(approachA) * chevronDist;
+            const tipY = p.y + Math.sin(approachA) * chevronDist;
+            const arm1A = approachA - 0.58;
+            const arm2A = approachA + 0.58;
+            const a1x = tipX + Math.cos(arm1A) * chevronArm;
+            const a1y = tipY + Math.sin(arm1A) * chevronArm;
+            const a2x = tipX + Math.cos(arm2A) * chevronArm;
+            const a2y = tipY + Math.sin(arm2A) * chevronArm;
+
+            g.lineStyle(2.6 * chevronAlpha, COLOR_BRASS_BRIGHT, chevronAlpha);
+            g.lineBetween(a1x, a1y, tipX, tipY);
+            g.lineBetween(a2x, a2y, tipX, tipY);
+            g.lineStyle(1.3 * chevronAlpha, 0xffffff, chevronAlpha * 0.92);
             g.lineBetween(
-              p.x + Math.cos(a) * r0,
-              p.y + Math.sin(a) * r0,
-              p.x + Math.cos(a) * r1,
-              p.y + Math.sin(a) * r1,
+              tipX + Math.cos(arm1A) * (chevronArm * 0.55),
+              tipY + Math.sin(arm1A) * (chevronArm * 0.55),
+              tipX,
+              tipY,
+            );
+            g.lineBetween(
+              tipX + Math.cos(arm2A) * (chevronArm * 0.55),
+              tipY + Math.sin(arm2A) * (chevronArm * 0.55),
+              tipX,
+              tipY,
             );
           }
           break;
@@ -4102,12 +4892,12 @@ export class WorldRenderer {
         y: origin.y,
         startRadius: 4,
         endRadius: 40,
-        color: 0xe879f9,
+        color: COLOR_OVERLOAD_ARC,
         age: 0,
         maxAge: 0.2,
       });
       this.spawnSparks(origin, direction, 0x22d3ee, 16, 360, 0.34);
-      this.spawnSparks(origin, direction, 0xe879f9, 10, 300, 0.3);
+      this.spawnSparks(origin, direction, COLOR_OVERLOAD_ARC, 10, 300, 0.3);
       this.spawnSparks(origin, opposite, 0xffffff, 10, 220, 0.28);
       return;
     }
@@ -4152,7 +4942,7 @@ export class WorldRenderer {
     const shardColor = isHeavy ? COLOR_HEAVY_INNER : COLOR_BREAKABLE_INNER;
     const rimColor = isHeavy ? COLOR_HEAVY_SEAM : COLOR_BREAKABLE_CRACK;
     const sparkColor = isHeavy ? COLOR_HEAVY_RIM : 0xfbbf24;
-    const ringColor = isHeavy ? 0xe879f9 : 0xf97316;
+    const ringColor = isHeavy ? COLOR_OVERLOAD_ARC : 0xf97316;
 
     const shardCount = Math.max(7, Math.min(18, Math.round(radius * (isHeavy ? 0.38 : 0.32))));
     for (let i = 0; i < shardCount; i++) {

@@ -46,8 +46,7 @@ import {
   HOOK_MIN_CHAIN_LENGTH,
   HOOK_REEL_PULL_ACCEL,
   HOOK_REEL_SPEED,
-  HOOK_RETRACT_SNAP_DISTANCE,
-  HOOK_RETRACT_SPEED,
+  HOOK_SEVERED_MIN_STUB_LENGTH,
   HOOK_SOLVER_ITERATIONS,
   MAX_ASTEROID_DENSITY,
   MAX_CHAIN_DISABLE_MS,
@@ -55,6 +54,7 @@ import {
   MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
+  MAX_HOOK_RETRACT_TIME_MS,
   MAX_OVERLOAD_EXPLOSION_RATIO,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_ROBOT_SPEED,
@@ -65,6 +65,7 @@ import {
   MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
+  MIN_HOOK_RETRACT_TIME_MS,
   MIN_OVERLOAD_EXPLOSION_RATIO,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
@@ -278,6 +279,11 @@ function normalizeDevParams(
       patch?.hookReelSpeed ?? base.hookReelSpeed,
       MIN_HOOK_REEL_SPEED,
       MAX_HOOK_REEL_SPEED,
+    ),
+    hookRetractTimeMs: clamp(
+      patch?.hookRetractTimeMs ?? base.hookRetractTimeMs,
+      MIN_HOOK_RETRACT_TIME_MS,
+      MAX_HOOK_RETRACT_TIME_MS,
     ),
     hookRepairTimeMs: clamp(
       patch?.hookRepairTimeMs ?? base.hookRepairTimeMs,
@@ -1048,6 +1054,27 @@ export class GameWorld {
     Matter.Body.setAngularVelocity(this.robotBody, 0);
   }
 
+  private createRetractingHook(
+    hand: HookHand,
+    startPos: Vec2,
+  ): Extract<HookState, { kind: 'retracting' }> {
+    const shoulder = computeShoulderWorldPosition(
+      this.robotBody.position,
+      this.aimAngle,
+      hand,
+    );
+    const startOffset = sub(startPos, shoulder);
+    const totalMs = this.devParams.hookRetractTimeMs;
+    return {
+      kind: 'retracting',
+      position: startPos,
+      initialDistance: Math.max(1, length(startOffset)),
+      remainingMs: totalMs,
+      totalMs,
+      startOffset,
+    };
+  }
+
   private handleHookToggle(
     hand: HookHand,
     aimWorld: Vec2,
@@ -1056,8 +1083,7 @@ export class GameWorld {
   ): void {
     const hook = this.hooks[hand];
     switch (hook.kind) {
-      case 'stowed':
-      case 'retracting': {
+      case 'stowed': {
         const shoulder = computeShoulderWorldPosition(
           this.robotBody.position,
           this.aimAngle,
@@ -1085,10 +1111,7 @@ export class GameWorld {
         return;
       }
       case 'flying': {
-        this.hooks[hand] = {
-          kind: 'retracting',
-          position: hook.position,
-        };
+        this.hooks[hand] = this.createRetractingHook(hand, hook.position);
         this.hookHoldSinceLaunch[hand] = false;
         events.push({
           kind: 'hookReleased',
@@ -1098,10 +1121,7 @@ export class GameWorld {
         return;
       }
       case 'anchored': {
-        this.hooks[hand] = {
-          kind: 'retracting',
-          position: hook.worldAnchor,
-        };
+        this.hooks[hand] = this.createRetractingHook(hand, hook.worldAnchor);
         this.hookHoldSinceLaunch[hand] = false;
         this.relaxSiblingHookAfterRelease(hand);
         events.push({
@@ -1111,6 +1131,7 @@ export class GameWorld {
         });
         return;
       }
+      case 'retracting':
       case 'damaged':
         return;
       default: {
@@ -1121,7 +1142,10 @@ export class GameWorld {
   }
 
   private canOverloadCannon(): boolean {
-    return this.hooks.left.kind === 'anchored' && this.hooks.right.kind === 'anchored';
+    return (
+      this.walking.kind === 'walking' ||
+      (this.hooks.left.kind === 'anchored' && this.hooks.right.kind === 'anchored')
+    );
   }
 
   private clampCannonChargeForHooks(): void {
@@ -1363,10 +1387,7 @@ export class GameWorld {
           const asteroidHit = this.findEarliestAsteroidHit(start, end, 0);
           const enemyHit = this.findEarliestEnemyHit(start, end, 0);
           if (enemyHit && (!asteroidHit || enemyHit.t < asteroidHit.t)) {
-            this.hooks[hand] = {
-              kind: 'retracting',
-              position: enemyHit.point,
-            };
+            this.hooks[hand] = this.createRetractingHook(hand, enemyHit.point);
             this.hookHoldSinceLaunch[hand] = false;
             if (enemyHit.enemy.tier !== 'big') {
               enemyHit.enemy.disabledMs = this.devParams.chainDisableMs;
@@ -1427,10 +1448,7 @@ export class GameWorld {
               traveledDistance >= this.devParams.hookMaxChainLength ||
               distance(shoulder, end) >= this.devParams.hookMaxChainLength
             ) {
-              this.hooks[hand] = {
-                kind: 'retracting',
-                position: end,
-              };
+              this.hooks[hand] = this.createRetractingHook(hand, end);
               this.hookHoldSinceLaunch[hand] = false;
               events.push({
                 kind: 'hookReleased',
@@ -1449,20 +1467,23 @@ export class GameWorld {
           break;
         }
         case 'retracting': {
+          const remainingMs = hook.remainingMs - dtMs;
           const shoulder = computeShoulderWorldPosition(
             this.robotBody.position,
             this.aimAngle,
             hand,
           );
-          const toShoulder = sub(shoulder, hook.position);
-          const dist = length(toShoulder);
-          const stepDist = HOOK_RETRACT_SPEED * dtSec;
-          if (dist <= Math.max(stepDist, HOOK_RETRACT_SNAP_DISTANCE)) {
+          if (remainingMs <= 0) {
             this.hooks[hand] = { kind: 'stowed' };
           } else {
+            const ratio = hook.totalMs > 0 ? clamp(remainingMs / hook.totalMs, 0, 1) : 0;
             this.hooks[hand] = {
               kind: 'retracting',
-              position: add(hook.position, scale(toShoulder, stepDist / dist)),
+              position: add(shoulder, scale(hook.startOffset, ratio)),
+              initialDistance: hook.initialDistance,
+              remainingMs,
+              totalMs: hook.totalMs,
+              startOffset: hook.startOffset,
             };
           }
           break;
@@ -1473,10 +1494,7 @@ export class GameWorld {
           }
           const ast = this.asteroids.get(hook.asteroidId);
           if (!ast) {
-            this.hooks[hand] = {
-              kind: 'retracting',
-              position: hook.worldAnchor,
-            };
+            this.hooks[hand] = this.createRetractingHook(hand, hook.worldAnchor);
             this.hookHoldSinceLaunch[hand] = false;
             events.push({
               kind: 'hookReleased',
@@ -1553,22 +1571,26 @@ export class GameWorld {
         }
         case 'damaged': {
           const remainingMs = hook.remainingMs - dtMs;
+          const shoulder = computeShoulderWorldPosition(
+            this.robotBody.position,
+            this.aimAngle,
+            hand,
+          );
           if (remainingMs <= 0) {
             this.hooks[hand] = { kind: 'stowed' };
             events.push({
               kind: 'hookRepaired',
               hand,
-              position: computeShoulderWorldPosition(
-                this.robotBody.position,
-                this.aimAngle,
-                hand,
-              ),
+              position: shoulder,
             });
           } else {
+            const ratio = hook.totalMs > 0 ? clamp(remainingMs / hook.totalMs, 0, 1) : 0;
             this.hooks[hand] = {
               kind: 'damaged',
               remainingMs,
               totalMs: hook.totalMs,
+              startOffset: hook.startOffset,
+              position: add(shoulder, scale(hook.startOffset, ratio)),
             };
           }
           break;
@@ -2135,16 +2157,39 @@ export class GameWorld {
             continue;
           }
           if (this.devParams.hookRepairTimeMs > 0) {
+            const totalMs = Math.max(
+              this.devParams.hookRepairTimeMs,
+              this.devParams.hookRetractTimeMs * 2,
+            );
+            const shoulder = computeShoulderWorldPosition(
+              this.robotBody.position,
+              this.aimAngle,
+              chainHit.hand,
+            );
+            const rawOffset = sub(chainHit.point, shoulder);
+            let startOffset = rawOffset;
+            if (length(rawOffset) < HOOK_SEVERED_MIN_STUB_LENGTH) {
+              const fallbackVec = sub(chainHit.tip, shoulder);
+              const dir =
+                lengthSq(rawOffset) > 1e-6
+                  ? normalize(rawOffset)
+                  : lengthSq(fallbackVec) > 1e-6
+                    ? normalize(fallbackVec)
+                    : { x: Math.cos(this.aimAngle), y: Math.sin(this.aimAngle) };
+              startOffset = scale(dir, HOOK_SEVERED_MIN_STUB_LENGTH);
+            }
             this.hooks[chainHit.hand] = {
               kind: 'damaged',
-              remainingMs: this.devParams.hookRepairTimeMs,
-              totalMs: this.devParams.hookRepairTimeMs,
+              remainingMs: totalMs,
+              totalMs,
+              startOffset,
+              position: add(shoulder, startOffset),
             };
           } else {
-            this.hooks[chainHit.hand] = {
-              kind: 'retracting',
-              position: chainHit.tip,
-            };
+            this.hooks[chainHit.hand] = this.createRetractingHook(
+              chainHit.hand,
+              chainHit.tip,
+            );
           }
           this.hookHoldSinceLaunch[chainHit.hand] = false;
           if (chainHit.wasAnchored) {
@@ -2615,10 +2660,7 @@ export class GameWorld {
     for (const hand of HANDS) {
       const hook = this.hooks[hand];
       if (hook.kind === 'anchored' && hook.asteroidId === ast.id) {
-        this.hooks[hand] = {
-          kind: 'retracting',
-          position: hook.worldAnchor,
-        };
+        this.hooks[hand] = this.createRetractingHook(hand, hook.worldAnchor);
         this.hookHoldSinceLaunch[hand] = false;
         this.relaxSiblingHookAfterRelease(hand);
         events.push({

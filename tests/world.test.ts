@@ -17,6 +17,7 @@ import {
   HEAL_BREAKABLE,
   HEAL_HEAVY_BREAKABLE,
   HOOK_MAX_CHAIN_LENGTH,
+  HOOK_SEVERED_MIN_STUB_LENGTH,
   MAX_ASTEROID_DENSITY,
   MAX_CHAIN_DISABLE_MS,
   MAX_ENEMY_DENSITY,
@@ -52,6 +53,7 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../src/game/config';
+import { computeShoulderWorldPosition } from '../src/game/hooks';
 import { distance } from '../src/game/math';
 import { STAGES } from '../src/game/stages';
 import {
@@ -1940,12 +1942,21 @@ describe('GameWorld', () => {
     }
     expect(severedEvent).toBeDefined();
     expect(damagedRobot).toBe(false);
-    const damagedHook = enemyWorld.getSnapshot().robot.hooks.left;
-    expect(damagedHook).toEqual({
-      kind: 'damaged',
-      remainingMs: DEFAULT_HOOK_REPAIR_TIME_MS,
-      totalMs: DEFAULT_HOOK_REPAIR_TIME_MS,
-    });
+    const damagedSnap = enemyWorld.getSnapshot();
+    const damagedHook = damagedSnap.robot.hooks.left;
+    expect(damagedHook.kind).toBe('damaged');
+    if (damagedHook.kind !== 'damaged') {
+      throw new Error('Expected left hook to be damaged');
+    }
+    expect(damagedHook.remainingMs).toBe(DEFAULT_HOOK_REPAIR_TIME_MS);
+    expect(damagedHook.totalMs).toBe(DEFAULT_HOOK_REPAIR_TIME_MS);
+    const initialShoulder = computeShoulderWorldPosition(
+      damagedSnap.robot.position,
+      damagedSnap.robot.aimAngle,
+      'left',
+    );
+    const initialTipDist = distance(initialShoulder, damagedHook.position);
+    expect(initialTipDist).toBeGreaterThanOrEqual(HOOK_SEVERED_MIN_STUB_LENGTH - 1e-3);
     expect(enemyWorld.getSnapshot().projectiles.filter((p) => p.owner === 'enemy')).toHaveLength(0);
 
     const ignoredEvents = enemyWorld.step({
@@ -1955,16 +1966,36 @@ describe('GameWorld', () => {
       fireCannon: false,
     });
     expect(ignoredEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(false);
-    const stillDamaged = enemyWorld.getSnapshot().robot.hooks.left;
+    const stillSnap = enemyWorld.getSnapshot();
+    const stillDamaged = stillSnap.robot.hooks.left;
     expect(stillDamaged.kind).toBe('damaged');
     if (stillDamaged.kind === 'damaged') {
       expect(stillDamaged.remainingMs).toBeLessThan(DEFAULT_HOOK_REPAIR_TIME_MS);
+      const nextShoulder = computeShoulderWorldPosition(
+        stillSnap.robot.position,
+        stillSnap.robot.aimAngle,
+        'left',
+      );
+      expect(distance(nextShoulder, stillDamaged.position)).toBeLessThan(initialTipDist);
     }
 
     let repairedEvent: Extract<WorldEvent, { kind: 'hookRepaired' }> | undefined;
+    let prevDist = initialTipDist;
     const repairSteps = Math.ceil(DEFAULT_HOOK_REPAIR_TIME_MS / FIXED_DT_MS) + 5;
     for (let i = 0; i < repairSteps; i++) {
       const evs = enemyWorld.step(idleInput({ x: 520, y: 200 }));
+      const stepSnap = enemyWorld.getSnapshot();
+      const stepHook = stepSnap.robot.hooks.left;
+      if (stepHook.kind === 'damaged') {
+        const stepShoulder = computeShoulderWorldPosition(
+          stepSnap.robot.position,
+          stepSnap.robot.aimAngle,
+          'left',
+        );
+        const stepDist = distance(stepShoulder, stepHook.position);
+        expect(stepDist).toBeLessThanOrEqual(prevDist + 1e-6);
+        prevDist = stepDist;
+      }
       const found = evs.find(
         (e): e is Extract<WorldEvent, { kind: 'hookRepaired' }> =>
           e.kind === 'hookRepaired' && e.hand === 'left',
@@ -3541,5 +3572,430 @@ describe('GameWorld', () => {
     expect(afterSnap.enemies.some((e) => e.id === nearEnemyId)).toBe(false);
     expect(afterSnap.asteroids.some((a) => a.id === nearBreakId)).toBe(false);
     expect(afterSnap.enemies.some((e) => e.id === farEnemyId)).toBe(true);
+  });
+
+  it('enables cannon overload in walking mode with stowed hooks, fires AoE without recoil knockoff, and clamps charge on walk exit', () => {
+    const hostId = createAsteroidId('walk-overload-host');
+    const targetId = createAsteroidId('walk-overload-target');
+    const splashBreakId = createAsteroidId('walk-overload-splash');
+
+    const makeStage = () =>
+      makeSandboxStage({
+        scrollSpeed: 0,
+        robotSpawn: { x: 300, y: 360 },
+        asteroids: [
+          { id: hostId, kind: 'anchor', x: 420, y: 360, radius: 40 },
+          { id: targetId, kind: 'anchor', x: 120, y: 360, radius: 34 },
+          { id: splashBreakId, kind: 'breakable', x: 120, y: 445, radius: 24, hp: 3 },
+        ],
+      });
+
+    const enterWalkingMode = (world: GameWorld): void => {
+      world.step({
+        aimWorld: { x: 420, y: 360 },
+        toggleLeftHook: true,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      for (let i = 0; i < 120; i++) {
+        world.step({
+          aimWorld: { x: 420, y: 360 },
+          toggleLeftHook: false,
+          toggleRightHook: false,
+          fireCannon: false,
+          holdLeftHook: true,
+        });
+        if (world.getSnapshot().robot.walking.kind === 'walking') {
+          break;
+        }
+      }
+    };
+
+    const world = new GameWorld([makeStage()]);
+    enterWalkingMode(world);
+
+    const walkSnap = world.getSnapshot();
+    expect(walkSnap.robot.walking.kind).toBe('walking');
+    expect(walkSnap.robot.hooks.left.kind).toBe('stowed');
+    expect(walkSnap.robot.hooks.right.kind).toBe('stowed');
+    expect(walkSnap.robot.cannonCharge.canOverload).toBe(true);
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      world.step({
+        aimWorld: { x: 120, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+
+    const chargedSnap = world.getSnapshot();
+    expect(chargedSnap.robot.cannonCharge.tier).toBe('overload');
+    expect(chargedSnap.robot.cannonCharge.overloadRatio).toBe(1);
+
+    const fireEvents = world.step(idleInput({ x: 120, y: 360 }));
+    const cannonFired = fireEvents.find(
+      (e): e is Extract<WorldEvent, { kind: 'cannonFired' }> => e.kind === 'cannonFired',
+    );
+    expect(cannonFired?.chargeTier).toBe('overload');
+
+    const postFireSnap = world.getSnapshot();
+    expect(postFireSnap.robot.walking.kind).toBe('walking');
+    if (postFireSnap.robot.walking.kind === 'walking') {
+      expect(postFireSnap.robot.walking.asteroidId).toBe(hostId);
+      expect(distance(postFireSnap.robot.position, postFireSnap.robot.walking.asteroidCenter)).toBeCloseTo(
+        40 + ROBOT_RADIUS,
+        1,
+      );
+    }
+
+    let explosionEvent: Extract<WorldEvent, { kind: 'overloadExplosion' }> | undefined;
+    for (let i = 0; i < 40; i++) {
+      const evs = world.step(idleInput({ x: 120, y: 360 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'overloadExplosion' }> =>
+          e.kind === 'overloadExplosion',
+      );
+      if (found) {
+        explosionEvent = found;
+        break;
+      }
+    }
+
+    expect(explosionEvent).toBeDefined();
+    expect(world.getSnapshot().asteroids.some((a) => a.id === splashBreakId)).toBe(false);
+    expect(world.getSnapshot().robot.walking.kind).toBe('walking');
+
+    const brakeClampWorld = new GameWorld([makeStage()]);
+    enterWalkingMode(brakeClampWorld);
+    for (let i = 0; i < overloadSteps; i++) {
+      brakeClampWorld.step({
+        aimWorld: { x: 120, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    expect(brakeClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+
+    brakeClampWorld.step({
+      aimWorld: { x: 120, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdCannon: true,
+      brake: true,
+    });
+
+    const clampedAfterBrake = brakeClampWorld.getSnapshot();
+    expect(clampedAfterBrake.robot.walking).toEqual({ kind: 'none' });
+    expect(clampedAfterBrake.robot.cannonCharge.canOverload).toBe(false);
+    expect(clampedAfterBrake.robot.cannonCharge.tier).toBe('charged');
+    expect(clampedAfterBrake.robot.cannonCharge.overloadRatio).toBe(0);
+
+    const releasedAfterBrake = brakeClampWorld.step(idleInput({ x: 120, y: 360 }));
+    const clampedShot = releasedAfterBrake.find(
+      (e): e is Extract<WorldEvent, { kind: 'cannonFired' }> => e.kind === 'cannonFired',
+    );
+    expect(clampedShot?.chargeTier).toBe('charged');
+
+    const hookClampWorld = new GameWorld([makeStage()]);
+    enterWalkingMode(hookClampWorld);
+    for (let i = 0; i < overloadSteps; i++) {
+      hookClampWorld.step({
+        aimWorld: { x: 120, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    expect(hookClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+
+    hookClampWorld.step({
+      aimWorld: { x: 120, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdCannon: true,
+    });
+
+    const clampedAfterHook = hookClampWorld.getSnapshot();
+    expect(clampedAfterHook.robot.walking).toEqual({ kind: 'none' });
+    expect(clampedAfterHook.robot.cannonCharge.canOverload).toBe(false);
+    expect(clampedAfterHook.robot.cannonCharge.tier).toBe('charged');
+    expect(clampedAfterHook.robot.cannonCharge.overloadRatio).toBe(0);
+  });
+
+  it('blocks re-launching a detached hook while it is recoiling until it reaches stowed', () => {
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [{ id: createAsteroidId('recoil-a'), kind: 'anchor', x: 640, y: 360, radius: 42 }],
+    });
+    const world = new GameWorld([stage]);
+
+    world.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 30; i++) {
+      world.step(idleInput({ x: 640, y: 360 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    world.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    const retractingHook = world.getSnapshot().robot.hooks.left;
+    expect(retractingHook.kind).toBe('retracting');
+    if (retractingHook.kind === 'retracting') {
+      expect(retractingHook.initialDistance).toBeGreaterThan(0);
+    }
+
+    const blockedEvents = world.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(blockedEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(false);
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('retracting');
+
+    for (let i = 0; i < 40; i++) {
+      world.step(idleInput({ x: 640, y: 360 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'stowed') break;
+    }
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('stowed');
+
+    const relaunchEvents = world.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(relaunchEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(true);
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('flying');
+  });
+
+  it('slowly recoils a severed hook chain into the shoulder over hookRepairTimeMs before allowing re-launch', () => {
+    const repairMs = 600;
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 360 },
+      asteroids: [{ id: createAsteroidId('sever-a'), kind: 'anchor', x: 520, y: 200, radius: 36 }],
+      enemies: [{ id: createEnemyId('sever-e'), x: 360, y: 150, radius: 18, hp: 2, fireIntervalMs: 500 }],
+    });
+    const world = new GameWorld([stage], 0, {
+      hookRepairTimeMs: repairMs,
+      hookRetractTimeMs: 250,
+    });
+
+    world.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 520, y: 200 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    for (let i = 0; i < 60; i++) {
+      const evs = world.step(idleInput({ x: 520, y: 200 }));
+      if (evs.some((e) => e.kind === 'enemyFired')) break;
+    }
+
+    world.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let severed = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = world.step(idleInput({ x: 560, y: 360 }));
+      if (evs.some((e) => e.kind === 'hookSevered' && e.hand === 'left')) {
+        severed = true;
+        break;
+      }
+    }
+    expect(severed).toBe(true);
+
+    const firstSnap = world.getSnapshot();
+    const firstHook = firstSnap.robot.hooks.left;
+    expect(firstHook.kind).toBe('damaged');
+    if (firstHook.kind !== 'damaged') {
+      throw new Error('Expected left hook to be damaged');
+    }
+    expect(firstHook.totalMs).toBe(repairMs);
+    expect(firstHook.remainingMs).toBe(repairMs);
+
+    const startShoulder = computeShoulderWorldPosition(
+      firstSnap.robot.position,
+      firstSnap.robot.aimAngle,
+      'left',
+    );
+    let prevDist = distance(startShoulder, firstHook.position);
+    expect(prevDist).toBeGreaterThanOrEqual(HOOK_SEVERED_MIN_STUB_LENGTH - 1e-3);
+
+    const blockedEvents = world.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(blockedEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(false);
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('damaged');
+
+    let repaired = false;
+    const totalSteps = Math.ceil(repairMs / FIXED_DT_MS) + 5;
+    for (let i = 0; i < totalSteps; i++) {
+      const evs = world.step(idleInput({ x: 520, y: 200 }));
+      const snap = world.getSnapshot();
+      const hook = snap.robot.hooks.left;
+      if (hook.kind === 'damaged') {
+        const shoulder = computeShoulderWorldPosition(
+          snap.robot.position,
+          snap.robot.aimAngle,
+          'left',
+        );
+        const dist = distance(shoulder, hook.position);
+        expect(dist).toBeLessThan(prevDist + 1e-6);
+        prevDist = dist;
+      }
+      if (evs.some((e) => e.kind === 'hookRepaired' && e.hand === 'left')) {
+        repaired = true;
+        break;
+      }
+    }
+
+    expect(repaired).toBe(true);
+    expect(world.getSnapshot().robot.hooks.left).toEqual({ kind: 'stowed' });
+
+    const relaunchEvents = world.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(relaunchEvents.some((e) => e.kind === 'hookLaunched' && e.hand === 'left')).toBe(true);
+  });
+
+  it('uses hookRetractTimeMs for normal retraction and keeps severed retraction at least 2x slower', () => {
+    const retractTimeMs = 600;
+    const retractStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 360 },
+      asteroids: [{ id: createAsteroidId('retract-dur-a'), kind: 'anchor', x: 640, y: 360, radius: 34 }],
+      enemies: [],
+    });
+    const retractWorld = new GameWorld([retractStage], 0, { hookRetractTimeMs: retractTimeMs });
+    expect(retractWorld.getSnapshot().devParams.hookRetractTimeMs).toBe(retractTimeMs);
+
+    retractWorld.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 30; i++) {
+      retractWorld.step(idleInput({ x: 640, y: 360 }));
+      if (retractWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    expect(retractWorld.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+
+    retractWorld.step({
+      aimWorld: { x: 640, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    const startHook = retractWorld.getSnapshot().robot.hooks.left;
+    expect(startHook.kind).toBe('retracting');
+    if (startHook.kind !== 'retracting') {
+      throw new Error('Expected left hook to be retracting');
+    }
+    expect(startHook.totalMs).toBe(retractTimeMs);
+    expect(startHook.remainingMs).toBeCloseTo(retractTimeMs - FIXED_DT_MS, 5);
+
+    const halfSteps = Math.floor((retractTimeMs * 0.5) / FIXED_DT_MS);
+    for (let i = 0; i < halfSteps; i++) {
+      retractWorld.step(idleInput({ x: 640, y: 360 }));
+    }
+    expect(retractWorld.getSnapshot().robot.hooks.left.kind).toBe('retracting');
+
+    let stepsToStow = halfSteps + 1;
+    for (let i = 0; i < 60; i++) {
+      retractWorld.step(idleInput({ x: 640, y: 360 }));
+      stepsToStow += 1;
+      if (retractWorld.getSnapshot().robot.hooks.left.kind === 'stowed') break;
+    }
+    expect(retractWorld.getSnapshot().robot.hooks.left.kind).toBe('stowed');
+    expect(stepsToStow * FIXED_DT_MS).toBeGreaterThanOrEqual(retractTimeMs - FIXED_DT_MS);
+    expect(stepsToStow * FIXED_DT_MS).toBeLessThanOrEqual(retractTimeMs + FIXED_DT_MS * 2);
+
+    const severStage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 360, y: 360 },
+      asteroids: [{ id: createAsteroidId('sever-slow-a'), kind: 'anchor', x: 520, y: 200, radius: 36 }],
+      enemies: [{ id: createEnemyId('sever-slow-e'), x: 360, y: 150, radius: 18, hp: 2, fireIntervalMs: 500 }],
+    });
+    const severWorld = new GameWorld([severStage], 0, {
+      hookRetractTimeMs: retractTimeMs,
+      hookRepairTimeMs: 400,
+    });
+
+    severWorld.step({
+      aimWorld: { x: 520, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    for (let i = 0; i < 20; i++) {
+      severWorld.step(idleInput({ x: 520, y: 200 }));
+      if (severWorld.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    for (let i = 0; i < 60; i++) {
+      const evs = severWorld.step(idleInput({ x: 520, y: 200 }));
+      if (evs.some((e) => e.kind === 'enemyFired')) break;
+    }
+    severWorld.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    let severed = false;
+    for (let i = 0; i < 60; i++) {
+      const evs = severWorld.step(idleInput({ x: 560, y: 360 }));
+      if (evs.some((e) => e.kind === 'hookSevered' && e.hand === 'left')) {
+        severed = true;
+        break;
+      }
+    }
+    expect(severed).toBe(true);
+
+    const damagedHook = severWorld.getSnapshot().robot.hooks.left;
+    expect(damagedHook.kind).toBe('damaged');
+    if (damagedHook.kind !== 'damaged') {
+      throw new Error('Expected left hook to be damaged');
+    }
+    expect(damagedHook.totalMs).toBeGreaterThanOrEqual(retractTimeMs * 2);
+    expect(damagedHook.remainingMs).toBe(damagedHook.totalMs);
   });
 });

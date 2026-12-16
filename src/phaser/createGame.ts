@@ -26,5 +26,20 @@ export function createGame(parent: string | HTMLElement): Phaser.Game {
     scene: [TitleScene, PlayScene],
   };
 
-  return new Phaser.Game(config);
+  const game = new Phaser.Game(config);
+
+  if (typeof window !== 'undefined') {
+    const handleRefresh = (): void => {
+      game.scale.refresh();
+    };
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener('resize', handleRefresh);
+    window.addEventListener('orientationchange', handleRefresh);
+    game.events.once(Phaser.Core.Events.DESTROY, () => {
+      visualViewport?.removeEventListener('resize', handleRefresh);
+      window.removeEventListener('orientationchange', handleRefresh);
+    });
+  }
+
+  return game;
 }

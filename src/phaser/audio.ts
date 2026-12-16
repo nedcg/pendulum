@@ -1,4 +1,4 @@
-import type { CannonChargeTier, WorldEvent } from '../game/types';
+import type { CannonChargeSnapshot, CannonChargeTier, WorldEvent } from '../game/types';
 
 function resolveAudioContextCtor(): typeof AudioContext | null {
   if (typeof globalThis === 'undefined') {
@@ -14,6 +14,11 @@ export class GameAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private overloadHumOscA: OscillatorNode | null = null;
+  private overloadHumOscB: OscillatorNode | null = null;
+  private overloadHumFilter: BiquadFilterNode | null = null;
+  private overloadHumGain: GainNode | null = null;
+  private wasOverloadFull = false;
 
   unlock(): void {
     const ctx = this.ensureContext();
@@ -24,15 +29,103 @@ export class GameAudio {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.muted) {
+      this.stopOverloadHum(true);
+      this.wasOverloadFull = false;
+    }
     return this.muted;
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (this.muted) {
+      this.stopOverloadHum(true);
+      this.wasOverloadFull = false;
+    }
   }
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  syncCannonChargeSound(cannonCharge: CannonChargeSnapshot, active: boolean): void {
+    const shouldHum =
+      active &&
+      !this.muted &&
+      (cannonCharge.tier === 'overload' ||
+        (cannonCharge.canOverload && cannonCharge.overloadRatio > 0));
+
+    if (!shouldHum) {
+      this.stopOverloadHum();
+      this.wasOverloadFull = false;
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') {
+      this.stopOverloadHum(true);
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const ratio =
+      cannonCharge.tier === 'overload'
+        ? 1
+        : Math.max(0, Math.min(1, cannonCharge.overloadRatio));
+    const freqA = 95 + 145 * ratio;
+    const freqB = 190 + 290 * ratio;
+    const cutoff = 340 + 1560 * ratio;
+    const gainTarget = 0.045 + 0.05 * ratio;
+
+    if (
+      !this.overloadHumOscA ||
+      !this.overloadHumOscB ||
+      !this.overloadHumFilter ||
+      !this.overloadHumGain
+    ) {
+      const oscA = ctx.createOscillator();
+      const oscB = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      oscA.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(freqA, now);
+
+      oscB.type = 'triangle';
+      oscB.frequency.setValueAtTime(freqB, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(cutoff, now);
+      filter.Q.setValueAtTime(3.2, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.setTargetAtTime(gainTarget, now, 0.035);
+
+      oscA.connect(filter);
+      oscB.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      oscA.start(now);
+      oscB.start(now);
+
+      this.overloadHumOscA = oscA;
+      this.overloadHumOscB = oscB;
+      this.overloadHumFilter = filter;
+      this.overloadHumGain = gain;
+    } else {
+      this.overloadHumOscA.frequency.setTargetAtTime(freqA, now, 0.035);
+      this.overloadHumOscB.frequency.setTargetAtTime(freqB, now, 0.035);
+      this.overloadHumFilter.frequency.setTargetAtTime(cutoff, now, 0.035);
+      this.overloadHumGain.gain.setTargetAtTime(gainTarget, now, 0.035);
+    }
+
+    if (cannonCharge.tier === 'overload' && !this.wasOverloadFull) {
+      this.playOverloadReadyChime(ctx);
+      this.wasOverloadFull = true;
+    } else if (cannonCharge.tier !== 'overload') {
+      this.wasOverloadFull = false;
+    }
   }
 
   playEvents(events: readonly WorldEvent[]): void {
@@ -160,11 +253,246 @@ export class GameAudio {
   }
 
   destroy(): void {
+    this.stopOverloadHum(true);
+    this.wasOverloadFull = false;
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
       this.noiseBuffer = null;
     }
+  }
+
+  private stopOverloadHum(immediate = false): void {
+    const oscA = this.overloadHumOscA;
+    const oscB = this.overloadHumOscB;
+    const filter = this.overloadHumFilter;
+    const gain = this.overloadHumGain;
+
+    this.overloadHumOscA = null;
+    this.overloadHumOscB = null;
+    this.overloadHumFilter = null;
+    this.overloadHumGain = null;
+
+    if (!oscA && !oscB && !filter && !gain) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx ? ctx.currentTime : 0;
+    const stopAt = immediate ? now : now + 0.055;
+
+    if (gain && ctx) {
+      try {
+        gain.gain.cancelScheduledValues(now);
+        if (immediate) {
+          gain.gain.setValueAtTime(0, now);
+        } else {
+          gain.gain.setTargetAtTime(0.0001, now, 0.015);
+        }
+      } catch {
+        // Ignore teardown races on closed contexts.
+      }
+    }
+
+    for (const osc of [oscA, oscB]) {
+      if (!osc) {
+        continue;
+      }
+      try {
+        osc.stop(stopAt);
+      } catch {
+        // Ignore oscillators already stopped.
+      }
+    }
+  }
+
+  private playOverloadReadyChime(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const harmonics: readonly [number, number, OscillatorType, number][] = [
+      [880, 1320, 'triangle', 0.085],
+      [1760, 2640, 'sine', 0.055],
+    ];
+    for (const [startFreq, endFreq, type, peak] of harmonics) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.09);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.23);
+    }
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.055,
+      peakGain: 0.07,
+      filterType: 'highpass',
+      startFreq: 2800,
+      endFreq: 1600,
+    });
+  }
+
+  playCannonMorphDeploy(): void {
+    if (this.muted) {
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') {
+      return;
+    }
+
+    const now = ctx.currentTime;
+
+    const latch = ctx.createOscillator();
+    const latchGain = ctx.createGain();
+    latch.type = 'square';
+    latch.frequency.setValueAtTime(920, now);
+    latch.frequency.exponentialRampToValueAtTime(540, now + 0.045);
+
+    latchGain.gain.setValueAtTime(0.08, now);
+    latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+    latch.connect(latchGain);
+    latchGain.connect(ctx.destination);
+    latch.start(now);
+    latch.stop(now + 0.055);
+
+    const servo = ctx.createOscillator();
+    const servoFilter = ctx.createBiquadFilter();
+    const servoGain = ctx.createGain();
+    servo.type = 'sawtooth';
+    servo.frequency.setValueAtTime(185, now + 0.02);
+    servo.frequency.exponentialRampToValueAtTime(440, now + 0.24);
+
+    servoFilter.type = 'bandpass';
+    servoFilter.frequency.setValueAtTime(720, now + 0.02);
+    servoFilter.frequency.exponentialRampToValueAtTime(1480, now + 0.24);
+    servoFilter.Q.setValueAtTime(2.4, now + 0.02);
+
+    servoGain.gain.setValueAtTime(0.001, now + 0.02);
+    servoGain.gain.linearRampToValueAtTime(0.1, now + 0.055);
+    servoGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    servo.connect(servoFilter);
+    servoFilter.connect(servoGain);
+    servoGain.connect(ctx.destination);
+    servo.start(now + 0.02);
+    servo.stop(now + 0.27);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now + 0.015,
+      durationSec: 0.14,
+      peakGain: 0.07,
+      filterType: 'bandpass',
+      startFreq: 1300,
+      endFreq: 2100,
+    });
+  }
+
+  playCannonMorphLock(): void {
+    if (this.muted) {
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') {
+      return;
+    }
+
+    const now = ctx.currentTime;
+
+    const clunk = ctx.createOscillator();
+    const clunkGain = ctx.createGain();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(220, now);
+    clunk.frequency.exponentialRampToValueAtTime(74, now + 0.095);
+
+    clunkGain.gain.setValueAtTime(0.16, now);
+    clunkGain.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
+
+    clunk.connect(clunkGain);
+    clunkGain.connect(ctx.destination);
+    clunk.start(now);
+    clunk.stop(now + 0.115);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.045,
+      peakGain: 0.11,
+      filterType: 'bandpass',
+      startFreq: 2200,
+      endFreq: 880,
+    });
+
+    const chimeNotes: readonly [number, number, number][] = [
+      [660, 880, 0.06],
+      [1320, 1320, 0.035],
+    ];
+    for (const [startFreq, endFreq, peak] of chimeNotes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, now + 0.025);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.16);
+
+      gain.gain.setValueAtTime(0.001, now + 0.025);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + 0.025);
+      osc.stop(now + 0.19);
+    }
+  }
+
+  playCannonMorphRetract(): void {
+    if (this.muted) {
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') {
+      return;
+    }
+
+    const now = ctx.currentTime;
+
+    const servo = ctx.createOscillator();
+    const servoFilter = ctx.createBiquadFilter();
+    const servoGain = ctx.createGain();
+    servo.type = 'triangle';
+    servo.frequency.setValueAtTime(410, now);
+    servo.frequency.exponentialRampToValueAtTime(175, now + 0.18);
+
+    servoFilter.type = 'bandpass';
+    servoFilter.frequency.setValueAtTime(1200, now);
+    servoFilter.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+    servoFilter.Q.setValueAtTime(1.8, now);
+
+    servoGain.gain.setValueAtTime(0.001, now);
+    servoGain.gain.linearRampToValueAtTime(0.075, now + 0.02);
+    servoGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    servo.connect(servoFilter);
+    servoFilter.connect(servoGain);
+    servoGain.connect(ctx.destination);
+    servo.start(now);
+    servo.stop(now + 0.2);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.11,
+      peakGain: 0.055,
+      filterType: 'bandpass',
+      startFreq: 1650,
+      endFreq: 720,
+    });
   }
 
   private ensureContext(): AudioContext | null {

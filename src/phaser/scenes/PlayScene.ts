@@ -17,9 +17,11 @@ import {
   saveRunProgress,
 } from '../../game/storage';
 import type {
+  BrakeSnapshot,
   CannonChargeTier,
   DeathBoundary,
   DeathReason,
+  HookHand,
   HookState,
   InputFrame,
   RobotSnapshot,
@@ -42,9 +44,31 @@ const TOP_HUD_HEIGHT = 56;
 const GAUGE_CENTER_Y = 28;
 const GAUGE_RADIUS = 19;
 
-const SECT_GAUGE_X = 264;
-const HULL_GAUGE_X = 362;
-const SHLD_GAUGE_X = 468;
+const STAGE_PLAQUE_X = 12;
+const STAGE_PLAQUE_WIDTH = 182;
+const STAGE_PLAQUE_HEIGHT = 38;
+
+const SECT_GAUGE_X = 224;
+const HULL_GAUGE_X = 318;
+const SHLD_GAUGE_X = 420;
+
+const SCORE_ODOMETER_X = 508;
+const SCORE_ODOMETER_WIDTH = 122;
+const SCORE_ODOMETER_HEIGHT = 38;
+const SCORE_DIGIT_COUNT = 6;
+const SCORE_WINDOW_INSET_X = 7;
+const SCORE_WINDOW_WIDTH = SCORE_ODOMETER_WIDTH - SCORE_WINDOW_INSET_X * 2;
+const SCORE_SLOT_WIDTH = SCORE_WINDOW_WIDTH / SCORE_DIGIT_COUNT;
+
+const LEFT_HOOK_GAUGE_X = 666;
+const RIGHT_HOOK_GAUGE_X = 784;
+const CANNON_GAUGE_X = 906;
+const BRAKE_GAUGE_X = 1048;
+
+const GAUGE_LABEL_OFFSET_X = GAUGE_RADIUS + 5;
+const DIAL_START_RAD = Phaser.Math.DegToRad(-200);
+const DIAL_SWEEP_RAD = Phaser.Math.DegToRad(220);
+const DIAL_END_RAD = DIAL_START_RAD + DIAL_SWEEP_RAD;
 
 interface AnalogGaugeOptions {
   readonly activeArcColor: number;
@@ -53,6 +77,103 @@ interface AnalogGaugeOptions {
   readonly needleColor?: number;
   readonly bezelGlowColor?: number;
   readonly ticks?: number;
+}
+
+function drawBrassDialBase(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  faceColor = 0x0e0d0b,
+  bezelGlowColor?: number,
+  glowAlpha = 0.36,
+): void {
+  if (bezelGlowColor !== undefined) {
+    g.lineStyle(3.5, bezelGlowColor, glowAlpha);
+    g.strokeCircle(cx, cy, radius + 2.2);
+  }
+  g.fillStyle(faceColor, 1);
+  g.fillCircle(cx, cy, radius);
+  g.lineStyle(1.6, 0x1b1815, 0.95);
+  g.strokeCircle(cx, cy, radius - 2.4);
+}
+
+function drawBrassDialBezel(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  bezelColor = 0x8f7244,
+  highlightColor = 0xc2a162,
+  rivetColor = 0xc2a162,
+): void {
+  g.lineStyle(2.4, bezelColor, 0.96);
+  g.strokeCircle(cx, cy, radius);
+  g.lineStyle(1, highlightColor, 0.85);
+  g.strokeCircle(cx, cy, radius - 0.8);
+
+  for (let r = 0; r < 4; r++) {
+    const a = Phaser.Math.DegToRad(45 + r * 90);
+    g.fillStyle(rivetColor, 0.85);
+    g.fillCircle(cx + Math.cos(a) * (radius + 0.2), cy + Math.sin(a) * (radius + 0.2), 1.1);
+  }
+}
+
+function drawDialNeedle(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  angleRad: number,
+  needleLen: number,
+  needleColor: number,
+  tailLen = 3.2,
+): void {
+  g.lineStyle(1.8, needleColor, 0.98);
+  g.lineBetween(
+    cx - Math.cos(angleRad) * tailLen,
+    cy - Math.sin(angleRad) * tailLen,
+    cx + Math.cos(angleRad) * needleLen,
+    cy + Math.sin(angleRad) * needleLen,
+  );
+  g.fillStyle(0xc2a162, 1);
+  g.fillCircle(cx, cy, 3);
+  g.fillStyle(0x161412, 1);
+  g.fillCircle(cx, cy, 1.1);
+}
+
+function drawStagePlaque(
+  g: Phaser.GameObjects.Graphics,
+  x: number,
+  cy: number,
+  width: number,
+  height: number,
+): void {
+  const y = cy - height / 2;
+
+  g.fillStyle(0x110f0d, 1);
+  g.fillRoundedRect(x, y, width, height, 4);
+
+  g.fillStyle(0x231d15, 0.72);
+  g.fillRoundedRect(x + 1.5, y + 1.5, width - 3, 14, { tl: 3, tr: 3, bl: 0, br: 0 });
+
+  g.lineStyle(0.9, 0x4f402b, 0.85);
+  g.lineBetween(x + 10, y + 16, x + width - 10, y + 16);
+
+  g.lineStyle(1.8, 0x8f7244, 0.95);
+  g.strokeRoundedRect(x, y, width, height, 4);
+  g.lineStyle(0.9, 0xc2a162, 0.58);
+  g.strokeRoundedRect(x + 1.2, y + 1.2, width - 2.4, height - 2.4, 3);
+
+  const rivets: readonly [number, number][] = [
+    [x + 4.8, y + 4.8],
+    [x + width - 4.8, y + 4.8],
+    [x + 4.8, y + height - 4.8],
+    [x + width - 4.8, y + height - 4.8],
+  ];
+  g.fillStyle(0xc2a162, 0.85);
+  for (const [rx, ry] of rivets) {
+    g.fillCircle(rx, ry, 1.15);
+  }
 }
 
 function drawAnalogGauge(
@@ -64,42 +185,26 @@ function drawAnalogGauge(
   options: AnalogGaugeOptions,
 ): void {
   const clamped = Phaser.Math.Clamp(ratio, 0, 1);
-  const startAngle = Phaser.Math.DegToRad(-200);
-  const sweep = Phaser.Math.DegToRad(220);
-  const endAngle = startAngle + sweep;
   const arcRadius = radius - 5;
 
-  // Optional active glow halo around bezel (e.g., active shield)
-  if (options.bezelGlowColor !== undefined) {
-    g.lineStyle(3.5, options.bezelGlowColor, 0.36);
-    g.strokeCircle(cx, cy, radius + 2.2);
-  }
+  drawBrassDialBase(g, cx, cy, radius, 0x0e0d0b, options.bezelGlowColor, 0.36);
 
-  // Dark recessed dial face
-  g.fillStyle(0x0e0d0b, 1);
-  g.fillCircle(cx, cy, radius);
-
-  // Inner shadow ring
-  g.lineStyle(1.6, 0x1b1815, 0.95);
-  g.strokeCircle(cx, cy, radius - 2.4);
-
-  // Full background track arc
   g.lineStyle(2.4, 0x2a251f, 0.9);
   g.beginPath();
-  g.arc(cx, cy, arcRadius, startAngle, endAngle, false);
+  g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_END_RAD, false);
   g.strokePath();
 
-  // Colored zone arcs (danger/warning/normal) or ratio-filled active arc
   if (options.dangerZoneEnd !== undefined) {
-    const dangerEnd = startAngle + sweep * Phaser.Math.Clamp(options.dangerZoneEnd, 0, 1);
+    const dangerEnd = DIAL_START_RAD + DIAL_SWEEP_RAD * Phaser.Math.Clamp(options.dangerZoneEnd, 0, 1);
     const warnEnd =
       options.warningZoneEnd !== undefined
-        ? startAngle + sweep * Phaser.Math.Clamp(options.warningZoneEnd, options.dangerZoneEnd, 1)
+        ? DIAL_START_RAD +
+          DIAL_SWEEP_RAD * Phaser.Math.Clamp(options.warningZoneEnd, options.dangerZoneEnd, 1)
         : dangerEnd;
 
     g.lineStyle(2.6, 0xd9483b, 0.85);
     g.beginPath();
-    g.arc(cx, cy, arcRadius, startAngle, dangerEnd, false);
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, dangerEnd, false);
     g.strokePath();
 
     if (warnEnd > dangerEnd) {
@@ -109,24 +214,23 @@ function drawAnalogGauge(
       g.strokePath();
     }
 
-    if (warnEnd < endAngle) {
+    if (warnEnd < DIAL_END_RAD) {
       g.lineStyle(2.6, options.activeArcColor, 0.85);
       g.beginPath();
-      g.arc(cx, cy, arcRadius, warnEnd, endAngle, false);
+      g.arc(cx, cy, arcRadius, warnEnd, DIAL_END_RAD, false);
       g.strokePath();
     }
   } else if (clamped > 0.005) {
     g.lineStyle(2.8, options.activeArcColor, 0.92);
     g.beginPath();
-    g.arc(cx, cy, arcRadius, startAngle, startAngle + sweep * clamped, false);
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_START_RAD + DIAL_SWEEP_RAD * clamped, false);
     g.strokePath();
   }
 
-  // Graduated tick marks around the 220° arc
   const tickCount = options.ticks ?? 9;
   for (let i = 0; i < tickCount; i++) {
     const t = tickCount > 1 ? i / (tickCount - 1) : 0;
-    const angle = startAngle + sweep * t;
+    const angle = DIAL_START_RAD + DIAL_SWEEP_RAD * t;
     const isMajor = i === 0 || i === tickCount - 1 || i === Math.floor(tickCount / 2);
     const outerR = radius - 3;
     const innerR = isMajor ? radius - 7.2 : radius - 5.6;
@@ -139,36 +243,506 @@ function drawAnalogGauge(
     );
   }
 
-  // Riveted tarnished brass bezel
-  g.lineStyle(2.4, options.bezelGlowColor ?? 0x8f7244, 0.96);
-  g.strokeCircle(cx, cy, radius);
-  g.lineStyle(1, options.bezelGlowColor ?? 0xc2a162, 0.85);
-  g.strokeCircle(cx, cy, radius - 0.8);
+  drawBrassDialBezel(
+    g,
+    cx,
+    cy,
+    radius,
+    options.bezelGlowColor ?? 0x8f7244,
+    options.bezelGlowColor ?? 0xc2a162,
+  );
+  drawDialNeedle(
+    g,
+    cx,
+    cy,
+    DIAL_START_RAD + DIAL_SWEEP_RAD * clamped,
+    radius - 4.2,
+    options.needleColor ?? 0xf6cf88,
+  );
+}
 
-  // Four corner bezel rivets
-  for (let r = 0; r < 4; r++) {
-    const a = Phaser.Math.DegToRad(45 + r * 90);
-    g.fillStyle(0xc2a162, 0.85);
-    g.fillCircle(cx + Math.cos(a) * (radius + 0.2), cy + Math.sin(a) * (radius + 0.2), 1.1);
+function drawScoreOdometer(
+  g: Phaser.GameObjects.Graphics,
+  x: number,
+  cy: number,
+  width: number,
+  height: number,
+): void {
+  const y = cy - height / 2;
+  const winX = x + SCORE_WINDOW_INSET_X;
+  const winY = y + 12;
+  const winW = width - SCORE_WINDOW_INSET_X * 2;
+  const winH = height - 16;
+  const slotW = winW / SCORE_DIGIT_COUNT;
+
+  g.fillStyle(0x14120f, 1);
+  g.fillRoundedRect(x, y, width, height, 4);
+
+  g.fillStyle(0x231d15, 0.95);
+  g.fillRoundedRect(x + 1.5, y + 1.5, width - 3, 10.5, { tl: 3, tr: 3, bl: 0, br: 0 });
+
+  g.fillStyle(0x090807, 1);
+  g.fillRect(winX, winY, winW, winH);
+
+  g.fillStyle(0xc2a162, 0.09);
+  g.fillRect(winX, winY + 6.5, winW, winH - 13);
+
+  g.fillStyle(0x000000, 0.62);
+  g.fillRect(winX, winY, winW, 3.8);
+  g.fillStyle(0x000000, 0.25);
+  g.fillRect(winX, winY + 3.8, winW, 2.4);
+
+  g.fillStyle(0x000000, 0.25);
+  g.fillRect(winX, winY + winH - 6.2, winW, 2.4);
+  g.fillStyle(0x000000, 0.68);
+  g.fillRect(winX, winY + winH - 3.8, winW, 3.8);
+
+  for (let i = 1; i < SCORE_DIGIT_COUNT; i++) {
+    const dividerX = winX + i * slotW;
+    g.lineStyle(1.6, 0x040403, 0.95);
+    g.lineBetween(dividerX, winY, dividerX, winY + winH);
+    g.lineStyle(0.7, 0x6e5938, 0.55);
+    g.lineBetween(dividerX - 1, winY + 1, dividerX - 1, winY + winH - 1);
   }
 
-  // Sweeping bright indicator needle
-  const needleAngle = startAngle + sweep * clamped;
-  const needleLen = radius - 4.2;
-  const tailLen = 3.2;
-  g.lineStyle(1.8, options.needleColor ?? 0xf6cf88, 0.98);
-  g.lineBetween(
-    cx - Math.cos(needleAngle) * tailLen,
-    cy - Math.sin(needleAngle) * tailLen,
-    cx + Math.cos(needleAngle) * needleLen,
-    cy + Math.sin(needleAngle) * needleLen,
-  );
+  g.lineStyle(1.2, 0x6e5938, 0.92);
+  g.strokeRect(winX, winY, winW, winH);
 
-  // Brass center pivot cap
-  g.fillStyle(0xc2a162, 1);
-  g.fillCircle(cx, cy, 3);
-  g.fillStyle(0x161412, 1);
-  g.fillCircle(cx, cy, 1.1);
+  g.lineStyle(2, 0x8f7244, 0.96);
+  g.strokeRoundedRect(x, y, width, height, 4);
+  g.lineStyle(0.9, 0xc2a162, 0.68);
+  g.strokeRoundedRect(x + 1.2, y + 1.2, width - 2.4, height - 2.4, 3);
+
+  const rivets: readonly [number, number][] = [
+    [x + 4.4, y + 4.4],
+    [x + width - 4.4, y + 4.4],
+    [x + 4.4, y + height - 4.4],
+    [x + width - 4.4, y + height - 4.4],
+  ];
+  g.fillStyle(0xc2a162, 0.88);
+  for (const [rx, ry] of rivets) {
+    g.fillCircle(rx, ry, 1.1);
+  }
+}
+
+function drawHookInstrument(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  hook: HookState,
+  accentColor: number,
+  hand: HookHand,
+  timeMs = 0,
+  retractRatio = 0,
+): void {
+  const arcRadius = radius - 4.8;
+  const lampY = cy + radius - 5.2;
+  const pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.012);
+  const handDir = hand === 'left' ? -1 : 1;
+
+  if (hook.kind === 'damaged') {
+    const progress =
+      hook.totalMs > 0 ? Phaser.Math.Clamp(1 - hook.remainingMs / hook.totalMs, 0, 1) : 1;
+    drawBrassDialBase(g, cx, cy, radius, 0x220d0c, 0xd9483b, 0.32 + 0.16 * pulse);
+
+    g.lineStyle(2.4, 0x3a1816, 0.92);
+    g.strokeCircle(cx, cy, arcRadius);
+
+    if (progress > 0.005) {
+      g.lineStyle(2.8, 0xf59e0b, 0.95);
+      g.beginPath();
+      g.arc(
+        cx,
+        cy,
+        arcRadius,
+        -Math.PI / 2,
+        -Math.PI / 2 + Phaser.Math.TAU * progress,
+        false,
+      );
+      g.strokePath();
+    }
+
+    // Reverse-spinning damaged winch spool
+    g.fillStyle(0x181512, 1);
+    g.fillCircle(cx, cy, 5.8);
+    g.lineStyle(1.4, 0xd9483b, 0.92);
+    g.strokeCircle(cx, cy, 5.8);
+    g.lineStyle(1.1, 0xf59e0b, 0.85);
+    g.strokeCircle(cx, cy, 3.6);
+    g.lineStyle(1.3, 0x8f7244, 0.85);
+    g.lineBetween(cx + handDir * 5.8, cy - 1.5, cx + handDir * 8.2, cy - 3.5);
+
+    const spin = -timeMs * 0.005 * handDir;
+    g.lineStyle(1.2, 0xf59e0b, 0.95);
+    for (let s = 0; s < 3; s++) {
+      const a = spin + (s * Phaser.Math.TAU) / 3;
+      g.lineBetween(cx, cy, cx + Math.cos(a) * 5.2, cy + Math.sin(a) * 5.2);
+    }
+    g.fillStyle(0xd9483b, 0.95);
+    g.fillCircle(cx, cy, 1.5);
+
+    // Pulsing hazard lamp
+    g.fillStyle(0xd9483b, 0.35 + 0.45 * pulse);
+    g.fillCircle(cx, lampY, 3.2);
+    g.fillStyle(0xf87171, 0.72 + 0.28 * pulse);
+    g.fillCircle(cx, lampY, 1.9);
+
+    drawBrassDialBezel(g, cx, cy, radius, 0xd9483b, 0xf87171, 0xfca5a5);
+    return;
+  }
+
+  const isAnchored = hook.kind === 'anchored';
+  const isReeling = isAnchored && hook.reeling;
+  const isTaut = isAnchored && hook.taut;
+  const isFlying = hook.kind === 'flying';
+  const isRetracting = hook.kind === 'retracting';
+  const clampedRetract = Phaser.Math.Clamp(retractRatio, 0, 1);
+  const retractRemaining = 1 - clampedRetract;
+
+  const glowColor = isReeling
+    ? accentColor
+    : isAnchored
+      ? isTaut
+        ? 0xfef08a
+        : accentColor
+      : isFlying
+        ? accentColor
+        : isRetracting
+          ? 0xd4a853
+          : undefined;
+  const glowAlpha = isReeling
+    ? 0.34 + 0.28 * pulse
+    : isAnchored
+      ? 0.38
+      : isRetracting
+        ? 0.22 + 0.1 * pulse
+        : 0.24;
+
+  drawBrassDialBase(g, cx, cy, radius, 0x0e0d0b, glowColor, glowAlpha);
+
+  g.lineStyle(2.2, 0x2a251f, 0.9);
+  g.beginPath();
+  g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_END_RAD, false);
+  g.strokePath();
+
+  if (isReeling) {
+    g.lineStyle(3, accentColor, 0.98);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_END_RAD, false);
+    g.strokePath();
+  } else if (isAnchored) {
+    g.lineStyle(2.8, isTaut ? 0xfef08a : accentColor, 0.94);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, Phaser.Math.DegToRad(-180), 0, false);
+    g.strokePath();
+  } else if (isFlying) {
+    g.lineStyle(2.6, accentColor, 0.9);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_START_RAD + DIAL_SWEEP_RAD * 0.72, false);
+    g.strokePath();
+  } else if (isRetracting) {
+    const arcFrac = 0.08 + 0.64 * retractRemaining;
+    g.lineStyle(2.5, 0xd4a853, 0.9);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_START_RAD + DIAL_SWEEP_RAD * arcFrac, false);
+    g.strokePath();
+  }
+
+  const spoolAlpha = hook.kind === 'stowed' ? 0.36 : isReeling ? 1 : isAnchored ? 0.9 : isRetracting ? 0.88 : 0.7;
+  g.fillStyle(0x181512, 1);
+  g.fillCircle(cx, cy, 5.8);
+  g.lineStyle(1.4, isRetracting ? 0xd4a853 : accentColor, spoolAlpha);
+  g.strokeCircle(cx, cy, 5.8);
+  g.lineStyle(1.1, accentColor, spoolAlpha * 0.8);
+  g.strokeCircle(cx, cy, 3.6);
+
+  g.lineStyle(1.3, 0xc2a162, spoolAlpha);
+  g.lineBetween(cx + handDir * 5.8, cy - 1.5, cx + handDir * 8.2, cy - 3.5);
+
+  if (isAnchored) {
+    g.lineStyle(1.6, 0xc2a162, 0.95);
+    g.lineBetween(cx - 8, cy - 4, cx - 8, cy + 4);
+    g.lineBetween(cx + 8, cy - 4, cx + 8, cy + 4);
+  }
+
+  if (isReeling) {
+    const spin = timeMs * 0.009 * handDir;
+    g.lineStyle(1.1, 0xf6cf88, 0.9);
+    for (let s = 0; s < 3; s++) {
+      const a = spin + (s * Phaser.Math.TAU) / 3;
+      g.lineBetween(cx, cy, cx + Math.cos(a) * 5.2, cy + Math.sin(a) * 5.2);
+    }
+  } else if (isRetracting) {
+    const spin = -timeMs * 0.011 * handDir;
+    g.lineStyle(1.1, 0xd4a853, 0.92);
+    for (let s = 0; s < 3; s++) {
+      const a = spin + (s * Phaser.Math.TAU) / 3;
+      g.lineBetween(cx, cy, cx + Math.cos(a) * 5.2, cy + Math.sin(a) * 5.2);
+    }
+  }
+
+  let needleAngle = DIAL_START_RAD + DIAL_SWEEP_RAD * 0.08;
+  let needleColor = 0x8f8575;
+  if (isReeling) {
+    needleAngle = DIAL_START_RAD + DIAL_SWEEP_RAD * 0.96;
+    needleColor = 0xffffff;
+  } else if (isAnchored) {
+    needleAngle = -Math.PI / 2;
+    needleColor = isTaut ? 0xfef08a : 0xf6cf88;
+  } else if (isFlying) {
+    needleAngle = DIAL_START_RAD + DIAL_SWEEP_RAD * 0.72;
+    needleColor = 0xe2e8f0;
+  } else if (isRetracting) {
+    needleAngle = DIAL_START_RAD + DIAL_SWEEP_RAD * (0.08 + 0.64 * retractRemaining);
+    needleColor = 0xf6cf88;
+  }
+
+  if (isReeling) {
+    g.fillStyle(accentColor, 0.45 + 0.35 * pulse);
+    g.fillCircle(cx, lampY, 3.6);
+    g.fillStyle(0xffffff, 1);
+    g.fillCircle(cx, lampY, 2);
+  } else if (isAnchored) {
+    g.fillStyle(isTaut ? 0xfef08a : 0x4ade80, 0.96);
+    g.fillCircle(cx, lampY, 2.3);
+  } else if (isFlying) {
+    g.fillStyle(accentColor, 0.92);
+    g.fillCircle(cx, lampY, 2.1);
+  } else if (isRetracting) {
+    g.fillStyle(0xd4a853, 0.68 + 0.28 * pulse);
+    g.fillCircle(cx, lampY, 2.1);
+  } else {
+    g.fillStyle(accentColor, 0.3);
+    g.fillCircle(cx, lampY, 1.9);
+  }
+
+  drawBrassDialBezel(
+    g,
+    cx,
+    cy,
+    radius,
+    isAnchored ? accentColor : isRetracting ? 0xb89658 : 0x8f7244,
+    isAnchored ? 0xf6cf88 : isRetracting ? 0xd4a853 : 0xc2a162,
+  );
+  drawDialNeedle(g, cx, cy, needleAngle, radius - 4.4, needleColor);
+}
+
+function drawCannonInstrument(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  robot: RobotSnapshot,
+  timeMs = 0,
+): void {
+  const { cannonCharge, cannonCooldownMs, cannonCooldownMaxMs } = robot;
+  const arcRadius = radius - 4.8;
+  const splitAngle = DIAL_START_RAD + DIAL_SWEEP_RAD * 0.65;
+  const lampY = cy + radius - 5.2;
+  const pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.014);
+
+  const isOverload = cannonCharge.tier === 'overload';
+  const isOverloading = cannonCharge.canOverload && cannonCharge.overloadRatio > 0 && !isOverload;
+  const isCharged = cannonCharge.tier === 'charged';
+  const isCharging = cannonCharge.tier === 'charging';
+  const isReloading = cannonCooldownMs > 0 && cannonCharge.tier === 'none';
+  const isOverloadArmed = cannonCharge.canOverload && !isReloading;
+
+  let glowColor: number | undefined;
+  let glowAlpha = 0.36;
+  if (isOverload) {
+    glowColor = 0x7cb4ff;
+    glowAlpha = 0.38 + 0.28 * pulse;
+  } else if (isOverloading) {
+    glowColor = 0x22d3ee;
+    glowAlpha = 0.42;
+  } else if (isCharged) {
+    glowColor = 0xfef08a;
+    glowAlpha = 0.34;
+  } else if (isOverloadArmed) {
+    glowColor = 0x22d3ee;
+    glowAlpha = 0.34 + 0.14 * pulse;
+  }
+
+  drawBrassDialBase(g, cx, cy, radius, 0x0e0d0b, glowColor, glowAlpha);
+
+  if (isOverload || isOverloadArmed) {
+    g.lineStyle(1.4, 0x7cb4ff, isOverload ? 0.72 + 0.25 * pulse : 0.42);
+    g.strokeCircle(cx, cy, radius + 0.9);
+  }
+
+  g.lineStyle(2.4, 0x2a251f, 0.9);
+  g.beginPath();
+  g.arc(cx, cy, arcRadius, DIAL_START_RAD, DIAL_END_RAD, false);
+  g.strokePath();
+
+  g.lineStyle(2.4, 0xe59532, 0.34);
+  g.beginPath();
+  g.arc(cx, cy, arcRadius, DIAL_START_RAD, splitAngle, false);
+  g.strokePath();
+
+  g.lineStyle(2.8, 0x7cb4ff, isOverload || isOverloading || isOverloadArmed ? 0.88 : 0.44);
+  g.beginPath();
+  g.arc(cx, cy, arcRadius, splitAngle, DIAL_END_RAD, false);
+  g.strokePath();
+
+  let needleRatio = 0.55;
+  let activeColor = 0x4ade80;
+  let needleColor = 0xf6cf88;
+  let lampColor = 0x4ade80;
+  let lampAlpha = 0.95;
+
+  if (isOverload) {
+    needleRatio = 1;
+    activeColor = 0x7cb4ff;
+    needleColor = 0xdbeafe;
+    lampColor = 0x7cb4ff;
+  } else if (isOverloading) {
+    needleRatio = 0.8 + 0.2 * Phaser.Math.Clamp(cannonCharge.overloadRatio, 0, 1);
+    activeColor = 0x22d3ee;
+    needleColor = 0xa5f3fc;
+    lampColor = 0x22d3ee;
+  } else if (isCharged) {
+    needleRatio = 0.8;
+    activeColor = 0xfef08a;
+    needleColor = 0xfef9c3;
+    lampColor = 0xfef08a;
+  } else if (isCharging) {
+    needleRatio = 0.55 + 0.25 * Phaser.Math.Clamp(cannonCharge.normalRatio, 0, 1);
+    activeColor = 0xfbbf24;
+    needleColor = 0xfef08a;
+    lampColor = 0xfbbf24;
+  } else if (isReloading) {
+    const recovery =
+      cannonCooldownMaxMs > 0
+        ? Phaser.Math.Clamp(1 - cannonCooldownMs / cannonCooldownMaxMs, 0, 1)
+        : 1;
+    needleRatio = 0.55 * recovery;
+    activeColor = 0xd97706;
+    needleColor = 0xd4a853;
+    lampColor = 0xb45309;
+    lampAlpha = 0.55;
+  } else if (isOverloadArmed) {
+    needleRatio = 0.55;
+    activeColor = 0x22d3ee;
+    needleColor = 0x67e8f9;
+    lampColor = 0x22d3ee;
+  }
+
+  if (needleRatio > 0.005) {
+    const activeEnd = DIAL_START_RAD + DIAL_SWEEP_RAD * needleRatio;
+    const normalEnd = Math.min(activeEnd, splitAngle);
+    g.lineStyle(2.8, needleRatio > 0.65 ? 0xf6cf88 : activeColor, 0.95);
+    g.beginPath();
+    g.arc(cx, cy, arcRadius, DIAL_START_RAD, normalEnd, false);
+    g.strokePath();
+
+    if (activeEnd > splitAngle) {
+      g.lineStyle(3, isOverload ? 0x7cb4ff : 0x22d3ee, 0.98);
+      g.beginPath();
+      g.arc(cx, cy, arcRadius, splitAngle, activeEnd, false);
+      g.strokePath();
+    }
+  }
+
+  const tickCount = 9;
+  for (let i = 0; i < tickCount; i++) {
+    const t = i / (tickCount - 1);
+    const angle = DIAL_START_RAD + DIAL_SWEEP_RAD * t;
+    const isRedline = t >= 0.65;
+    const isMajor = i === 0 || i === tickCount - 1 || i === 5;
+    const outerR = radius - 3;
+    const innerR = isMajor ? radius - 7.2 : radius - 5.5;
+    g.lineStyle(
+      isMajor ? 1.2 : 0.9,
+      isRedline ? 0x7cb4ff : isMajor ? 0xc2a162 : 0x8f8575,
+      isRedline ? 0.9 : 0.78,
+    );
+    g.lineBetween(
+      cx + Math.cos(angle) * innerR,
+      cy + Math.sin(angle) * innerR,
+      cx + Math.cos(angle) * outerR,
+      cy + Math.sin(angle) * outerR,
+    );
+  }
+
+  g.fillStyle(lampColor, lampAlpha);
+  g.fillCircle(cx, lampY, isOverload ? 2.5 : 2.1);
+
+  drawBrassDialBezel(
+    g,
+    cx,
+    cy,
+    radius,
+    isOverload ? 0x7cb4ff : isOverloadArmed ? 0x22d3ee : 0x8f7244,
+    isOverload ? 0x22d3ee : isOverloadArmed ? 0x7cb4ff : 0xc2a162,
+  );
+  drawDialNeedle(g, cx, cy, DIAL_START_RAD + DIAL_SWEEP_RAD * needleRatio, radius - 4.2, needleColor);
+}
+
+function drawBrakeParkInstrument(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  brake: BrakeSnapshot,
+  isWalking: boolean,
+): void {
+  const glowColor = isWalking ? 0x67e8f9 : brake.ready ? 0x4ade80 : undefined;
+  const glowAlpha = isWalking ? 0.42 : 0.28;
+
+  drawBrassDialBase(g, cx, cy, radius, 0x0e0d0b, glowColor, glowAlpha);
+
+  if (!isWalking && !brake.ready) {
+    const progress =
+      brake.cooldownMaxMs > 0
+        ? Phaser.Math.Clamp(1 - brake.cooldownMs / brake.cooldownMaxMs, 0, 1)
+        : 1;
+    const trackRadius = radius - 3.6;
+    g.lineStyle(2, 0x2a251f, 0.92);
+    g.strokeCircle(cx, cy, trackRadius);
+    if (progress > 0.005) {
+      g.lineStyle(2.2, 0xfbbf24, 0.95);
+      g.beginPath();
+      g.arc(
+        cx,
+        cy,
+        trackRadius,
+        -Math.PI / 2,
+        -Math.PI / 2 + Phaser.Math.TAU * progress,
+        false,
+      );
+      g.strokePath();
+    }
+  } else if (isWalking) {
+    g.lineStyle(1.4, 0x67e8f9, 0.48);
+    g.strokeCircle(cx, cy, radius - 3.6);
+  }
+
+  const symbolColor = isWalking ? 0x67e8f9 : brake.ready ? 0x4ade80 : 0xd97706;
+  const symbolAlpha = isWalking ? 1 : brake.ready ? 0.96 : 0.58;
+
+  g.lineStyle(1.7, symbolColor, symbolAlpha);
+  g.strokeCircle(cx, cy, 7.5);
+
+  g.lineStyle(2, symbolColor, symbolAlpha);
+  g.beginPath();
+  g.arc(cx, cy, 11.2, Phaser.Math.DegToRad(142), Phaser.Math.DegToRad(218), false);
+  g.strokePath();
+
+  g.beginPath();
+  g.arc(cx, cy, 11.2, Phaser.Math.DegToRad(-38), Phaser.Math.DegToRad(38), false);
+  g.strokePath();
+
+  drawBrassDialBezel(
+    g,
+    cx,
+    cy,
+    radius,
+    isWalking ? 0x67e8f9 : 0x8f7244,
+    isWalking ? 0xf6cf88 : 0xc2a162,
+  );
 }
 
 interface PlaySceneInitData {
@@ -206,17 +780,18 @@ function computeWalkAxis(leftHeld: boolean, rightHeld: boolean): -1 | 0 | 1 {
 
 interface HudElements {
   readonly topBar: Phaser.GameObjects.Graphics;
-  readonly stageText: Phaser.GameObjects.Text;
+  readonly stageHeaderText: Phaser.GameObjects.Text;
+  readonly stageNameText: Phaser.GameObjects.Text;
   readonly sectText: Phaser.GameObjects.Text;
   readonly hpText: Phaser.GameObjects.Text;
   readonly shieldText: Phaser.GameObjects.Text;
-  readonly scoreText: Phaser.GameObjects.Text;
+  readonly scoreHeaderText: Phaser.GameObjects.Text;
+  readonly scoreDigits: readonly Phaser.GameObjects.Text[];
   readonly leftHookText: Phaser.GameObjects.Text;
   readonly rightHookText: Phaser.GameObjects.Text;
   readonly cannonText: Phaser.GameObjects.Text;
-  readonly muteText: Phaser.GameObjects.Text;
-  readonly brakeText: Phaser.GameObjects.Text;
-  readonly walkModeText: Phaser.GameObjects.Text;
+  readonly brakeParkGlyphText: Phaser.GameObjects.Text;
+  readonly brakeLabelText: Phaser.GameObjects.Text;
   readonly bossHudText: Phaser.GameObjects.Text;
   readonly hintText: Phaser.GameObjects.Text;
 }
@@ -239,23 +814,23 @@ interface OverlayElements {
 function formatHookStatus(hook: HookState): { readonly label: string; readonly color: string } {
   switch (hook.kind) {
     case 'stowed':
-      return { label: i18n.t('hook.stowed'), color: '#94a3b8' };
+      return { label: i18n.t('hook.shortStowed'), color: '#94a3b8' };
     case 'flying':
-      return { label: i18n.t('hook.flying'), color: '#e2e8f0' };
+      return { label: i18n.t('hook.shortFlying'), color: '#e2e8f0' };
     case 'retracting':
-      return { label: i18n.t('hook.retract'), color: '#94a3b8' };
+      return { label: i18n.t('hook.shortRetract'), color: '#d4a853' };
     case 'damaged':
       return {
-        label: i18n.t('hook.repair', { seconds: (hook.remainingMs / 1000).toFixed(1) }),
+        label: i18n.t('hook.shortRepair', { seconds: (hook.remainingMs / 1000).toFixed(1) }),
         color: '#f87171',
       };
     case 'anchored':
       if (hook.reeling) {
-        return { label: i18n.t('hook.reeling'), color: '#22d3ee' };
+        return { label: i18n.t('hook.shortReeling'), color: '#22d3ee' };
       }
       return hook.taut
-        ? { label: i18n.t('hook.taut'), color: '#fef08a' }
-        : { label: i18n.t('hook.anchored'), color: '#4ade80' };
+        ? { label: i18n.t('hook.shortTaut'), color: '#fef08a' }
+        : { label: i18n.t('hook.shortAnchored'), color: '#4ade80' };
     default: {
       const _exhaustive: never = hook;
       return _exhaustive;
@@ -293,27 +868,67 @@ function formatDeathReasonKey(reason: DeathReason): string {
   }
 }
 
-function formatCannonStatus(
+function formatCannonGaugeLabel(
   robot: RobotSnapshot,
-): { readonly label: string; readonly color: string } {
+): { readonly line1: string; readonly line2: string; readonly color: string } {
   const { cannonCharge, cannonCooldownMs } = robot;
   if (cannonCharge.tier === 'overload') {
-    return { label: i18n.t('cannon.overload'), color: '#f472b6' };
+    return {
+      line1: i18n.t('hud.cannonOverloadLabel'),
+      line2: i18n.t('hud.cannonMaxShort'),
+      color: '#7cb4ff',
+    };
   }
   if (cannonCharge.canOverload && cannonCharge.overloadRatio > 0) {
-    return { label: i18n.t('cannon.overloading'), color: '#22d3ee' };
+    const pct = Math.round(cannonCharge.overloadRatio * 100);
+    return {
+      line1: i18n.t('hud.cannonOverloadLabel'),
+      line2: i18n.t('hud.cannonOverloadingShort', { pct }),
+      color: '#22d3ee',
+    };
   }
   if (cannonCharge.tier === 'charged') {
-    return { label: i18n.t('cannon.charged'), color: '#fef08a' };
+    return {
+      line1: i18n.t('hud.cannonLabel'),
+      line2: i18n.t('hud.cannonChargedShort'),
+      color: '#fef08a',
+    };
   }
   if (cannonCharge.tier === 'charging') {
     const pct = Math.round(cannonCharge.normalRatio * 100);
-    return { label: i18n.t('cannon.charging', { pct }), color: '#fbbf24' };
+    return {
+      line1: i18n.t('hud.cannonLabel'),
+      line2: i18n.t('hud.cannonChargingShort', { pct }),
+      color: '#fbbf24',
+    };
   }
   if (cannonCooldownMs > 0) {
-    return { label: i18n.t('cannon.reload'), color: '#fbbf24' };
+    return {
+      line1: i18n.t('hud.cannonLabel'),
+      line2: i18n.t('hud.cannonReloadShort'),
+      color: '#fbbf24',
+    };
   }
-  return { label: i18n.t('cannon.ready'), color: '#4ade80' };
+  if (cannonCharge.canOverload) {
+    return {
+      line1: i18n.t('hud.cannonOverloadLabel'),
+      line2: i18n.t('hud.cannonOverloadArmed'),
+      color: '#67e8f9',
+    };
+  }
+  return {
+    line1: i18n.t('hud.cannonLabel'),
+    line2: i18n.t('hud.cannonReadyShort'),
+    color: '#4ade80',
+  };
+}
+
+function fitTextWidth(textObj: Phaser.GameObjects.Text, maxWidth: number): void {
+  const naturalWidth = textObj.width;
+  const nextScaleX = naturalWidth > maxWidth ? maxWidth / naturalWidth : 1;
+  if (Math.abs(textObj.scaleX - nextScaleX) > 0.001) {
+    textObj.setScale(nextScaleX, 1);
+  }
 }
 
 function cannonShakeForTier(tier: CannonChargeTier): number {
@@ -384,6 +999,20 @@ export class PlayScene extends Phaser.Scene {
     this.clearHeldInputs();
   };
 
+  private readonly handleOrientationPrompt = (active: boolean): void => {
+    if (!active) {
+      return;
+    }
+    this.touchControls.releaseAllHolds();
+    this.clearHeldInputs();
+    this.pendingLeftHook = false;
+    this.pendingRightHook = false;
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (phaseKind === 'playing' || phaseKind === 'bossFight') {
+      this.world.togglePause();
+    }
+  };
+
   constructor() {
     super({ key: 'PlayScene' });
   }
@@ -433,11 +1062,15 @@ export class PlayScene extends Phaser.Scene {
 
     this.devPanel = new DevPanel({
       initialParams: this.world.getDevParams(),
+      initialMuted: this.audio.isMuted(),
       onChange: (patch) => {
         this.world.setDevParams(patch);
       },
       onReset: () => {
         this.world.setDevParams(DEFAULT_DEV_PARAMS);
+      },
+      onToggleMute: () => {
+        this.toggleMute();
       },
     });
 
@@ -450,6 +1083,19 @@ export class PlayScene extends Phaser.Scene {
       onShieldChange: (held) => this.setShieldHeld(held),
       onCannonDown: () => this.triggerCannonDown(),
       onCannonUp: () => this.triggerCannonUp(),
+      onBrake: () => this.triggerBrake(),
+      onWalkLeftChange: (held) => {
+        if (held) {
+          this.audio.unlock();
+        }
+        this.walkLeftHeld = held;
+      },
+      onWalkRightChange: (held) => {
+        if (held) {
+          this.audio.unlock();
+        }
+        this.walkRightHeld = held;
+      },
       onPauseToggle: () => this.togglePause(),
       onPhaseAction: () => this.handlePhaseAction(),
       onRestart: () => {
@@ -469,19 +1115,16 @@ export class PlayScene extends Phaser.Scene {
     this.bindInput();
 
     this.unsubscribeI18n = i18n.onChange(() => {
-      this.lastOverlaySignature = '';
-      this.lastTutorialBannerText = '';
-      const current = this.world.getSnapshot();
-      this.updateHud(current);
-      this.updateTutorialBanner(current);
-      this.updateOverlay(current);
+      this.refreshLocalizedTexts();
     });
 
     if (typeof window !== 'undefined') {
       window.addEventListener('blur', this.handleWindowBlur);
     }
+    this.game.events.on('orientation-prompt', this.handleOrientationPrompt);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.game.events.off('orientation-prompt', this.handleOrientationPrompt);
       if (typeof window !== 'undefined') {
         window.removeEventListener('blur', this.handleWindowBlur);
       }
@@ -500,7 +1143,7 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.setScroll(initial.cameraX, initial.cameraY);
     const aimWorld = this.getAimWorldPoint(initial.cameraX, initial.cameraY);
     this.worldRenderer.render(initial, aimWorld, 0);
-    this.updateHud(initial);
+    this.updateHud(initial, 0);
     this.updateTutorialBanner(initial);
     this.updateOverlay(initial);
     this.touchControls.sync(initial, this.audio.isMuted());
@@ -578,8 +1221,21 @@ export class PlayScene extends Phaser.Scene {
     const shakeY = activeShake > 0.1 ? (Math.random() * 2 - 1) * activeShake : 0;
     this.cameras.main.setScroll(snapshot.cameraX + shakeX, snapshot.cameraY + shakeY);
 
-    this.worldRenderer.render(snapshot, aimWorld, time);
-    this.updateHud(snapshot);
+    const cannonMorph = this.worldRenderer.render(snapshot, aimWorld, time);
+    if (cannonMorph.deployStarted) {
+      this.audio.playCannonMorphDeploy();
+    }
+    if (cannonMorph.lockCompleted) {
+      this.audio.playCannonMorphLock();
+    }
+    if (cannonMorph.retractStarted) {
+      this.audio.playCannonMorphRetract();
+    }
+    this.audio.syncCannonChargeSound(
+      snapshot.robot.cannonCharge,
+      snapshot.phase.kind === 'playing' || snapshot.phase.kind === 'bossFight',
+    );
+    this.updateHud(snapshot, time);
     this.updateTutorialBanner(snapshot);
     this.updateOverlay(snapshot);
     this.touchControls.sync(snapshot, this.audio.isMuted());
@@ -815,6 +1471,15 @@ export class PlayScene extends Phaser.Scene {
     this.cannonHeld = false;
   }
 
+  private triggerBrake(): void {
+    const phaseKind = this.world.getSnapshot().phase.kind;
+    if (this.isControlBlockedPhase(phaseKind)) {
+      return;
+    }
+    this.audio.unlock();
+    this.pendingBrake = true;
+  }
+
   private togglePause(): void {
     const paused = this.world.togglePause();
     if (paused) {
@@ -843,10 +1508,20 @@ export class PlayScene extends Phaser.Scene {
   private toggleMute(): void {
     this.audio.unlock();
     const muted = this.audio.toggleMute();
+    this.devPanel.syncMute(muted);
     saveOptions({
       muted,
       screenShake: this.screenShakeEnabled,
     });
+  }
+
+  private refreshLocalizedTexts(): void {
+    this.lastOverlaySignature = '';
+    this.lastTutorialBannerText = '';
+    const current = this.world.getSnapshot();
+    this.updateHud(current, this.time.now);
+    this.updateTutorialBanner(current);
+    this.updateOverlay(current);
   }
 
   private bindInput(): void {
@@ -937,12 +1612,7 @@ export class PlayScene extends Phaser.Scene {
       if (event.repeat) {
         return;
       }
-      const phaseKind = this.world.getSnapshot().phase.kind;
-      if (this.isControlBlockedPhase(phaseKind)) {
-        return;
-      }
-      this.audio.unlock();
-      this.pendingBrake = true;
+      this.triggerBrake();
     });
 
     const handleWalkLeftDown = (): void => {
@@ -1064,26 +1734,38 @@ export class PlayScene extends Phaser.Scene {
       resolution: TEXT_RESOLUTION,
     };
 
-    const stageText = this.add
-      .text(14, GAUGE_CENTER_Y, '', {
+    const stageCenterX = STAGE_PLAQUE_X + STAGE_PLAQUE_WIDTH / 2;
+    const stageHeaderText = this.add
+      .text(stageCenterX, 17, '', {
         ...baseStyle,
-        fontSize: '12px',
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#c2a162',
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(31);
+
+    const stageNameText = this.add
+      .text(stageCenterX, 34, '', {
+        ...baseStyle,
+        fontSize: '11.5px',
         fontStyle: 'bold',
         color: '#e5dfd3',
       })
-      .setOrigin(0, 0.5)
+      .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
     const gaugeLabelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       ...baseStyle,
-      fontSize: '10.5px',
+      fontSize: '10px',
       fontStyle: 'bold',
       lineSpacing: 2,
     };
 
     const sectText = this.add
-      .text(SECT_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+      .text(SECT_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
         ...gaugeLabelStyle,
         color: '#c2a162',
       })
@@ -1092,7 +1774,7 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const hpText = this.add
-      .text(HULL_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+      .text(HULL_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
         ...gaugeLabelStyle,
         color: '#99d6c8',
       })
@@ -1101,7 +1783,7 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const shieldText = this.add
-      .text(SHLD_GAUGE_X + GAUGE_RADIUS + 7, GAUGE_CENTER_Y, '', {
+      .text(SHLD_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
         ...gaugeLabelStyle,
         color: '#4cb8d8',
       })
@@ -1109,19 +1791,38 @@ export class PlayScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(31);
 
-    const scoreText = this.add
-      .text(574, GAUGE_CENTER_Y, '', {
+    const scoreHeaderText = this.add
+      .text(SCORE_ODOMETER_X + SCORE_ODOMETER_WIDTH / 2, 14.5, '', {
         ...baseStyle,
+        fontSize: '8.5px',
         fontStyle: 'bold',
-        color: '#d4a853',
+        color: '#c2a162',
       })
-      .setOrigin(0, 0.5)
+      .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
+    const scoreWindowX = SCORE_ODOMETER_X + SCORE_WINDOW_INSET_X;
+    const scoreDigitY = GAUGE_CENTER_Y - SCORE_ODOMETER_HEIGHT / 2 + 12 + (SCORE_ODOMETER_HEIGHT - 16) / 2;
+    const scoreDigits: Phaser.GameObjects.Text[] = [];
+    for (let i = 0; i < SCORE_DIGIT_COUNT; i++) {
+      const digitX = scoreWindowX + SCORE_SLOT_WIDTH * (i + 0.5);
+      const digit = this.add
+        .text(digitX, scoreDigitY, '0', {
+          ...baseStyle,
+          fontSize: '15px',
+          fontStyle: 'bold',
+          color: '#f6e2b3',
+        })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(31);
+      scoreDigits.push(digit);
+    }
+
     const leftHookText = this.add
-      .text(688, GAUGE_CENTER_Y, '', {
-        ...baseStyle,
+      .text(LEFT_HOOK_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
         color: '#4cb8d8',
       })
       .setOrigin(0, 0.5)
@@ -1129,8 +1830,8 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const rightHookText = this.add
-      .text(852, GAUGE_CENTER_Y, '', {
-        ...baseStyle,
+      .text(RIGHT_HOOK_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
         color: '#e59532',
       })
       .setOrigin(0, 0.5)
@@ -1138,49 +1839,33 @@ export class PlayScene extends Phaser.Scene {
       .setDepth(31);
 
     const cannonText = this.add
-      .text(1018, GAUGE_CENTER_Y, '', {
-        ...baseStyle,
-        fontStyle: 'bold',
+      .text(CANNON_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
+        color: '#4ade80',
       })
       .setOrigin(0, 0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
-    const muteText = this.add
-      .text(VIEWPORT_WIDTH - 14, GAUGE_CENTER_Y, '', {
-        ...baseStyle,
-        color: '#aba193',
-      })
-      .setOrigin(1, 0.5)
-      .setScrollFactor(0)
-      .setDepth(31);
-
-    const brakeText = this.add
-      .text(14, TOP_HUD_HEIGHT + 10, '', {
+    const brakeParkGlyphText = this.add
+      .text(BRAKE_GAUGE_X + 0.5, GAUGE_CENTER_Y, 'P', {
         ...baseStyle,
         fontSize: '11px',
         fontStyle: 'bold',
         color: '#4ade80',
-        backgroundColor: '#161412d8',
-        padding: { x: 8, y: 3 },
       })
-      .setOrigin(0, 0)
+      .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(31);
 
-    const walkModeText = this.add
-      .text(14, TOP_HUD_HEIGHT + 36, '', {
-        ...baseStyle,
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#67e8f9',
-        backgroundColor: '#0f252bd8',
-        padding: { x: 8, y: 3 },
+    const brakeLabelText = this.add
+      .text(BRAKE_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
+        ...gaugeLabelStyle,
+        color: '#4ade80',
       })
-      .setOrigin(0, 0)
+      .setOrigin(0, 0.5)
       .setScrollFactor(0)
-      .setDepth(31)
-      .setVisible(false);
+      .setDepth(31);
 
     const bossHudText = this.add
       .text(VIEWPORT_WIDTH / 2, 70, '', {
@@ -1214,17 +1899,18 @@ export class PlayScene extends Phaser.Scene {
 
     this.hud = {
       topBar,
-      stageText,
+      stageHeaderText,
+      stageNameText,
       sectText,
       hpText,
       shieldText,
-      scoreText,
+      scoreHeaderText,
+      scoreDigits,
       leftHookText,
       rightHookText,
       cannonText,
-      muteText,
-      brakeText,
-      walkModeText,
+      brakeParkGlyphText,
+      brakeLabelText,
       bossHudText,
       hintText,
     };
@@ -1310,7 +1996,7 @@ export class PlayScene extends Phaser.Scene {
     }
   }
 
-  private updateHud(snapshot: WorldSnapshot): void {
+  private updateHud(snapshot: WorldSnapshot, timeMs = 0): void {
     const g = this.hud.topBar;
     g.clear();
 
@@ -1319,7 +2005,8 @@ export class PlayScene extends Phaser.Scene {
     g.lineStyle(1.5, 0x8f7244, 0.92);
     g.lineBetween(0, TOP_HUD_HEIGHT, VIEWPORT_WIDTH, TOP_HUD_HEIGHT);
 
-    // 1. SECT gauge (Sector Progress)
+    drawStagePlaque(g, STAGE_PLAQUE_X, GAUGE_CENTER_Y, STAGE_PLAQUE_WIDTH, STAGE_PLAQUE_HEIGHT);
+
     const finishSpan = Math.max(1, snapshot.finishLineX);
     const sectRatio = Phaser.Math.Clamp(snapshot.robot.position.x / finishSpan, 0, 1);
     drawAnalogGauge(g, SECT_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, sectRatio, {
@@ -1327,7 +2014,6 @@ export class PlayScene extends Phaser.Scene {
       needleColor: 0xa7e3d4,
     });
 
-    // 2. HULL gauge (Hull Integrity)
     const hpRatio =
       snapshot.robot.maxHp > 0
         ? Phaser.Math.Clamp(snapshot.robot.hp / snapshot.robot.maxHp, 0, 1)
@@ -1341,7 +2027,6 @@ export class PlayScene extends Phaser.Scene {
       needleColor: hpNeedleColor,
     });
 
-    // 3. SHLD gauge (Shield Capacitor)
     const shield = snapshot.robot.shield;
     const shieldRatio = Phaser.Math.Clamp(shield.ratio, 0, 1);
     const shieldColorHex =
@@ -1353,6 +2038,52 @@ export class PlayScene extends Phaser.Scene {
       needleColor: shield.active ? 0xe0f7fa : 0x7dd3fc,
       ...(shield.active ? { bezelGlowColor: 0x4cb8d8 } : {}),
     });
+
+    drawScoreOdometer(g, SCORE_ODOMETER_X, GAUGE_CENTER_Y, SCORE_ODOMETER_WIDTH, SCORE_ODOMETER_HEIGHT);
+
+    const leftHook = snapshot.robot.hooks.left;
+    const leftRetractRatio =
+      leftHook.kind === 'retracting'
+        ? leftHook.totalMs > 0
+          ? Phaser.Math.Clamp(1 - leftHook.remainingMs / leftHook.totalMs, 0, 1)
+          : 1
+        : 0;
+    const rightHook = snapshot.robot.hooks.right;
+    const rightRetractRatio =
+      rightHook.kind === 'retracting'
+        ? rightHook.totalMs > 0
+          ? Phaser.Math.Clamp(1 - rightHook.remainingMs / rightHook.totalMs, 0, 1)
+          : 1
+        : 0;
+
+    drawHookInstrument(
+      g,
+      LEFT_HOOK_GAUGE_X,
+      GAUGE_CENTER_Y,
+      GAUGE_RADIUS,
+      leftHook,
+      0x4cb8d8,
+      'left',
+      timeMs,
+      leftRetractRatio,
+    );
+    drawHookInstrument(
+      g,
+      RIGHT_HOOK_GAUGE_X,
+      GAUGE_CENTER_Y,
+      GAUGE_RADIUS,
+      rightHook,
+      0xe59532,
+      'right',
+      timeMs,
+      rightRetractRatio,
+    );
+
+    drawCannonInstrument(g, CANNON_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, snapshot.robot, timeMs);
+
+    const brake = snapshot.robot.brake;
+    const isWalking = snapshot.robot.walking.kind === 'walking';
+    drawBrakeParkInstrument(g, BRAKE_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, brake, isWalking);
 
     // Boss HP bar at top-center during bossFight
     if (snapshot.boss !== null && snapshot.phase.kind === 'bossFight') {
@@ -1401,70 +2132,101 @@ export class PlayScene extends Phaser.Scene {
       : (STAGES[snapshot.stageIndex]?.id ?? '');
     const localizedStageName = i18n.tStageName(stageId, snapshot.stageName);
     syncText(
-      this.hud.stageText,
-      i18n.t('hud.stageFormat', {
+      this.hud.stageHeaderText,
+      i18n.t('hud.stagePlaqueHeader', {
         current: snapshot.stageIndex + 1,
         total: snapshot.stageCount,
-        name: localizedStageName.toUpperCase(),
       }),
+      '#c2a162',
     );
+    syncText(this.hud.stageNameText, localizedStageName.toUpperCase(), '#e5dfd3');
+    fitTextWidth(this.hud.stageNameText, STAGE_PLAQUE_WIDTH - 18);
 
     syncText(
       this.hud.sectText,
       `${i18n.t('hud.sectLabel')}\n${Math.round(sectRatio * 100)}%`,
       '#c2a162',
     );
+    fitTextWidth(this.hud.sectText, 46);
+
     syncText(
       this.hud.hpText,
       `${i18n.t('hud.hullLabel')}\n${i18n.t('hud.hullHp', { hp: Math.ceil(snapshot.robot.hp) })}`,
       hpColorCss,
     );
+    fitTextWidth(this.hud.hpText, 52);
+
     syncText(
       this.hud.shieldText,
       `${i18n.t('hud.shldLabel')}\n${i18n.t('hud.shldKey')}`,
       shieldColorCss,
     );
-    syncText(this.hud.scoreText, i18n.t('hud.score', { score: snapshot.score }));
+    fitTextWidth(this.hud.shieldText, 58);
+
+    syncText(this.hud.scoreHeaderText, i18n.t('hud.scoreLabel'), '#c2a162');
+    const scoreValue = Math.min(999999, Math.max(0, Math.floor(snapshot.score)));
+    const paddedScore = String(scoreValue).padStart(SCORE_DIGIT_COUNT, '0');
+    const firstNonZeroIndex = scoreValue === 0 ? SCORE_DIGIT_COUNT - 1 : paddedScore.search(/[1-9]/);
+    for (let i = 0; i < SCORE_DIGIT_COUNT; i++) {
+      const digitText = this.hud.scoreDigits[i];
+      if (!digitText) {
+        continue;
+      }
+      const ch = paddedScore[i] ?? '0';
+      const isLeadingZero = i < firstNonZeroIndex;
+      syncText(digitText, ch, isLeadingZero ? '#7c6b4f' : '#f6e2b3');
+    }
 
     const leftStatus = formatHookStatus(snapshot.robot.hooks.left);
     syncText(
       this.hud.leftHookText,
-      i18n.t('hud.leftHook', { status: leftStatus.label }),
+      `${i18n.t('hud.leftHookShort')}\n${leftStatus.label}`,
       snapshot.robot.hooks.left.kind === 'stowed' ? '#4cb8d8' : leftStatus.color,
     );
+    fitTextWidth(this.hud.leftHookText, 70);
 
     const rightStatus = formatHookStatus(snapshot.robot.hooks.right);
     syncText(
       this.hud.rightHookText,
-      i18n.t('hud.rightHook', { status: rightStatus.label }),
+      `${i18n.t('hud.rightHookShort')}\n${rightStatus.label}`,
       snapshot.robot.hooks.right.kind === 'stowed' ? '#e59532' : rightStatus.color,
     );
+    fitTextWidth(this.hud.rightHookText, 72);
 
-    const cannonStatus = formatCannonStatus(snapshot.robot);
-    syncText(this.hud.cannonText, cannonStatus.label, cannonStatus.color);
-
+    const cannonLabel = formatCannonGaugeLabel(snapshot.robot);
     syncText(
-      this.hud.muteText,
-      this.audio.isMuted() ? i18n.t('hud.sfxOff') : i18n.t('hud.sfxOn'),
-      this.audio.isMuted() ? '#f87171' : '#aba193',
+      this.hud.cannonText,
+      `${cannonLabel.line1}\n${cannonLabel.line2}`,
+      cannonLabel.color,
     );
+    fitTextWidth(this.hud.cannonText, 92);
 
-    const brake = snapshot.robot.brake;
-    if (brake.ready) {
-      syncText(this.hud.brakeText, i18n.t('hud.brakeReady'), '#4ade80');
+    const brakeColorCss = isWalking ? '#67e8f9' : brake.ready ? '#4ade80' : '#fbbf24';
+    syncText(
+      this.hud.brakeParkGlyphText,
+      'P',
+      isWalking ? '#67e8f9' : brake.ready ? '#4ade80' : '#d97706',
+    );
+    if (isWalking) {
+      syncText(
+        this.hud.brakeLabelText,
+        `${i18n.t('hud.brakeParkLabel')}\n${i18n.t('hud.walkMode')}`,
+        brakeColorCss,
+      );
+    } else if (brake.ready) {
+      syncText(
+        this.hud.brakeLabelText,
+        `${i18n.t('hud.brakeLabel')}\n${i18n.t('hud.brakeReadyShort')}`,
+        brakeColorCss,
+      );
     } else {
       syncText(
-        this.hud.brakeText,
-        i18n.t('hud.brakeCooldown', { seconds: (brake.cooldownMs / 1000).toFixed(1) }),
-        '#fbbf24',
+        this.hud.brakeLabelText,
+        `${i18n.t('hud.brakeLabel')}\n${(brake.cooldownMs / 1000).toFixed(1)}s`,
+        brakeColorCss,
       );
     }
-
-    const isWalking = snapshot.robot.walking.kind === 'walking';
-    this.hud.walkModeText.setVisible(isWalking);
-    if (isWalking) {
-      syncText(this.hud.walkModeText, i18n.t('hud.walkMode'), '#67e8f9');
-    }
+    fitTextWidth(this.hud.brakeLabelText, 90);
 
     const isTouchVisible = this.touchControls.isVisible();
     syncText(

@@ -5,6 +5,7 @@ import {
   MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
+  MAX_HOOK_RETRACT_TIME_MS,
   MAX_OVERLOAD_EXPLOSION_RATIO,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_SCROLL_SPEED_SCALE,
@@ -14,6 +15,7 @@ import {
   MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
+  MIN_HOOK_RETRACT_TIME_MS,
   MIN_OVERLOAD_EXPLOSION_RATIO,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
@@ -32,8 +34,10 @@ export interface DevPanelMeta {
 
 export interface DevPanelOptions {
   readonly initialParams: DevParams;
+  readonly initialMuted: boolean;
   readonly onChange: (patch: Partial<DevParams>) => void;
   readonly onReset: () => void;
+  readonly onToggleMute: () => void;
 }
 
 const PROPAGATION_EVENTS: readonly (keyof HTMLElementEventMap)[] = [
@@ -106,6 +110,7 @@ export class DevPanel {
   private readonly toggleButton: HTMLButtonElement | null;
   private readonly panelBody: HTMLDivElement | null;
   private readonly languageSelect: HTMLSelectElement | null;
+  private readonly sfxToggleButton: HTMLButtonElement | null;
   private readonly densityInput: HTMLInputElement | null;
   private readonly densityReadout: HTMLSpanElement | null;
   private readonly enemyInput: HTMLInputElement | null;
@@ -114,6 +119,8 @@ export class DevPanel {
   private readonly hookChainLengthReadout: HTMLSpanElement | null;
   private readonly hookReelInput: HTMLInputElement | null;
   private readonly hookReelReadout: HTMLSpanElement | null;
+  private readonly hookRetractInput: HTMLInputElement | null;
+  private readonly hookRetractReadout: HTMLSpanElement | null;
   private readonly hookRepairInput: HTMLInputElement | null;
   private readonly hookRepairReadout: HTMLSpanElement | null;
   private readonly projectileSpeedInput: HTMLInputElement | null;
@@ -128,10 +135,12 @@ export class DevPanel {
   private readonly unsubscribeI18n: (() => void) | null;
 
   private open = false;
+  private muted: boolean;
   private lastDensityText = '';
   private lastEnemyText = '';
   private lastHookChainLengthText = '';
   private lastHookReelText = '';
+  private lastHookRetractText = '';
   private lastHookRepairText = '';
   private lastProjectileSpeedText = '';
   private lastScrollText = '';
@@ -139,11 +148,13 @@ export class DevPanel {
   private lastOverloadExplosionText = '';
 
   constructor(options: DevPanelOptions) {
+    this.muted = options.initialMuted;
     if (typeof document === 'undefined' || !document.body) {
       this.root = null;
       this.toggleButton = null;
       this.panelBody = null;
       this.languageSelect = null;
+      this.sfxToggleButton = null;
       this.densityInput = null;
       this.densityReadout = null;
       this.enemyInput = null;
@@ -152,6 +163,8 @@ export class DevPanel {
       this.hookChainLengthReadout = null;
       this.hookReelInput = null;
       this.hookReelReadout = null;
+      this.hookRetractInput = null;
+      this.hookRetractReadout = null;
       this.hookRepairInput = null;
       this.hookRepairReadout = null;
       this.projectileSpeedInput = null;
@@ -225,6 +238,30 @@ export class DevPanel {
 
     languageRow.append(languageHeader, languageSelect);
 
+    const sfxRow = document.createElement('div');
+    sfxRow.className = 'dev-panel-row';
+
+    const sfxHeader = document.createElement('div');
+    sfxHeader.className = 'dev-panel-row-header';
+
+    const sfxLabel = document.createElement('label');
+    sfxLabel.className = 'dev-panel-label';
+    sfxLabel.htmlFor = 'dev-sfx-toggle';
+    sfxLabel.textContent = i18n.t('dev.sfx');
+
+    sfxHeader.append(sfxLabel);
+
+    const sfxToggleButton = document.createElement('button');
+    sfxToggleButton.type = 'button';
+    sfxToggleButton.id = 'dev-sfx-toggle';
+    sfxToggleButton.className = 'dev-panel-reset';
+    sfxToggleButton.addEventListener('click', () => {
+      options.onToggleMute();
+      sfxToggleButton.blur();
+    });
+
+    sfxRow.append(sfxHeader, sfxToggleButton);
+
     const densityRow = createSliderRow({
       id: 'dev-asteroid-density',
       label: i18n.t('dev.asteroidDensity'),
@@ -270,6 +307,18 @@ export class DevPanel {
       value: options.initialParams.hookReelSpeed,
       onInput: (hookReelSpeed) => {
         options.onChange({ hookReelSpeed });
+      },
+    });
+
+    const hookRetractRow = createSliderRow({
+      id: 'dev-hook-retract-time',
+      label: i18n.t('dev.hookRetractTime'),
+      min: MIN_HOOK_RETRACT_TIME_MS,
+      max: MAX_HOOK_RETRACT_TIME_MS,
+      step: 20,
+      value: options.initialParams.hookRetractTimeMs,
+      onInput: (hookRetractTimeMs) => {
+        options.onChange({ hookRetractTimeMs });
       },
     });
 
@@ -346,10 +395,12 @@ export class DevPanel {
     panelBody.append(
       title,
       languageRow,
+      sfxRow,
       densityRow.row,
       enemyRow.row,
       hookChainLengthRow.row,
       hookReelRow.row,
+      hookRetractRow.row,
       hookRepairRow.row,
       projectileSpeedRow.row,
       scrollRow.row,
@@ -364,6 +415,7 @@ export class DevPanel {
     this.toggleButton = toggleButton;
     this.panelBody = panelBody;
     this.languageSelect = languageSelect;
+    this.sfxToggleButton = sfxToggleButton;
     this.densityInput = densityRow.input;
     this.densityReadout = densityRow.readout;
     this.enemyInput = enemyRow.input;
@@ -372,6 +424,8 @@ export class DevPanel {
     this.hookChainLengthReadout = hookChainLengthRow.readout;
     this.hookReelInput = hookReelRow.input;
     this.hookReelReadout = hookReelRow.readout;
+    this.hookRetractInput = hookRetractRow.input;
+    this.hookRetractReadout = hookRetractRow.readout;
     this.hookRepairInput = hookRepairRow.input;
     this.hookRepairReadout = hookRepairRow.readout;
     this.projectileSpeedInput = projectileSpeedRow.input;
@@ -386,10 +440,12 @@ export class DevPanel {
       { element: toggleButton, key: 'dev.toggle' },
       { element: title, key: 'dev.title' },
       { element: languageLabel, key: 'dev.language' },
+      { element: sfxLabel, key: 'dev.sfx' },
       { element: densityRow.labelEl, key: 'dev.asteroidDensity' },
       { element: enemyRow.labelEl, key: 'dev.enemyCount' },
       { element: hookChainLengthRow.labelEl, key: 'dev.hookChainLength' },
       { element: hookReelRow.labelEl, key: 'dev.hookHoldSpeed' },
+      { element: hookRetractRow.labelEl, key: 'dev.hookRetractTime' },
       { element: hookRepairRow.labelEl, key: 'dev.hookRepairTime' },
       { element: projectileSpeedRow.labelEl, key: 'dev.projectileSpeed' },
       { element: scrollRow.labelEl, key: 'dev.scrollSpeedScale' },
@@ -398,9 +454,25 @@ export class DevPanel {
       { element: resetButton, key: 'dev.resetDefaults' },
     ];
     this.syncLanguageSelect();
+    this.updateSfxButton();
     this.unsubscribeI18n = i18n.onChange(() => {
       this.refreshLabels();
     });
+  }
+
+  private updateSfxButton(): void {
+    if (!this.sfxToggleButton) {
+      return;
+    }
+    this.sfxToggleButton.textContent = i18n.t(this.muted ? 'dev.sfxOff' : 'dev.sfxOn');
+    this.sfxToggleButton.setAttribute('aria-pressed', String(!this.muted));
+    this.sfxToggleButton.style.color = this.muted ? '#f87171' : '#99d6c8';
+    this.sfxToggleButton.style.borderColor = this.muted ? '#993d35' : '#8f7244';
+  }
+
+  syncMute(muted: boolean): void {
+    this.muted = muted;
+    this.updateSfxButton();
   }
 
   private syncLanguageSelect(): void {
@@ -430,6 +502,7 @@ export class DevPanel {
       item.element.textContent = i18n.t(item.key);
     }
     this.syncLanguageSelect();
+    this.updateSfxButton();
   }
 
   toggle(): void {
@@ -460,6 +533,8 @@ export class DevPanel {
       !this.hookChainLengthReadout ||
       !this.hookReelInput ||
       !this.hookReelReadout ||
+      !this.hookRetractInput ||
+      !this.hookRetractReadout ||
       !this.hookRepairInput ||
       !this.hookRepairReadout ||
       !this.projectileSpeedInput ||
@@ -511,6 +586,17 @@ export class DevPanel {
     if (hookReelText !== this.lastHookReelText) {
       this.lastHookReelText = hookReelText;
       this.hookReelReadout.textContent = hookReelText;
+    }
+
+    if (
+      Math.abs(Number.parseFloat(this.hookRetractInput.value) - params.hookRetractTimeMs) > 1e-6
+    ) {
+      this.hookRetractInput.value = String(params.hookRetractTimeMs);
+    }
+    const hookRetractText = `${(params.hookRetractTimeMs / 1000).toFixed(2)}s`;
+    if (hookRetractText !== this.lastHookRetractText) {
+      this.lastHookRetractText = hookRetractText;
+      this.hookRetractReadout.textContent = hookRetractText;
     }
 
     if (Math.abs(Number.parseFloat(this.hookRepairInput.value) - params.hookRepairTimeMs) > 1e-6) {

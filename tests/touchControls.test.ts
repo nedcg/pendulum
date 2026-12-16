@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PORTRAIT_PROMPT_COARSE_MAX_WIDTH,
+  PORTRAIT_PROMPT_MAX_WIDTH,
+  shouldPromptLandscape,
+} from '../src/ui/orientationGuard';
+import {
   SMALL_SCREEN_MAX_HEIGHT,
   SMALL_SCREEN_MAX_WIDTH,
   shouldShowTouchControls,
@@ -74,5 +79,92 @@ describe('shouldShowTouchControls', () => {
         coarsePointer: false,
       }),
     ).toBe(true);
+  });
+});
+
+describe('shouldPromptLandscape', () => {
+  it('returns false on desktop and mobile landscape viewports', () => {
+    expect(shouldPromptLandscape(DESKTOP)).toBe(false);
+    expect(shouldPromptLandscape(MOBILE_LANDSCAPE)).toBe(false);
+    expect(
+      shouldPromptLandscape({
+        width: 844,
+        height: 390,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPromptLandscape({
+        width: 720,
+        height: 720,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('returns true on mobile portrait and narrow desktop portrait viewports', () => {
+    expect(shouldPromptLandscape(MOBILE_PORTRAIT)).toBe(true);
+    expect(
+      shouldPromptLandscape({
+        width: 390,
+        height: 844,
+        coarsePointer: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPromptLandscape({
+        width: 600,
+        height: 900,
+        coarsePointer: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPromptLandscape({
+        width: PORTRAIT_PROMPT_MAX_WIDTH,
+        height: 1000,
+        coarsePointer: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('returns false on large fine-pointer portrait monitors', () => {
+    expect(
+      shouldPromptLandscape({
+        width: 1080,
+        height: 1920,
+        coarsePointer: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPromptLandscape({
+        width: PORTRAIT_PROMPT_MAX_WIDTH + 1,
+        height: 1000,
+        coarsePointer: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('returns true on coarse-pointer portrait tablets up to the coarse width threshold', () => {
+    expect(
+      shouldPromptLandscape({
+        width: 820,
+        height: 1180,
+        coarsePointer: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPromptLandscape({
+        width: PORTRAIT_PROMPT_COARSE_MAX_WIDTH,
+        height: 1280,
+        coarsePointer: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPromptLandscape({
+        width: PORTRAIT_PROMPT_COARSE_MAX_WIDTH + 1,
+        height: 1280,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
   });
 });

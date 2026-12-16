@@ -100,7 +100,8 @@ export const ENEMY_BOB_SPEED = 1.6;
 export const CRAWLER_WALK_LINEAR_SPEED = 78;
 
 export const HOOK_LAUNCH_SPEED = 1550;
-export const HOOK_RETRACT_SPEED = 1900;
+export const HOOK_RETRACT_SPEED = 1000;
+export const HOOK_SEVERED_MIN_STUB_LENGTH = 48;
 export const HOOK_MIN_CHAIN_LENGTH = 44;
 export const HOOK_MAX_CHAIN_LENGTH = 560;
 export const HOOK_SOLVER_ITERATIONS = 6;
@@ -164,6 +165,10 @@ export const DEFAULT_HOOK_REEL_SPEED = HOOK_REEL_SPEED;
 export const MIN_HOOK_REEL_SPEED = 60;
 export const MAX_HOOK_REEL_SPEED = 320;
 
+export const DEFAULT_HOOK_RETRACT_TIME_MS = 380;
+export const MIN_HOOK_RETRACT_TIME_MS = 100;
+export const MAX_HOOK_RETRACT_TIME_MS = 2500;
+
 export const DEFAULT_HOOK_REPAIR_TIME_MS = 3000;
 export const MIN_HOOK_REPAIR_TIME_MS = 0;
 export const MAX_HOOK_REPAIR_TIME_MS = 10000;
@@ -189,6 +194,7 @@ export const DEFAULT_DEV_PARAMS: DevParams = {
   enemyDensity: DEFAULT_ENEMY_DENSITY,
   hookMaxChainLength: DEFAULT_HOOK_MAX_CHAIN_LENGTH,
   hookReelSpeed: DEFAULT_HOOK_REEL_SPEED,
+  hookRetractTimeMs: DEFAULT_HOOK_RETRACT_TIME_MS,
   hookRepairTimeMs: DEFAULT_HOOK_REPAIR_TIME_MS,
   projectileSpeedScale: DEFAULT_PROJECTILE_SPEED_SCALE,
   scrollSpeedScale: DEFAULT_SCROLL_SPEED_SCALE,
