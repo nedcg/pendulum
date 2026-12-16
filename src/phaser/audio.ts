@@ -132,6 +132,25 @@ export class GameAudio {
         case 'robotDied':
           this.playRobotDied(ctx, event.reason.kind === 'hullDestroyed');
           break;
+        case 'robotBraked':
+          this.playRobotBraked(ctx);
+          break;
+        case 'enemyDisabled':
+          if (event.resisted) {
+            this.playRicochet(ctx);
+          } else {
+            this.playEnemyDisabled(ctx);
+          }
+          break;
+        case 'walkModeEntered':
+          this.playWalkModeEntered(ctx);
+          break;
+        case 'walkModeExited':
+          this.playWalkModeExited(ctx);
+          break;
+        case 'overloadExplosion':
+          this.playOverloadExplosion(ctx);
+          break;
         default: {
           const _exhaustive: never = event;
           void _exhaustive;
@@ -1235,6 +1254,167 @@ export class GameAudio {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.46);
+  }
+
+  private playRobotBraked(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 0.14);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.14,
+      peakGain: 0.14,
+      filterType: 'bandpass',
+      startFreq: 1900,
+      endFreq: 420,
+    });
+  }
+
+  private playEnemyDisabled(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1680, now);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.14);
+    osc.frequency.setValueAtTime(1120, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1750, now);
+    filter.Q.setValueAtTime(2.6, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.15, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.11,
+      peakGain: 0.12,
+      filterType: 'highpass',
+      startFreq: 2400,
+      endFreq: 1100,
+    });
+  }
+
+  private playWalkModeEntered(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(185, now);
+    thud.frequency.exponentialRampToValueAtTime(64, now + 0.11);
+
+    thudGain.gain.setValueAtTime(0.18, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    thud.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.13);
+
+    const clink = ctx.createOscillator();
+    const clinkGain = ctx.createGain();
+    clink.type = 'square';
+    clink.frequency.setValueAtTime(760, now + 0.02);
+    clink.frequency.exponentialRampToValueAtTime(420, now + 0.08);
+
+    clinkGain.gain.setValueAtTime(0.07, now + 0.02);
+    clinkGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    clink.connect(clinkGain);
+    clinkGain.connect(ctx.destination);
+    clink.start(now + 0.02);
+    clink.stop(now + 0.095);
+  }
+
+  private playWalkModeExited(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(540, now + 0.08);
+
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.095);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.08,
+      peakGain: 0.08,
+      filterType: 'bandpass',
+      startFreq: 1400,
+      endFreq: 680,
+    });
+  }
+
+  private playOverloadExplosion(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(125, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.45);
+
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32, now + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.5);
+
+    const shimmer = ctx.createOscillator();
+    const shimmerGain = ctx.createGain();
+    shimmer.type = 'sawtooth';
+    shimmer.frequency.setValueAtTime(540, now);
+    shimmer.frequency.exponentialRampToValueAtTime(92, now + 0.34);
+
+    shimmerGain.gain.setValueAtTime(0.14, now);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 0.38);
+
+    this.playNoiseBurst(ctx, {
+      startTime: now,
+      durationSec: 0.42,
+      peakGain: 0.24,
+      filterType: 'lowpass',
+      startFreq: 1750,
+      endFreq: 120,
+    });
   }
 
   private playNoiseBurst(

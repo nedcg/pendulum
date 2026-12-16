@@ -3,6 +3,7 @@ import { DEFAULT_DEV_PARAMS } from '../src/game/config';
 import {
   buildStageWithDevParams,
   STAGES,
+  TUTORIAL_STAGE,
   validateStageDefinition,
 } from '../src/game/stages';
 import { createAsteroidId, createEnemyId, type StageDefinition } from '../src/game/types';
@@ -152,5 +153,19 @@ describe('STAGES', () => {
       expect(denseA.enemies.length).toBeGreaterThan(stage.enemies.length);
       expect(validateStageDefinition(denseA)).toEqual([]);
     }
+  });
+
+  it('exports a valid stationary TUTORIAL_STAGE separate from STAGES', () => {
+    expect(STAGES).toHaveLength(3);
+    expect(STAGES.some((s) => s.id === TUTORIAL_STAGE.id)).toBe(false);
+    expect(TUTORIAL_STAGE.id).toBe('stage-tutorial');
+    expect(TUTORIAL_STAGE.name).toBe('Training Yard');
+    expect(TUTORIAL_STAGE.scrollSpeed).toBe(0);
+    expect(validateStageDefinition(TUTORIAL_STAGE)).toEqual([]);
+    expect(TUTORIAL_STAGE.asteroids.some((a) => a.kind === 'anchor')).toBe(true);
+    expect(TUTORIAL_STAGE.asteroids.some((a) => a.kind === 'breakable')).toBe(true);
+    expect(TUTORIAL_STAGE.asteroids.some((a) => a.kind === 'habited')).toBe(true);
+    expect(TUTORIAL_STAGE.asteroids.some((a) => a.kind === 'heavyBreakable')).toBe(true);
+    expect(TUTORIAL_STAGE.enemies.some((e) => e.tier === 'small')).toBe(true);
   });
 });

@@ -449,6 +449,7 @@ describe('storage GameOptions locale and touchControls persistence', () => {
         screenShake: false,
         locale: 'en',
         touchControls: 'auto',
+        tutorialPrompted: false,
       });
 
       // Saving non-locale options does not lock in a saved locale
@@ -468,6 +469,7 @@ describe('storage GameOptions locale and touchControls persistence', () => {
         screenShake: true,
         locale: 'es-ve',
         touchControls: 'on',
+        tutorialPrompted: false,
       });
 
       // Partial save preserves existing locale and touchControls
@@ -478,6 +480,7 @@ describe('storage GameOptions locale and touchControls persistence', () => {
         screenShake: true,
         locale: 'es-ve',
         touchControls: 'on',
+        tutorialPrompted: false,
       });
 
       // Invalid values in storage sanitize to safe defaults

@@ -18,6 +18,7 @@ export interface GameOptions {
   readonly screenShake: boolean;
   readonly locale: string;
   readonly touchControls: TouchControlsMode;
+  readonly tutorialPrompted: boolean;
 }
 
 export const DEFAULT_GAME_OPTIONS: GameOptions = {
@@ -25,6 +26,7 @@ export const DEFAULT_GAME_OPTIONS: GameOptions = {
   screenShake: true,
   locale: DEFAULT_LOCALE,
   touchControls: DEFAULT_TOUCH_CONTROLS_MODE,
+  tutorialPrompted: false,
 };
 
 const SAVE_RUN_KEY = 'pendulum:saveRun:v1';
@@ -98,6 +100,10 @@ function parseGameOptions(raw: unknown): GameOptions {
         : DEFAULT_GAME_OPTIONS.screenShake,
     locale: sanitizeLocaleCode(raw.locale),
     touchControls: parseTouchControlsMode(raw.touchControls),
+    tutorialPrompted:
+      typeof raw.tutorialPrompted === 'boolean'
+        ? raw.tutorialPrompted
+        : DEFAULT_GAME_OPTIONS.tutorialPrompted,
   };
 }
 
@@ -201,6 +207,10 @@ export function saveOptions(options: Partial<GameOptions>): void {
       options.touchControls !== undefined
         ? parseTouchControlsMode(options.touchControls)
         : current.touchControls,
+    tutorialPrompted:
+      typeof options.tutorialPrompted === 'boolean'
+        ? options.tutorialPrompted
+        : current.tutorialPrompted,
   };
   try {
     storage.setItem(GAME_OPTIONS_KEY, JSON.stringify(next));

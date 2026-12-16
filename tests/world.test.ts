@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOSS_DEATH_EXPLOSION_MS,
+  BRAKE_COOLDOWN_MS,
   CAMERA_FOLLOW_LEAD_RATIO,
   CANNON_COOLDOWN_MS,
   CANNON_FULL_CHARGE_MS,
   CANNON_OVERLOAD_DAMAGE,
   CANNON_OVERLOAD_MS,
+  DEFAULT_CHAIN_DISABLE_MS,
   DEFAULT_HOOK_REPAIR_TIME_MS,
+  DEFAULT_OVERLOAD_EXPLOSION_RATIO,
   ENEMY_PROJECTILE_DAMAGE,
   ENEMY_PROJECTILE_SPEED,
   ENEMY_TIER_SPECS,
@@ -15,22 +18,28 @@ import {
   HEAL_HEAVY_BREAKABLE,
   HOOK_MAX_CHAIN_LENGTH,
   MAX_ASTEROID_DENSITY,
+  MAX_CHAIN_DISABLE_MS,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
+  MAX_OVERLOAD_EXPLOSION_RATIO,
   MAX_ROBOT_SPEED,
+  MIN_CHAIN_DISABLE_MS,
   MIN_ENEMY_DENSITY,
   MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REPAIR_TIME_MS,
+  MIN_OVERLOAD_EXPLOSION_RATIO,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
+  OVERLOAD_EXPLOSION_BASE_RADIUS,
   PROJECTILE_SPEED,
   PROPULSION_CONVERT_MS,
   PROPULSION_DURATION_MS,
   PROPULSION_IGNITE_MS,
   ROBOT_DEATH_EXPLOSION_MS,
   ROBOT_MAX_HP,
+  ROBOT_RADIUS,
   SCORE_BOSS,
   SCORE_BREAKABLE,
   SCORE_ENEMY,
@@ -603,8 +612,8 @@ describe('GameWorld', () => {
       expect(convertSnap.phase.cannonMorph).toBeLessThan(0.8);
       expect(convertSnap.phase.thrustRatio).toBe(0);
     }
-    expect(convertSnap.cameraX).toBe(convertCameraX);
-    expect(convertSnap.cameraY).toBe(convertCameraY);
+    expect(convertSnap.cameraX).toBeGreaterThanOrEqual(convertCameraX);
+    expect(Math.abs(convertSnap.cameraY - convertCameraY)).toBeLessThan(1);
     expect(Math.abs(Math.abs(convertSnap.robot.aimAngle) - Math.PI)).toBeLessThan(0.05);
 
     let ignitedEvent: WorldEvent | undefined;
@@ -620,8 +629,8 @@ describe('GameWorld', () => {
         const foundIgnite = evs.find((e) => e.kind === 'propulsionIgnited');
         if (foundIgnite) {
           ignitedEvent = foundIgnite;
-          const expectedCenterX = convertCameraX + VIEWPORT_WIDTH * 0.5;
-          const expectedCenterY = convertCameraY + VIEWPORT_HEIGHT * 0.5;
+          const expectedCenterX = stage.finishLineX;
+          const expectedCenterY = VIEWPORT_HEIGHT * 0.5;
           expect(Math.abs(foundIgnite.position.x - expectedCenterX)).toBeLessThan(5);
           expect(Math.abs(foundIgnite.position.y - expectedCenterY)).toBeLessThan(5);
         }
@@ -3068,11 +3077,12 @@ describe('GameWorld', () => {
       clearSaveRun();
       expect(loadSaveRun()).toBeNull();
 
-      saveOptions({ muted: true, screenShake: false });
+      saveOptions({ muted: true, screenShake: false, tutorialPrompted: true });
       expect(loadOptions()).toEqual({
         ...DEFAULT_GAME_OPTIONS,
         muted: true,
         screenShake: false,
+        tutorialPrompted: true,
       });
 
       // Corrupt JSON falls back cleanly
@@ -3087,5 +3097,449 @@ describe('GameWorld', () => {
         delete (globalThis as { localStorage?: unknown }).localStorage;
       }
     }
+  });
+
+  it('uses ~30% longer default hook chain length (560px) and extended max bound (900px)', () => {
+    expect(HOOK_MAX_CHAIN_LENGTH).toBe(560);
+    expect(MAX_HOOK_MAX_CHAIN_LENGTH).toBe(900);
+    const world = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
+    expect(world.getDevParams().hookMaxChainLength).toBe(560);
+  });
+
+  it('brakes robot velocity to zero on space brake input and enforces cooldown', () => {
+    const world = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
+    world.step({
+      aimWorld: { x: 100, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    const movingVel = world.getSnapshot().robot.velocity;
+    expect(movingVel.x).toBeGreaterThan(200);
+    expect(world.getSnapshot().robot.brake.ready).toBe(true);
+
+    const brakeEvents = world.step({
+      ...idleInput({ x: 100, y: 360 }),
+      brake: true,
+    });
+    const brakedEvent = brakeEvents.find((e) => e.kind === 'robotBraked');
+    expect(brakedEvent).toBeDefined();
+    if (brakedEvent && brakedEvent.kind === 'robotBraked') {
+      expect(brakedEvent.previousVelocity.x).toBeGreaterThan(200);
+    }
+
+    const stoppedSnap = world.getSnapshot();
+    expect(Math.hypot(stoppedSnap.robot.velocity.x, stoppedSnap.robot.velocity.y)).toBeLessThan(1e-3);
+    expect(stoppedSnap.robot.brake.ready).toBe(false);
+    expect(stoppedSnap.robot.brake.cooldownMs).toBe(BRAKE_COOLDOWN_MS);
+
+    // Firing again then braking during cooldown should NOT brake
+    const cdSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < cdSteps; i++) {
+      world.step(idleInput({ x: 100, y: 360 }));
+    }
+    world.step({
+      aimWorld: { x: 100, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    const blockedBrakeEvents = world.step({
+      ...idleInput({ x: 100, y: 360 }),
+      brake: true,
+    });
+    expect(blockedBrakeEvents.some((e) => e.kind === 'robotBraked')).toBe(false);
+    expect(world.getSnapshot().robot.velocity.x).toBeGreaterThan(150);
+
+    // Wait out remaining brake cooldown and verify brake works again
+    const remainingSteps = Math.ceil(BRAKE_COOLDOWN_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < remainingSteps; i++) {
+      world.step(idleInput({ x: 100, y: 360 }));
+    }
+    expect(world.getSnapshot().robot.brake.ready).toBe(true);
+    const secondBrakeEvents = world.step({
+      ...idleInput({ x: 100, y: 360 }),
+      brake: true,
+    });
+    expect(secondBrakeEvents.some((e) => e.kind === 'robotBraked')).toBe(true);
+  });
+
+  it('disables small and medium enemies on chain-shot for chainDisableMs and resists on big enemies', () => {
+    const smallId = createEnemyId('stun-small');
+    const bigId = createEnemyId('stun-big');
+    const stage = makeSandboxStage({
+      scrollSpeed: 1,
+      robotSpawn: { x: 300, y: 360 },
+      enemies: [
+        { id: smallId, x: 520, y: 360, radius: 18, hp: 2, fireIntervalMs: 300, tier: 'small' },
+        { id: bigId, x: 300, y: 150, radius: 34, hp: 8, fireIntervalMs: 5000, tier: 'big' },
+      ],
+    });
+    const world = new GameWorld([stage]);
+    expect(world.getDevParams().chainDisableMs).toBe(DEFAULT_CHAIN_DISABLE_MS);
+    world.setDevParams({ chainDisableMs: 10 });
+    expect(world.getDevParams().chainDisableMs).toBe(MIN_CHAIN_DISABLE_MS);
+    world.setDevParams({ chainDisableMs: 99999 });
+    expect(world.getDevParams().chainDisableMs).toBe(MAX_CHAIN_DISABLE_MS);
+    world.setDevParams({ chainDisableMs: 900 });
+
+    // Shoot left hook at small enemy
+    world.step({
+      aimWorld: { x: 520, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+
+    let disabledSmall: Extract<WorldEvent, { kind: 'enemyDisabled' }> | undefined;
+    for (let i = 0; i < 20; i++) {
+      const evs = world.step(idleInput({ x: 520, y: 360 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'enemyDisabled' }> =>
+          e.kind === 'enemyDisabled' && e.enemyId === smallId,
+      );
+      if (found) {
+        disabledSmall = found;
+        break;
+      }
+    }
+
+    expect(disabledSmall).toBeDefined();
+    expect(disabledSmall?.resisted).toBe(false);
+    expect(disabledSmall?.durationMs).toBe(900);
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('retracting');
+
+    const stunnedEnemy = world.getSnapshot().enemies.find((e) => e.id === smallId);
+    expect(stunnedEnemy?.disabledDurationMs).toBe(900);
+    expect(stunnedEnemy?.disabledRemainingMs).toBeCloseTo(900 - FIXED_DT_MS, 2);
+
+    // While disabled, small enemy should not fire or bob
+    const frozenPos = stunnedEnemy!.position;
+    let smallFiredWhileDisabled = false;
+    const stunSteps = Math.floor(800 / FIXED_DT_MS);
+    for (let i = 0; i < stunSteps; i++) {
+      const evs = world.step(idleInput({ x: 520, y: 360 }));
+      if (evs.some((e) => e.kind === 'enemyFired' && e.enemyId === smallId)) {
+        smallFiredWhileDisabled = true;
+      }
+    }
+    expect(smallFiredWhileDisabled).toBe(false);
+    expect(world.getSnapshot().enemies.find((e) => e.id === smallId)?.position).toEqual(frozenPos);
+
+    // Shoot right hook at big enemy — must resist
+    world.step({
+      aimWorld: { x: 300, y: 150 },
+      toggleLeftHook: false,
+      toggleRightHook: true,
+      fireCannon: false,
+    });
+
+    let resistedBig: Extract<WorldEvent, { kind: 'enemyDisabled' }> | undefined;
+    for (let i = 0; i < 20; i++) {
+      const evs = world.step(idleInput({ x: 300, y: 150 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'enemyDisabled' }> =>
+          e.kind === 'enemyDisabled' && e.enemyId === bigId,
+      );
+      if (found) {
+        resistedBig = found;
+        break;
+      }
+    }
+
+    expect(resistedBig).toBeDefined();
+    expect(resistedBig?.resisted).toBe(true);
+    expect(resistedBig?.durationMs).toBe(0);
+    expect(world.getSnapshot().enemies.find((e) => e.id === bigId)?.disabledRemainingMs).toBe(0);
+  });
+
+  it('engages walking mode ONLY when hook is launched with hold and pulled to asteroid, supports walkAxis, and exits cleanly', () => {
+    const rockId = createAsteroidId('walk-rock');
+    const makeWalkStage = () =>
+      makeSandboxStage({
+        scrollSpeed: 0,
+        robotSpawn: { x: 300, y: 360 },
+        asteroids: [{ id: rockId, kind: 'anchor', x: 460, y: 360, radius: 44 }],
+      });
+
+    // 1. Tap-launch (holdLeftHook: false) then hold later must NOT engage walking mode
+    const tapWorld = new GameWorld([makeWalkStage()]);
+    tapWorld.step({
+      aimWorld: { x: 460, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdLeftHook: false,
+    });
+    for (let i = 0; i < 120; i++) {
+      const evs = tapWorld.step({
+        aimWorld: { x: 460, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      expect(evs.some((e) => e.kind === 'walkModeEntered')).toBe(false);
+    }
+    expect(tapWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
+
+    // 2. Launch WITH holdLeftHook: true and keep holding until pulled to surface -> engages walking mode
+    const holdWorld = new GameWorld([makeWalkStage()]);
+    holdWorld.step({
+      aimWorld: { x: 460, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdLeftHook: true,
+    });
+
+    let enteredEvent: WorldEvent | undefined;
+    for (let i = 0; i < 120; i++) {
+      const evs = holdWorld.step({
+        aimWorld: { x: 460, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      enteredEvent = evs.find((e) => e.kind === 'walkModeEntered');
+      if (enteredEvent) break;
+    }
+
+    expect(enteredEvent).toBeDefined();
+    const walkSnap1 = holdWorld.getSnapshot();
+    expect(walkSnap1.robot.walking.kind).toBe('walking');
+    expect(walkSnap1.robot.hooks.left.kind).toBe('stowed');
+    expect(walkSnap1.robot.hooks.right.kind).toBe('stowed');
+    const initialAngle =
+      walkSnap1.robot.walking.kind === 'walking' ? walkSnap1.robot.walking.surfaceAngle : 0;
+
+    // Walk around perimeter with walkAxis: 1
+    for (let i = 0; i < 20; i++) {
+      holdWorld.step({ ...idleInput({ x: 460, y: 360 }), walkAxis: 1 });
+    }
+    const walkSnap2 = holdWorld.getSnapshot();
+    expect(walkSnap2.robot.walking.kind).toBe('walking');
+    if (walkSnap2.robot.walking.kind === 'walking') {
+      expect(walkSnap2.robot.walking.surfaceAngle).toBeGreaterThan(initialAngle + 0.3);
+      expect(walkSnap2.robot.walking.stridePhase).toBeGreaterThan(0);
+      const distFromCenter = distance(walkSnap2.robot.position, walkSnap2.robot.walking.asteroidCenter);
+      expect(distFromCenter).toBeCloseTo(44 + ROBOT_RADIUS, 1);
+    }
+
+    // Brake detaches radially outward and emits walkModeExited
+    const detachEvents = holdWorld.step({ ...idleInput({ x: 460, y: 360 }), brake: true });
+    expect(detachEvents.some((e) => e.kind === 'walkModeExited')).toBe(true);
+    expect(holdWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
+    const detachSpeed = Math.hypot(
+      holdWorld.getSnapshot().robot.velocity.x,
+      holdWorld.getSnapshot().robot.velocity.y,
+    );
+    expect(detachSpeed).toBeGreaterThan(180);
+
+    // 3. Launching a hook while walking exits walking mode and launches the hook
+    const hookExitWorld = new GameWorld([makeWalkStage()]);
+    hookExitWorld.step({
+      aimWorld: { x: 460, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdLeftHook: true,
+    });
+    for (let i = 0; i < 120; i++) {
+      hookExitWorld.step({
+        aimWorld: { x: 460, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      if (hookExitWorld.getSnapshot().robot.walking.kind === 'walking') break;
+    }
+    expect(hookExitWorld.getSnapshot().robot.walking.kind).toBe('walking');
+    const launchExitEvents = hookExitWorld.step({
+      aimWorld: { x: 100, y: 200 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+    });
+    expect(launchExitEvents.some((e) => e.kind === 'walkModeExited')).toBe(true);
+    expect(launchExitEvents.some((e) => e.kind === 'hookLaunched')).toBe(true);
+    expect(hookExitWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
+
+    // 4. Shattering the host breakable asteroid exits walking mode
+    const breakId = createAsteroidId('walk-break');
+    const shatterWorld = new GameWorld([
+      makeSandboxStage({
+        scrollSpeed: 0,
+        robotSpawn: { x: 300, y: 360 },
+        asteroids: [{ id: breakId, kind: 'breakable', x: 460, y: 360, radius: 40, hp: 1 }],
+      }),
+    ]);
+    shatterWorld.step({
+      aimWorld: { x: 460, y: 360 },
+      toggleLeftHook: true,
+      toggleRightHook: false,
+      fireCannon: false,
+      holdLeftHook: true,
+    });
+    for (let i = 0; i < 120; i++) {
+      shatterWorld.step({
+        aimWorld: { x: 460, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdLeftHook: true,
+      });
+      if (shatterWorld.getSnapshot().robot.walking.kind === 'walking') break;
+    }
+    expect(shatterWorld.getSnapshot().robot.walking.kind).toBe('walking');
+    let exitedOnShatter = false;
+    const astPos = shatterWorld.getSnapshot().asteroids.find((a) => a.id === breakId)!.position;
+    const fireEvs = shatterWorld.step({
+      aimWorld: astPos,
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+    if (fireEvs.some((e) => e.kind === 'walkModeExited')) {
+      exitedOnShatter = true;
+    }
+    for (let i = 0; i < 20 && !exitedOnShatter; i++) {
+      const evs = shatterWorld.step(idleInput(astPos));
+      if (evs.some((e) => e.kind === 'walkModeExited')) {
+        exitedOnShatter = true;
+        break;
+      }
+    }
+    expect(exitedOnShatter).toBe(true);
+    expect(shatterWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
+  });
+
+  it('keeps habited asteroid crawlers walking strictly along their host asteroid perimeter', () => {
+    const habId = createAsteroidId('hab-walk');
+    const stage = makeSandboxStage({
+      scrollSpeed: 0,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        {
+          id: habId,
+          kind: 'habited',
+          x: 560,
+          y: 360,
+          radius: 48,
+          defenderHp: 2,
+          defenderFireIntervalMs: 3000,
+        },
+      ],
+    });
+    const world = new GameWorld([stage]);
+    world.step({
+      aimWorld: { x: 560, y: 360 },
+      toggleLeftHook: false,
+      toggleRightHook: false,
+      fireCannon: true,
+    });
+
+    for (let i = 0; i < 30; i++) {
+      world.step(idleInput({ x: 560, y: 360 }));
+      if (world.getSnapshot().enemies.length === 2) break;
+    }
+    const startSnap = world.getSnapshot();
+    expect(startSnap.enemies).toHaveLength(2);
+    const startAngles = startSnap.enemies.map((e) => e.surfaceAngle ?? 0);
+
+    for (let i = 0; i < 45; i++) {
+      world.step(idleInput({ x: 560, y: 360 }));
+      const snap = world.getSnapshot();
+      const host = snap.asteroids.find((a) => a.id === habId)!;
+      for (const crawler of snap.enemies) {
+        expect(crawler.hostAsteroidId).toBe(habId);
+        expect(crawler.surfaceAngle).toBeDefined();
+        const dist = distance(crawler.position, host.position);
+        expect(dist).toBeCloseTo(host.radius + crawler.radius, 1);
+      }
+    }
+
+    const endAngles = world.getSnapshot().enemies.map((e) => e.surfaceAngle ?? 0);
+    expect(endAngles[0]).not.toBeCloseTo(startAngles[0]!, 2);
+    expect(endAngles[1]).not.toBeCloseTo(startAngles[1]!, 2);
+  });
+
+  it('triggers overload AoE explosion scaled by overloadExplosionRatio and damages nearby enemies and asteroids', () => {
+    const directAstId = createAsteroidId('aoe-anchor');
+    const nearEnemyId = createEnemyId('aoe-big-enemy');
+    const nearBreakId = createAsteroidId('aoe-breakable');
+    const farEnemyId = createEnemyId('aoe-far-enemy');
+
+    const stage = makeSandboxStage({
+      scrollSpeed: 0,
+      robotSpawn: { x: 300, y: 360 },
+      asteroids: [
+        { id: createAsteroidId('left-a'), kind: 'anchor', x: 300, y: 180, radius: 36 },
+        { id: createAsteroidId('right-a'), kind: 'anchor', x: 300, y: 540, radius: 36 },
+        { id: directAstId, kind: 'anchor', x: 640, y: 360, radius: 36 },
+        { id: nearBreakId, kind: 'breakable', x: 640, y: 490, radius: 28, hp: 3 },
+      ],
+      enemies: [
+        { id: nearEnemyId, x: 640, y: 220, radius: 34, hp: 8, fireIntervalMs: 4000, tier: 'big' },
+        { id: farEnemyId, x: 960, y: 360, radius: 18, hp: 2, fireIntervalMs: 4000, tier: 'small' },
+      ],
+    });
+
+    const world = new GameWorld([stage]);
+    expect(world.getDevParams().overloadExplosionRatio).toBe(DEFAULT_OVERLOAD_EXPLOSION_RATIO);
+    world.setDevParams({ overloadExplosionRatio: 0.01 });
+    expect(world.getDevParams().overloadExplosionRatio).toBe(MIN_OVERLOAD_EXPLOSION_RATIO);
+    world.setDevParams({ overloadExplosionRatio: 99 });
+    expect(world.getDevParams().overloadExplosionRatio).toBe(MAX_OVERLOAD_EXPLOSION_RATIO);
+    world.setDevParams({ overloadExplosionRatio: 1.5 });
+
+    // Anchor both hooks for overload
+    world.step({ aimWorld: { x: 300, y: 180 }, toggleLeftHook: true, toggleRightHook: false, fireCannon: false });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 300, y: 180 }));
+      if (world.getSnapshot().robot.hooks.left.kind === 'anchored') break;
+    }
+    world.step({ aimWorld: { x: 300, y: 540 }, toggleLeftHook: false, toggleRightHook: true, fireCannon: false });
+    for (let i = 0; i < 20; i++) {
+      world.step(idleInput({ x: 300, y: 540 }));
+      if (world.getSnapshot().robot.hooks.right.kind === 'anchored') break;
+    }
+
+    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
+    for (let i = 0; i < overloadSteps; i++) {
+      world.step({
+        aimWorld: { x: 640, y: 360 },
+        toggleLeftHook: false,
+        toggleRightHook: false,
+        fireCannon: false,
+        holdCannon: true,
+      });
+    }
+    expect(world.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+
+    // Release overload shot into directAstId
+    world.step(idleInput({ x: 640, y: 360 }));
+    let explosionEvent: Extract<WorldEvent, { kind: 'overloadExplosion' }> | undefined;
+    for (let i = 0; i < 30; i++) {
+      const evs = world.step(idleInput({ x: 640, y: 360 }));
+      const found = evs.find(
+        (e): e is Extract<WorldEvent, { kind: 'overloadExplosion' }> =>
+          e.kind === 'overloadExplosion',
+      );
+      if (found) {
+        explosionEvent = found;
+        break;
+      }
+    }
+
+    expect(explosionEvent).toBeDefined();
+    expect(explosionEvent?.radius).toBeCloseTo(OVERLOAD_EXPLOSION_BASE_RADIUS * 1.5, 4);
+    const afterSnap = world.getSnapshot();
+    expect(afterSnap.enemies.some((e) => e.id === nearEnemyId)).toBe(false);
+    expect(afterSnap.asteroids.some((a) => a.id === nearBreakId)).toBe(false);
+    expect(afterSnap.enemies.some((e) => e.id === farEnemyId)).toBe(true);
   });
 });

@@ -154,7 +154,43 @@ interface RingParticle {
   maxAge: number;
 }
 
-type Particle = SparkParticle | ShardParticle | RingParticle;
+interface ClashParticle {
+  readonly kind: 'clash';
+  readonly x: number;
+  readonly y: number;
+  readonly angle: number;
+  readonly maxRadius: number;
+  age: number;
+  maxAge: number;
+}
+
+interface LatchParticle {
+  readonly kind: 'latch';
+  readonly x: number;
+  readonly y: number;
+  readonly normalAngle: number;
+  readonly color: number;
+  age: number;
+  maxAge: number;
+}
+
+interface FlashParticle {
+  readonly kind: 'flash';
+  readonly x: number;
+  readonly y: number;
+  readonly maxRadius: number;
+  readonly color: number;
+  age: number;
+  maxAge: number;
+}
+
+type Particle =
+  | SparkParticle
+  | ShardParticle
+  | RingParticle
+  | ClashParticle
+  | LatchParticle
+  | FlashParticle;
 
 function hashString(input: string): number {
   let hash = 2166136261;
@@ -210,19 +246,32 @@ export class WorldRenderer {
         case 'hookLaunched':
           this.spawnSparks(event.origin, event.direction, hookAccentColor(event.hand), 5, 110, 0.18);
           break;
-        case 'hookAnchored':
-          this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 10, 170, 0.28);
+        case 'hookAnchored': {
+          const accent = hookAccentColor(event.hand);
+          const normalAngle = Math.atan2(event.normal.y, event.normal.x);
+          this.spawnSparks(event.point, event.normal, accent, 8, 200, 0.26);
+          this.spawnSparks(event.point, event.normal, 0xe2e8f0, 5, 165, 0.22);
+          this.particles.push({
+            kind: 'latch',
+            x: event.point.x,
+            y: event.point.y,
+            normalAngle,
+            color: accent,
+            age: 0,
+            maxAge: 0.26,
+          });
           this.particles.push({
             kind: 'ring',
             x: event.point.x,
             y: event.point.y,
             startRadius: 4,
-            endRadius: 26,
-            color: hookAccentColor(event.hand),
+            endRadius: 28,
+            color: accent,
             age: 0,
             maxAge: 0.24,
           });
           break;
+        }
         case 'hookReleased':
           this.spawnRadialSparks(event.point, hookAccentColor(event.hand), 4, 80, 0.16);
           break;
@@ -254,17 +303,17 @@ export class WorldRenderer {
           });
           break;
         case 'projectilesCancelled':
-          this.spawnRadialSparks(event.position, 0x22d3ee, 10, 210, 0.25);
-          this.spawnRadialSparks(event.position, COLOR_HABITED_CRIMSON, 10, 210, 0.25);
+          this.spawnRadialSparks(event.position, 0x22d3ee, 10, 220, 0.26);
+          this.spawnRadialSparks(event.position, COLOR_HABITED_CRIMSON, 10, 220, 0.26);
+          this.spawnRadialSparks(event.position, 0xffffff, 6, 170, 0.18);
           this.particles.push({
-            kind: 'ring',
+            kind: 'clash',
             x: event.position.x,
             y: event.position.y,
-            startRadius: 4,
-            endRadius: 28,
-            color: 0xfef08a,
+            angle: Math.random() * Phaser.Math.TAU,
+            maxRadius: 34,
             age: 0,
-            maxAge: 0.2,
+            maxAge: 0.24,
           });
           break;
         case 'asteroidDisturbed':
@@ -525,6 +574,124 @@ export class WorldRenderer {
             maxAge: 0.55,
           });
           break;
+        case 'robotBraked': {
+          const speed = Math.hypot(event.previousVelocity.x, event.previousVelocity.y);
+          if (speed > 10) {
+            const dir: Vec2 = {
+              x: event.previousVelocity.x / speed,
+              y: event.previousVelocity.y / speed,
+            };
+            const opp: Vec2 = { x: -dir.x, y: -dir.y };
+            this.spawnSparks(event.position, dir, 0x67e8f9, 10, 220, 0.26);
+            this.spawnSparks(event.position, opp, COLOR_BRASS_BRIGHT, 6, 140, 0.22);
+          } else {
+            this.spawnRadialSparks(event.position, 0x67e8f9, 10, 150, 0.24);
+          }
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 10,
+            endRadius: 42,
+            color: 0x67e8f9,
+            age: 0,
+            maxAge: 0.24,
+          });
+          break;
+        }
+        case 'enemyDisabled': {
+          if (event.resisted) {
+            this.spawnRadialSparks(event.position, 0x94a3b8, 8, 160, 0.22);
+            this.particles.push({
+              kind: 'ring',
+              x: event.position.x,
+              y: event.position.y,
+              startRadius: 4,
+              endRadius: 24,
+              color: 0x94a3b8,
+              age: 0,
+              maxAge: 0.2,
+            });
+          } else {
+            this.spawnRadialSparks(event.position, 0x22d3ee, 14, 210, 0.3);
+            this.spawnRadialSparks(event.position, 0xe0f7fa, 6, 150, 0.22);
+            this.particles.push({
+              kind: 'ring',
+              x: event.position.x,
+              y: event.position.y,
+              startRadius: 5,
+              endRadius: 34,
+              color: 0x22d3ee,
+              age: 0,
+              maxAge: 0.26,
+            });
+          }
+          break;
+        }
+        case 'walkModeEntered': {
+          this.spawnRadialSparks(event.position, COLOR_BRASS_BRIGHT, 10, 150, 0.24);
+          this.spawnRadialSparks(event.position, COLOR_LEFT_HOOK, 6, 110, 0.22);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 8,
+            endRadius: 32,
+            color: COLOR_BRASS_BRIGHT,
+            age: 0,
+            maxAge: 0.24,
+          });
+          break;
+        }
+        case 'walkModeExited': {
+          this.spawnRadialSparks(event.position, 0x94a3b8, 8, 130, 0.2);
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 6,
+            endRadius: 26,
+            color: COLOR_LEFT_HOOK,
+            age: 0,
+            maxAge: 0.2,
+          });
+          break;
+        }
+        case 'overloadExplosion': {
+          this.particles.push({
+            kind: 'flash',
+            x: event.position.x,
+            y: event.position.y,
+            maxRadius: event.radius * 0.92,
+            color: 0x22d3ee,
+            age: 0,
+            maxAge: 0.22,
+          });
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 10,
+            endRadius: event.radius,
+            color: 0x22d3ee,
+            age: 0,
+            maxAge: 0.34,
+          });
+          this.particles.push({
+            kind: 'ring',
+            x: event.position.x,
+            y: event.position.y,
+            startRadius: 6,
+            endRadius: event.radius * 0.78,
+            color: 0xe879f9,
+            age: 0,
+            maxAge: 0.26,
+          });
+          this.spawnRadialSparks(event.position, 0x22d3ee, 16, Math.max(220, event.radius * 2.4), 0.36);
+          this.spawnRadialSparks(event.position, 0xe879f9, 12, Math.max(180, event.radius * 2.0), 0.32);
+          this.spawnRadialSparks(event.position, COLOR_RIGHT_HOOK, 10, Math.max(150, event.radius * 1.6), 0.28);
+          break;
+        }
         default: {
           const _exhaustive: never = event;
           void _exhaustive;
@@ -1535,10 +1702,11 @@ export class WorldRenderer {
   ): void {
     const { x, y } = enemy.position;
     const r = enemy.radius;
-    const charge = Phaser.Math.Clamp(enemy.fireChargeRatio, 0, 1);
+    const isDisabled = enemy.disabledRemainingMs > 0;
+    const charge = isDisabled ? 0 : Phaser.Math.Clamp(enemy.fireChargeRatio, 0, 1);
     const pulse = 0.7 + 0.3 * Math.sin(timeMs * 0.02);
 
-    if (charge > 0.15) {
+    if (!isDisabled && charge > 0.15) {
       const telegraphColor = enemy.tier === 'big' ? COLOR_HEAVY_RIM : 0xf97316;
       g.lineStyle(enemy.tier === 'big' ? 2.6 : 2.2, telegraphColor, 0.25 + charge * 0.65);
       g.beginPath();
@@ -1557,6 +1725,10 @@ export class WorldRenderer {
         const _exhaustive: never = enemy.archetype;
         void _exhaustive;
       }
+    }
+
+    if (isDisabled) {
+      this.drawEnemyStunArcs(g, enemy, timeMs);
     }
 
     const showHpBar = enemy.maxHp > 1 && (enemy.hp < enemy.maxHp || enemy.tier === 'big');
@@ -1582,6 +1754,45 @@ export class WorldRenderer {
     }
   }
 
+  private drawEnemyStunArcs(
+    g: Phaser.GameObjects.Graphics,
+    enemy: EnemySnapshot,
+    timeMs: number,
+  ): void {
+    const { x, y } = enemy.position;
+    const r = enemy.radius;
+    const ratio =
+      enemy.disabledDurationMs > 0
+        ? Phaser.Math.Clamp(enemy.disabledRemainingMs / enemy.disabledDurationMs, 0, 1)
+        : 0;
+    const tick = Math.floor(timeMs / 55);
+    const seed = hashString(enemy.id) * 0.001;
+
+    g.lineStyle(2.2, 0x22d3ee, 0.55 + 0.35 * Math.sin(timeMs * 0.03));
+    g.beginPath();
+    g.arc(x, y, r + 6, -Math.PI / 2, -Math.PI / 2 + ratio * Phaser.Math.TAU, false);
+    g.strokePath();
+
+    for (let bolt = 0; bolt < 3; bolt++) {
+      const a0 = seed + tick * 1.37 + (bolt * Phaser.Math.TAU) / 3;
+      const a1 = a0 + 0.85;
+      const a2 = a0 + 1.65;
+      const p0x = x + Math.cos(a0) * (r * 0.82);
+      const p0y = y + Math.sin(a0) * (r * 0.82);
+      const p1x = x + Math.cos(a1) * (r + 7.5 + (bolt % 2) * 2.5);
+      const p1y = y + Math.sin(a1) * (r + 7.5 + (bolt % 2) * 2.5);
+      const p2x = x + Math.cos(a2) * (r * 0.9);
+      const p2y = y + Math.sin(a2) * (r * 0.9);
+
+      g.lineStyle(2.4, 0x22d3ee, 0.78);
+      g.lineBetween(p0x, p0y, p1x, p1y);
+      g.lineBetween(p1x, p1y, p2x, p2y);
+      g.lineStyle(1.1, 0xe0f7fa, 0.95);
+      g.lineBetween(p0x, p0y, p1x, p1y);
+      g.lineBetween(p1x, p1y, p2x, p2y);
+    }
+  }
+
   private drawCrawlerEnemy(
     g: Phaser.GameObjects.Graphics,
     enemy: EnemySnapshot,
@@ -1592,11 +1803,7 @@ export class WorldRenderer {
     const { x, y } = enemy.position;
     const r = enemy.radius;
     const phase = (hashString(enemy.id) % 1000) * 0.00628;
-    const scuttleBase = timeMs * 0.015 + phase;
-
-    g.save();
-    g.translateCanvas(x, y);
-    g.rotateCanvas(enemy.aimAngle);
+    const scuttleBase = (enemy.disabledRemainingMs > 0 ? 0 : timeMs * 0.015) + phase;
 
     const legMounts: readonly { readonly hx: number; readonly spreadX: number; readonly stride: number }[] = [
       { hx: r * 0.28, spreadX: r * 0.55, stride: 0 },
@@ -1604,20 +1811,24 @@ export class WorldRenderer {
       { hx: -r * 0.36, spreadX: -r * 0.45, stride: Math.PI * 1.3 },
     ];
 
-    for (let i = 0; i < legMounts.length; i++) {
-      const mount = legMounts[i];
-      if (!mount) {
-        continue;
-      }
-      for (const side of [-1, 1] as const) {
-        const swing = Math.sin(scuttleBase + mount.stride + (side === -1 ? 0 : Math.PI)) * (r * 0.24);
-        const lift = Math.cos(scuttleBase + mount.stride + (side === -1 ? 0 : Math.PI)) * (r * 0.08);
-        const hipX = mount.hx;
-        const hipY = side * r * 0.46;
-        const kneeX = mount.hx + mount.spreadX * 0.48 + swing * 0.5;
-        const kneeY = side * (r * 0.96 + lift);
-        const footX = mount.hx + mount.spreadX + swing;
-        const footY = side * (r * 1.32 + lift * 0.6);
+    if (enemy.surfaceAngle !== undefined) {
+      g.save();
+      g.translateCanvas(x, y);
+      g.rotateCanvas(enemy.surfaceAngle + Math.PI);
+      const rimOffsets: readonly { readonly y: number; readonly stride: number }[] = [
+        { y: -r * 0.54, stride: 0 },
+        { y: 0, stride: Math.PI * 0.7 },
+        { y: r * 0.54, stride: Math.PI * 1.4 },
+      ];
+      for (const leg of rimOffsets) {
+        const swing = Math.sin(scuttleBase + leg.stride) * (r * 0.2);
+        const reach = Math.cos(scuttleBase + leg.stride) * (r * 0.08);
+        const hipX = r * 0.22;
+        const hipY = leg.y * 0.72;
+        const kneeX = r * 0.72 + reach;
+        const kneeY = leg.y * 1.18 + swing * 0.5;
+        const footX = r * 1.06;
+        const footY = leg.y * 1.32 + swing;
 
         g.lineStyle(2.4, 0x3b2c23, 0.96);
         g.lineBetween(hipX, hipY, kneeX, kneeY);
@@ -1625,8 +1836,41 @@ export class WorldRenderer {
         g.lineBetween(kneeX, kneeY, footX, footY);
         g.fillStyle(COLOR_BRASS_BRIGHT, 0.95);
         g.fillCircle(kneeX, kneeY, 1.9);
-        g.fillStyle(0xd99b4e, 0.85);
-        g.fillCircle(footX, footY, 1.3);
+        g.fillStyle(0xd99b4e, 0.88);
+        g.fillCircle(footX, footY, 1.4);
+      }
+      g.restore();
+    }
+
+    g.save();
+    g.translateCanvas(x, y);
+    g.rotateCanvas(enemy.aimAngle);
+
+    if (enemy.surfaceAngle === undefined) {
+      for (let i = 0; i < legMounts.length; i++) {
+        const mount = legMounts[i];
+        if (!mount) {
+          continue;
+        }
+        for (const side of [-1, 1] as const) {
+          const swing = Math.sin(scuttleBase + mount.stride + (side === -1 ? 0 : Math.PI)) * (r * 0.24);
+          const lift = Math.cos(scuttleBase + mount.stride + (side === -1 ? 0 : Math.PI)) * (r * 0.08);
+          const hipX = mount.hx;
+          const hipY = side * r * 0.46;
+          const kneeX = mount.hx + mount.spreadX * 0.48 + swing * 0.5;
+          const kneeY = side * (r * 0.96 + lift);
+          const footX = mount.hx + mount.spreadX + swing;
+          const footY = side * (r * 1.32 + lift * 0.6);
+
+          g.lineStyle(2.4, 0x3b2c23, 0.96);
+          g.lineBetween(hipX, hipY, kneeX, kneeY);
+          g.lineStyle(1.8, COLOR_BRASS_MID, 0.92);
+          g.lineBetween(kneeX, kneeY, footX, footY);
+          g.fillStyle(COLOR_BRASS_BRIGHT, 0.95);
+          g.fillCircle(kneeX, kneeY, 1.9);
+          g.fillStyle(0xd99b4e, 0.85);
+          g.fillCircle(footX, footY, 1.3);
+        }
       }
     }
 
@@ -2517,12 +2761,17 @@ export class WorldRenderer {
     const perpX = -sinA;
     const perpY = cosA;
     const isPropelling = phase.kind === 'propelling';
+    const isWalking = robot.walking.kind === 'walking';
     const thrustRatio = isPropelling ? Phaser.Math.Clamp(phase.thrustRatio, 0, 1) : 0;
+
+    if (robot.walking.kind === 'walking') {
+      this.drawRobotWalkingLegs(g, robot.position, r, robot.walking.surfaceAngle, robot.walking.stridePhase);
+    }
 
     // Subtle maneuvering steam/rcs jets during normal movement
     const nozzleBack = r * 0.94;
     const nozzleSpread = 6.2;
-    if (!isPropelling && speed > 30) {
+    if (!isPropelling && !isWalking && speed > 30) {
       const vx = -robot.velocity.x / speed;
       const vy = -robot.velocity.y / speed;
       const sideX = -vy;
@@ -2815,6 +3064,45 @@ export class WorldRenderer {
     if (!isPropelling) {
       this.drawRobotShield(g, robot, timeMs);
     }
+  }
+
+  private drawRobotWalkingLegs(
+    g: Phaser.GameObjects.Graphics,
+    position: Vec2,
+    radius: number,
+    surfaceAngle: number,
+    stridePhase: number,
+  ): void {
+    g.save();
+    g.translateCanvas(position.x, position.y);
+    g.rotateCanvas(surfaceAngle + Math.PI);
+
+    const legs: readonly { readonly y: number; readonly stride: number }[] = [
+      { y: -radius * 0.56, stride: 0 },
+      { y: 0, stride: Math.PI * 0.67 },
+      { y: radius * 0.56, stride: Math.PI * 1.34 },
+    ];
+    for (const leg of legs) {
+      const swing = Math.sin(stridePhase + leg.stride) * (radius * 0.2);
+      const lift = Math.max(0, Math.cos(stridePhase + leg.stride)) * (radius * 0.14);
+      const hipX = radius * 0.35;
+      const hipY = leg.y * 0.72;
+      const kneeX = radius * 0.84 - lift * 0.4;
+      const kneeY = leg.y * 1.15 + swing * 0.5;
+      const footX = radius * 1.06 - lift;
+      const footY = leg.y * 1.24 + swing;
+
+      g.lineStyle(3.0, 0x26221e, 0.98);
+      g.lineBetween(hipX, hipY, kneeX, kneeY);
+      g.lineStyle(2.2, COLOR_BRASS_MID, 0.95);
+      g.lineBetween(kneeX, kneeY, footX, footY);
+      g.fillStyle(COLOR_BRASS_BRIGHT, 0.96);
+      g.fillCircle(kneeX, kneeY, 2.2);
+      g.fillStyle(COLOR_LEFT_HOOK, 0.92);
+      g.fillCircle(footX, footY, 2.1);
+    }
+
+    g.restore();
   }
 
   private drawRobotShield(
@@ -3679,6 +3967,61 @@ export class WorldRenderer {
           const r = p.startRadius + (p.endRadius - p.startRadius) * progress;
           g.lineStyle(2.5 * alpha, p.color, alpha);
           g.strokeCircle(p.x, p.y, r);
+          break;
+        }
+        case 'clash': {
+          const r1 = 4 + p.maxRadius * progress;
+          const r2 = 2 + p.maxRadius * 0.68 * progress;
+          g.lineStyle(2.6 * alpha, 0x22d3ee, alpha);
+          g.strokeCircle(p.x, p.y, r1);
+          g.lineStyle(2.0 * alpha, 0xfef08a, alpha);
+          g.strokeCircle(p.x, p.y, r2);
+
+          const rayLen = p.maxRadius * (0.45 + 0.55 * Math.sin(progress * Math.PI));
+          for (let i = 0; i < 4; i++) {
+            const a = p.angle + (i * Math.PI) / 2;
+            const dx = Math.cos(a) * rayLen;
+            const dy = Math.sin(a) * rayLen;
+            g.lineStyle(3.0 * alpha, 0xfef08a, alpha * 0.85);
+            g.lineBetween(p.x - dx, p.y - dy, p.x + dx, p.y + dy);
+            g.lineStyle(1.4 * alpha, 0xffffff, alpha);
+            g.lineBetween(p.x - dx * 0.7, p.y - dy * 0.7, p.x + dx * 0.7, p.y + dy * 0.7);
+          }
+          g.fillStyle(0xffffff, alpha * 0.92);
+          g.fillCircle(p.x, p.y, Math.max(1.5, 7 * (1 - progress)));
+          break;
+        }
+        case 'latch': {
+          const arcR = 8 + 24 * progress;
+          const span = 1.15;
+          g.lineStyle(3.0 * alpha, p.color, alpha);
+          g.beginPath();
+          g.arc(p.x, p.y, arcR, p.normalAngle - span, p.normalAngle + span, false);
+          g.strokePath();
+          g.lineStyle(1.6 * alpha, 0xffffff, alpha * 0.9);
+          g.beginPath();
+          g.arc(p.x, p.y, arcR * 0.72, p.normalAngle - span * 0.8, p.normalAngle + span * 0.8, false);
+          g.strokePath();
+          for (const side of [-1, 1] as const) {
+            const a = p.normalAngle + side * 0.75;
+            const r0 = 5 + 8 * progress;
+            const r1 = 12 + 18 * progress;
+            g.lineStyle(2.0 * alpha, COLOR_BRASS_BRIGHT, alpha);
+            g.lineBetween(
+              p.x + Math.cos(a) * r0,
+              p.y + Math.sin(a) * r0,
+              p.x + Math.cos(a) * r1,
+              p.y + Math.sin(a) * r1,
+            );
+          }
+          break;
+        }
+        case 'flash': {
+          const r = p.maxRadius * (0.35 + 0.65 * Math.pow(progress, 0.5));
+          g.fillStyle(p.color, 0.32 * alpha * alpha);
+          g.fillCircle(p.x, p.y, r);
+          g.fillStyle(0xffffff, 0.65 * alpha * alpha);
+          g.fillCircle(p.x, p.y, r * 0.48);
           break;
         }
         default: {

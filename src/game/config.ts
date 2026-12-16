@@ -17,6 +17,10 @@ export const ROBOT_RESTITUTION = 0.45;
 export const ROBOT_DENSITY = 0.002;
 export const MAX_ROBOT_SPEED = 620;
 export const SHOULDER_OFFSET = 14;
+export const BRAKE_COOLDOWN_MS = 2200;
+export const WALK_DETACH_IMPULSE = 220;
+export const ROBOT_WALK_LINEAR_SPEED = 145;
+export const WALK_ENGAGE_DISTANCE_EPS = 12;
 
 export const SCORE_BREAKABLE = 100;
 export const SCORE_HEAVY_BREAKABLE = 350;
@@ -93,11 +97,12 @@ export const ENEMY_PROJECTILE_DAMAGE = 18;
 export const ENEMY_DETECT_RANGE = 680;
 export const ENEMY_BOB_AMPLITUDE = 18;
 export const ENEMY_BOB_SPEED = 1.6;
+export const CRAWLER_WALK_LINEAR_SPEED = 78;
 
 export const HOOK_LAUNCH_SPEED = 1550;
 export const HOOK_RETRACT_SPEED = 1900;
 export const HOOK_MIN_CHAIN_LENGTH = 44;
-export const HOOK_MAX_CHAIN_LENGTH = 430;
+export const HOOK_MAX_CHAIN_LENGTH = 560;
 export const HOOK_SOLVER_ITERATIONS = 6;
 export const HOOK_BAUMGARTE = 0.28;
 export const HOOK_RETRACT_SNAP_DISTANCE = 22;
@@ -117,6 +122,7 @@ export const CANNON_CHARGED_RECOIL_MULTIPLIER = 1.85;
 export const CANNON_OVERLOAD_RECOIL_MULTIPLIER = 2.35;
 export const CANNON_CHARGED_PUSH_MULTIPLIER = 1.6;
 export const CANNON_OVERLOAD_PUSH_MULTIPLIER = 2.6;
+export const OVERLOAD_EXPLOSION_BASE_RADIUS = 110;
 export const ANCHOR_HIT_NUDGE_SPEED = 90;
 export const ANCHOR_NUDGE_DAMPING = 14;
 
@@ -152,7 +158,7 @@ export const MAX_ENEMY_DENSITY = 3;
 
 export const DEFAULT_HOOK_MAX_CHAIN_LENGTH = HOOK_MAX_CHAIN_LENGTH;
 export const MIN_HOOK_MAX_CHAIN_LENGTH = 240;
-export const MAX_HOOK_MAX_CHAIN_LENGTH = 760;
+export const MAX_HOOK_MAX_CHAIN_LENGTH = 900;
 
 export const DEFAULT_HOOK_REEL_SPEED = HOOK_REEL_SPEED;
 export const MIN_HOOK_REEL_SPEED = 60;
@@ -170,6 +176,14 @@ export const DEFAULT_SCROLL_SPEED_SCALE = 1;
 export const MIN_SCROLL_SPEED_SCALE = 0.2;
 export const MAX_SCROLL_SPEED_SCALE = 3.0;
 
+export const DEFAULT_CHAIN_DISABLE_MS = 1800;
+export const MIN_CHAIN_DISABLE_MS = 300;
+export const MAX_CHAIN_DISABLE_MS = 5000;
+
+export const DEFAULT_OVERLOAD_EXPLOSION_RATIO = 1.0;
+export const MIN_OVERLOAD_EXPLOSION_RATIO = 0.25;
+export const MAX_OVERLOAD_EXPLOSION_RATIO = 2.5;
+
 export const DEFAULT_DEV_PARAMS: DevParams = {
   asteroidDensity: DEFAULT_ASTEROID_DENSITY,
   enemyDensity: DEFAULT_ENEMY_DENSITY,
@@ -178,4 +192,6 @@ export const DEFAULT_DEV_PARAMS: DevParams = {
   hookRepairTimeMs: DEFAULT_HOOK_REPAIR_TIME_MS,
   projectileSpeedScale: DEFAULT_PROJECTILE_SPEED_SCALE,
   scrollSpeedScale: DEFAULT_SCROLL_SPEED_SCALE,
+  chainDisableMs: DEFAULT_CHAIN_DISABLE_MS,
+  overloadExplosionRatio: DEFAULT_OVERLOAD_EXPLOSION_RATIO,
 };

@@ -9,6 +9,7 @@ import {
   BOSS_MOVE_SPEED,
   BOSS_PHASE2_FIRE_INTERVAL_MS,
   BOSS_PHASE2_MOVE_SPEED,
+  BRAKE_COOLDOWN_MS,
   BREAKABLE_AIR_FRICTION,
   BREAKABLE_DENSITY,
   BREAKABLE_HIT_PUSH_SPEED,
@@ -27,6 +28,7 @@ import {
   CANNON_OVERLOAD_PUSH_MULTIPLIER,
   CANNON_OVERLOAD_RECOIL_MULTIPLIER,
   CANNON_RECOIL_SPEED,
+  CRAWLER_WALK_LINEAR_SPEED,
   DEFAULT_DEV_PARAMS,
   DUAL_HOOK_CENTER_ACCEL,
   DUAL_HOOK_EQUALIZE_SPEED,
@@ -48,20 +50,25 @@ import {
   HOOK_RETRACT_SPEED,
   HOOK_SOLVER_ITERATIONS,
   MAX_ASTEROID_DENSITY,
+  MAX_CHAIN_DISABLE_MS,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
+  MAX_OVERLOAD_EXPLOSION_RATIO,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_ROBOT_SPEED,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
+  MIN_CHAIN_DISABLE_MS,
   MIN_ENEMY_DENSITY,
   MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
+  MIN_OVERLOAD_EXPLOSION_RATIO,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
+  OVERLOAD_EXPLOSION_BASE_RADIUS,
   PROJECTILE_LIFETIME_MS,
   PROJECTILE_RADIUS,
   PROJECTILE_SPEED,
@@ -76,6 +83,7 @@ import {
   ROBOT_MAX_HP,
   ROBOT_RADIUS,
   ROBOT_RESTITUTION,
+  ROBOT_WALK_LINEAR_SPEED,
   SCORE_BOSS,
   SCORE_BREAKABLE,
   SCORE_HEAVY_BREAKABLE,
@@ -94,6 +102,8 @@ import {
   SIGNAL_RECOVER_RATE,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
+  WALK_DETACH_IMPULSE,
+  WALK_ENGAGE_DISTANCE_EPS,
 } from './config';
 import {
   applyHookReelPull,
@@ -126,6 +136,7 @@ import {
   type BossAttackPattern,
   type BossConfig,
   type BossSnapshot,
+  type BrakeSnapshot,
   type CannonChargeSnapshot,
   type CannonChargeTier,
   type DeathBoundary,
@@ -142,6 +153,7 @@ import {
   type ProjectileOwner,
   type ProjectileSnapshot,
   type PropulsionStage,
+  type RobotWalkingSnapshot,
   type RunPhase,
   type ShieldSnapshot,
   type ShieldStatus,
@@ -282,6 +294,16 @@ function normalizeDevParams(
       MIN_SCROLL_SPEED_SCALE,
       MAX_SCROLL_SPEED_SCALE,
     ),
+    chainDisableMs: clamp(
+      patch?.chainDisableMs ?? base.chainDisableMs,
+      MIN_CHAIN_DISABLE_MS,
+      MAX_CHAIN_DISABLE_MS,
+    ),
+    overloadExplosionRatio: clamp(
+      patch?.overloadExplosionRatio ?? base.overloadExplosionRatio,
+      MIN_OVERLOAD_EXPLOSION_RATIO,
+      MAX_OVERLOAD_EXPLOSION_RATIO,
+    ),
   };
 }
 
@@ -298,12 +320,30 @@ interface AsteroidEntity {
   readonly defenderFireIntervalMs: number;
 }
 
+type EnemyMotion =
+  | { readonly kind: 'hover'; readonly baseX: number; readonly baseY: number }
+  | {
+      readonly kind: 'asteroidWalk';
+      readonly asteroidId: AsteroidId;
+      surfaceAngle: number;
+      readonly walkDirection: -1 | 1;
+      readonly angularSpeed: number;
+    };
+
+type RobotWalkingState =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'walking';
+      readonly asteroidId: AsteroidId;
+      surfaceAngle: number;
+      stridePhase: number;
+    };
+
 interface EnemyEntity {
   readonly id: EnemyId;
   readonly archetype: EnemyArchetype;
   readonly tier: EnemyTier;
-  readonly baseX: number;
-  readonly baseY: number;
+  readonly motion: EnemyMotion;
   position: Vec2;
   readonly radius: number;
   readonly maxHp: number;
@@ -312,6 +352,8 @@ interface EnemyEntity {
   fireCooldownMs: number;
   aimAngle: number;
   readonly phaseOffset: number;
+  disabledMs: number;
+  disabledDurationMs: number;
 }
 
 interface ProjectileEntity {
@@ -380,6 +422,12 @@ export class GameWorld {
     left: { kind: 'stowed' },
     right: { kind: 'stowed' },
   };
+  private hookHoldSinceLaunch: Record<HookHand, boolean> = {
+    left: false,
+    right: false,
+  };
+  private brakeCooldownMs = 0;
+  private walking: RobotWalkingState = { kind: 'none' };
   private asteroids = new Map<AsteroidId, AsteroidEntity>();
   private enemies = new Map<EnemyId, EnemyEntity>();
   private projectiles: ProjectileEntity[] = [];
@@ -557,7 +605,8 @@ export class GameWorld {
         input.toggleRightHook ||
         input.fireCannon ||
         holdCannon ||
-        holdShield
+        holdShield ||
+        input.brake
       ) {
         this.phase = { kind: 'playing' };
       } else {
@@ -568,12 +617,23 @@ export class GameWorld {
     const dtSec = dtMs / 1000;
     this.elapsedMs += dtMs;
     this.cannonCooldownMs = Math.max(0, this.cannonCooldownMs - dtMs);
+    this.brakeCooldownMs = Math.max(0, this.brakeCooldownMs - dtMs);
+
+    if (input.brake) {
+      this.handleBrakeInput(events);
+    }
 
     if (input.toggleLeftHook) {
-      this.handleHookToggle('left', input.aimWorld, events);
+      if (this.walking.kind === 'walking') {
+        this.exitWalkingMode(events, false);
+      }
+      this.handleHookToggle('left', input.aimWorld, holdHooks.left, events);
     }
     if (input.toggleRightHook) {
-      this.handleHookToggle('right', input.aimWorld, events);
+      if (this.walking.kind === 'walking') {
+        this.exitWalkingMode(events, false);
+      }
+      this.handleHookToggle('right', input.aimWorld, holdHooks.right, events);
     }
 
     this.stepCannonInput(holdCannon, input.fireCannon, dtMs, events);
@@ -581,6 +641,7 @@ export class GameWorld {
 
     Matter.Engine.update(this.engine, dtMs);
     this.stepAnchorNudges(dtSec);
+    this.stepWalking(input.walkAxis ?? 0, dtSec, events);
     this.clampRobotSpeed();
 
     this.stepHooks(dtMs, dtSec, holdHooks, events);
@@ -668,7 +729,7 @@ export class GameWorld {
 
     const enemySnapshots: EnemySnapshot[] = [];
     for (const enemy of this.enemies.values()) {
-      enemySnapshots.push({
+      const baseEnemy: EnemySnapshot = {
         id: enemy.id,
         archetype: enemy.archetype,
         tier: enemy.tier,
@@ -678,7 +739,18 @@ export class GameWorld {
         hp: enemy.hp,
         maxHp: enemy.maxHp,
         fireChargeRatio: clamp(1 - enemy.fireCooldownMs / enemy.fireIntervalMs, 0, 1),
-      });
+        disabledRemainingMs: enemy.disabledMs,
+        disabledDurationMs: enemy.disabledDurationMs,
+      };
+      enemySnapshots.push(
+        enemy.motion.kind === 'asteroidWalk'
+          ? {
+              ...baseEnemy,
+              hostAsteroidId: enemy.motion.asteroidId,
+              surfaceAngle: enemy.motion.surfaceAngle,
+            }
+          : baseEnemy,
+      );
     }
 
     const projectileSnapshots: ProjectileSnapshot[] = this.projectiles.map((proj) => ({
@@ -724,6 +796,8 @@ export class GameWorld {
         cannonCooldownMaxMs: CANNON_COOLDOWN_MS,
         cannonCharge: this.getCannonChargeSnapshot(),
         shield: this.getShieldSnapshot(),
+        brake: this.getBrakeSnapshot(),
+        walking: this.getWalkingSnapshot(),
         hooks: {
           left: this.hooks.left,
           right: this.hooks.right,
@@ -775,8 +849,7 @@ export class GameWorld {
         id: cfg.id,
         archetype: cfg.archetype ?? 'spaceship',
         tier: cfg.tier ?? 'small',
-        baseX: cfg.x,
-        baseY: cfg.y,
+        motion: { kind: 'hover', baseX: cfg.x, baseY: cfg.y },
         position: { x: cfg.x, y: cfg.y },
         radius: cfg.radius,
         maxHp: cfg.hp,
@@ -785,15 +858,23 @@ export class GameWorld {
         fireCooldownMs: cfg.fireIntervalMs,
         aimAngle: Math.PI,
         phaseOffset: i * 1.7,
+        disabledMs: 0,
+        disabledDurationMs: 0,
       });
     }
 
     this.aimAngle = 0;
     this.cannonCooldownMs = 0;
     this.cannonCharge = { kind: 'idle' };
+    this.brakeCooldownMs = 0;
+    this.walking = { kind: 'none' };
     this.hooks = {
       left: { kind: 'stowed' },
       right: { kind: 'stowed' },
+    };
+    this.hookHoldSinceLaunch = {
+      left: false,
+      right: false,
     };
     this.projectiles = [];
     this.nextProjectileSeq = 1;
@@ -876,7 +957,103 @@ export class GameWorld {
     }
   }
 
-  private handleHookToggle(hand: HookHand, aimWorld: Vec2, events: WorldEvent[]): void {
+  private handleBrakeInput(events: WorldEvent[]): void {
+    if (this.walking.kind === 'walking') {
+      this.exitWalkingMode(events, true);
+      return;
+    }
+    if (this.brakeCooldownMs > 0) {
+      return;
+    }
+    const previousVelocity: Vec2 = {
+      x: this.robotBody.velocity.x / FIXED_DT_SEC,
+      y: this.robotBody.velocity.y / FIXED_DT_SEC,
+    };
+    Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
+    Matter.Body.setAngularVelocity(this.robotBody, 0);
+    this.brakeCooldownMs = BRAKE_COOLDOWN_MS;
+    events.push({
+      kind: 'robotBraked',
+      position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+      previousVelocity,
+    });
+  }
+
+  private getBrakeSnapshot(): BrakeSnapshot {
+    return {
+      cooldownMs: this.brakeCooldownMs,
+      cooldownMaxMs: BRAKE_COOLDOWN_MS,
+      ready: this.brakeCooldownMs <= 0,
+    };
+  }
+
+  private getWalkingSnapshot(): RobotWalkingSnapshot {
+    if (this.walking.kind !== 'walking') {
+      return { kind: 'none' };
+    }
+    const ast = this.asteroids.get(this.walking.asteroidId);
+    if (!ast) {
+      return { kind: 'none' };
+    }
+    return {
+      kind: 'walking',
+      asteroidId: ast.id,
+      asteroidCenter: { x: ast.body.position.x, y: ast.body.position.y },
+      asteroidRadius: ast.radius,
+      surfaceAngle: this.walking.surfaceAngle,
+      stridePhase: this.walking.stridePhase,
+    };
+  }
+
+  private exitWalkingMode(events: WorldEvent[], applyDetachImpulse: boolean): void {
+    if (this.walking.kind !== 'walking') {
+      return;
+    }
+    const surfaceAngle = this.walking.surfaceAngle;
+    this.walking = { kind: 'none' };
+    const pos: Vec2 = { x: this.robotBody.position.x, y: this.robotBody.position.y };
+    if (applyDetachImpulse) {
+      const detachMatter = WALK_DETACH_IMPULSE * FIXED_DT_SEC;
+      Matter.Body.setVelocity(this.robotBody, {
+        x: Math.cos(surfaceAngle) * detachMatter,
+        y: Math.sin(surfaceAngle) * detachMatter,
+      });
+    }
+    events.push({
+      kind: 'walkModeExited',
+      position: pos,
+    });
+  }
+
+  private stepWalking(walkAxis: -1 | 0 | 1, dtSec: number, events: WorldEvent[]): void {
+    if (this.walking.kind !== 'walking') {
+      return;
+    }
+    const ast = this.asteroids.get(this.walking.asteroidId);
+    if (!ast) {
+      this.exitWalkingMode(events, false);
+      return;
+    }
+    const orbitRadius = ast.radius + ROBOT_RADIUS;
+    if (walkAxis === -1 || walkAxis === 1) {
+      this.walking.surfaceAngle += walkAxis * (ROBOT_WALK_LINEAR_SPEED / orbitRadius) * dtSec;
+      this.walking.stridePhase += (ROBOT_WALK_LINEAR_SPEED / 14) * dtSec;
+    }
+    const surfacePos: Vec2 = {
+      x: ast.body.position.x + Math.cos(this.walking.surfaceAngle) * orbitRadius,
+      y: ast.body.position.y + Math.sin(this.walking.surfaceAngle) * orbitRadius,
+    };
+    Matter.Body.setPosition(this.robotBody, surfacePos);
+    Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
+    Matter.Body.setAngularVelocity(this.robotBody, 0);
+  }
+
+  private handleHookToggle(
+    hand: HookHand,
+    aimWorld: Vec2,
+    isHolding: boolean,
+    events: WorldEvent[],
+  ): void {
     const hook = this.hooks[hand];
     switch (hook.kind) {
       case 'stowed':
@@ -898,6 +1075,7 @@ export class GameWorld {
           velocity: scale(direction, HOOK_LAUNCH_SPEED),
           traveledDistance: 0,
         };
+        this.hookHoldSinceLaunch[hand] = isHolding;
         events.push({
           kind: 'hookLaunched',
           hand,
@@ -911,6 +1089,7 @@ export class GameWorld {
           kind: 'retracting',
           position: hook.position,
         };
+        this.hookHoldSinceLaunch[hand] = false;
         events.push({
           kind: 'hookReleased',
           hand,
@@ -923,6 +1102,7 @@ export class GameWorld {
           kind: 'retracting',
           position: hook.worldAnchor,
         };
+        this.hookHoldSinceLaunch[hand] = false;
         this.relaxSiblingHookAfterRelease(hand);
         events.push({
           kind: 'hookReleased',
@@ -1029,12 +1209,14 @@ export class GameWorld {
       x: Math.cos(this.aimAngle),
       y: Math.sin(this.aimAngle),
     };
-    const recoilMatter = profile.recoilSpeed * FIXED_DT_SEC;
-    Matter.Body.setVelocity(this.robotBody, {
-      x: this.robotBody.velocity.x - direction.x * recoilMatter,
-      y: this.robotBody.velocity.y - direction.y * recoilMatter,
-    });
-    this.clampRobotSpeed();
+    if (this.walking.kind !== 'walking') {
+      const recoilMatter = profile.recoilSpeed * FIXED_DT_SEC;
+      Matter.Body.setVelocity(this.robotBody, {
+        x: this.robotBody.velocity.x - direction.x * recoilMatter,
+        y: this.robotBody.velocity.y - direction.y * recoilMatter,
+      });
+      this.clampRobotSpeed();
+    }
 
     const origin = add(this.robotBody.position, scale(direction, CANNON_MUZZLE_OFFSET));
     const id: ProjectileId = createProjectileId(`p-${this.nextProjectileSeq++}`);
@@ -1173,25 +1355,56 @@ export class GameWorld {
         case 'stowed':
           break;
         case 'flying': {
+          if (!holdHooks[hand]) {
+            this.hookHoldSinceLaunch[hand] = false;
+          }
           const start = hook.position;
           const end = add(start, scale(hook.velocity, dtSec));
-          const hit = this.findEarliestAsteroidHit(start, end, 0);
-          if (hit) {
+          const asteroidHit = this.findEarliestAsteroidHit(start, end, 0);
+          const enemyHit = this.findEarliestEnemyHit(start, end, 0);
+          if (enemyHit && (!asteroidHit || enemyHit.t < asteroidHit.t)) {
+            this.hooks[hand] = {
+              kind: 'retracting',
+              position: enemyHit.point,
+            };
+            this.hookHoldSinceLaunch[hand] = false;
+            if (enemyHit.enemy.tier !== 'big') {
+              enemyHit.enemy.disabledMs = this.devParams.chainDisableMs;
+              enemyHit.enemy.disabledDurationMs = this.devParams.chainDisableMs;
+              events.push({
+                kind: 'enemyDisabled',
+                enemyId: enemyHit.enemy.id,
+                position: enemyHit.point,
+                durationMs: this.devParams.chainDisableMs,
+                resisted: false,
+              });
+            } else {
+              events.push({
+                kind: 'enemyDisabled',
+                enemyId: enemyHit.enemy.id,
+                position: enemyHit.point,
+                durationMs: 0,
+                resisted: true,
+              });
+            }
+          } else if (asteroidHit) {
             const localOffset = computeLocalOffset(
-              hit.asteroid.body.position,
-              hit.asteroid.body.angle,
-              hit.point,
+              asteroidHit.asteroid.body.position,
+              asteroidHit.asteroid.body.angle,
+              asteroidHit.point,
             );
             const chainLength = clamp(
-              distance(this.robotBody.position, hit.point),
+              distance(this.robotBody.position, asteroidHit.point),
               HOOK_MIN_CHAIN_LENGTH,
               this.devParams.hookMaxChainLength,
             );
+            const toPoint = sub(asteroidHit.point, asteroidHit.asteroid.body.position);
+            const normal = lengthSq(toPoint) > 1e-6 ? normalize(toPoint) : { x: 0, y: -1 };
             this.hooks[hand] = {
               kind: 'anchored',
-              asteroidId: hit.asteroid.id,
+              asteroidId: asteroidHit.asteroid.id,
               localOffset,
-              worldAnchor: hit.point,
+              worldAnchor: asteroidHit.point,
               chainLength,
               taut: false,
               reeling: false,
@@ -1199,8 +1412,9 @@ export class GameWorld {
             events.push({
               kind: 'hookAnchored',
               hand,
-              asteroidId: hit.asteroid.id,
-              point: hit.point,
+              asteroidId: asteroidHit.asteroid.id,
+              point: asteroidHit.point,
+              normal,
             });
           } else {
             const traveledDistance = hook.traveledDistance + distance(start, end);
@@ -1217,6 +1431,7 @@ export class GameWorld {
                 kind: 'retracting',
                 position: end,
               };
+              this.hookHoldSinceLaunch[hand] = false;
               events.push({
                 kind: 'hookReleased',
                 hand,
@@ -1253,12 +1468,16 @@ export class GameWorld {
           break;
         }
         case 'anchored': {
+          if (!holdHooks[hand]) {
+            this.hookHoldSinceLaunch[hand] = false;
+          }
           const ast = this.asteroids.get(hook.asteroidId);
           if (!ast) {
             this.hooks[hand] = {
               kind: 'retracting',
               position: hook.worldAnchor,
             };
+            this.hookHoldSinceLaunch[hand] = false;
             events.push({
               kind: 'hookReleased',
               hand,
@@ -1282,6 +1501,46 @@ export class GameWorld {
                 hook.chainLength,
               );
               applyHookReelPull(this.robotBody, ast.body, worldAnchor, dtSec, reelPullAccel);
+            }
+            const distToAst = distance(this.robotBody.position, ast.body.position);
+            const engageThreshold = ast.radius + ROBOT_RADIUS + WALK_ENGAGE_DISTANCE_EPS;
+            const atMinChain =
+              chainLength <= HOOK_MIN_CHAIN_LENGTH + 4 &&
+              distToAst <= ast.radius + ROBOT_RADIUS + 20;
+            if (
+              this.hookHoldSinceLaunch[hand] &&
+              reeling &&
+              (distToAst <= engageThreshold || atMinChain)
+            ) {
+              const surfaceAngle = Math.atan2(
+                this.robotBody.position.y - ast.body.position.y,
+                this.robotBody.position.x - ast.body.position.x,
+              );
+              const orbitRadius = ast.radius + ROBOT_RADIUS;
+              const surfacePos: Vec2 = {
+                x: ast.body.position.x + Math.cos(surfaceAngle) * orbitRadius,
+                y: ast.body.position.y + Math.sin(surfaceAngle) * orbitRadius,
+              };
+              this.walking = {
+                kind: 'walking',
+                asteroidId: ast.id,
+                surfaceAngle,
+                stridePhase: 0,
+              };
+              this.hooks = {
+                left: { kind: 'stowed' },
+                right: { kind: 'stowed' },
+              };
+              this.hookHoldSinceLaunch = { left: false, right: false };
+              Matter.Body.setPosition(this.robotBody, surfacePos);
+              Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
+              Matter.Body.setAngularVelocity(this.robotBody, 0);
+              events.push({
+                kind: 'walkModeEntered',
+                asteroidId: ast.id,
+                position: surfacePos,
+              });
+              return;
             }
             this.hooks[hand] = {
               ...hook,
@@ -1427,14 +1686,44 @@ export class GameWorld {
   }
 
   private stepEnemies(dtMs: number, events: WorldEvent[]): void {
+    const dtSec = dtMs / 1000;
     const elapsedSec = this.elapsedMs / 1000;
     const minVisibleX = this.cameraX - 40;
     const maxVisibleX = this.cameraX + VIEWPORT_WIDTH + 40;
 
     for (const enemy of this.enemies.values()) {
-      const y =
-        enemy.baseY + Math.sin(elapsedSec * ENEMY_BOB_SPEED + enemy.phaseOffset) * ENEMY_BOB_AMPLITUDE;
-      enemy.position = { x: enemy.baseX, y };
+      if (enemy.disabledMs > 0) {
+        enemy.disabledMs = Math.max(0, enemy.disabledMs - dtMs);
+        if (enemy.motion.kind === 'asteroidWalk') {
+          const host = this.asteroids.get(enemy.motion.asteroidId);
+          if (host) {
+            const orbitRadius = host.radius + enemy.radius;
+            enemy.position = {
+              x: host.body.position.x + Math.cos(enemy.motion.surfaceAngle) * orbitRadius,
+              y: host.body.position.y + Math.sin(enemy.motion.surfaceAngle) * orbitRadius,
+            };
+          }
+        }
+        continue;
+      }
+
+      if (enemy.motion.kind === 'asteroidWalk') {
+        const host = this.asteroids.get(enemy.motion.asteroidId);
+        if (host) {
+          enemy.motion.surfaceAngle +=
+            enemy.motion.walkDirection * enemy.motion.angularSpeed * dtSec;
+          const orbitRadius = host.radius + enemy.radius;
+          enemy.position = {
+            x: host.body.position.x + Math.cos(enemy.motion.surfaceAngle) * orbitRadius,
+            y: host.body.position.y + Math.sin(enemy.motion.surfaceAngle) * orbitRadius,
+          };
+        }
+      } else {
+        const y =
+          enemy.motion.baseY +
+          Math.sin(elapsedSec * ENEMY_BOB_SPEED + enemy.phaseOffset) * ENEMY_BOB_AMPLITUDE;
+        enemy.position = { x: enemy.motion.baseX, y };
+      }
 
       const toRobot = sub(this.robotBody.position, enemy.position);
       const dist = length(toRobot);
@@ -1857,6 +2146,7 @@ export class GameWorld {
               position: chainHit.tip,
             };
           }
+          this.hookHoldSinceLaunch[chainHit.hand] = false;
           if (chainHit.wasAnchored) {
             this.relaxSiblingHookAfterRelease(chainHit.hand);
           }
@@ -1892,6 +2182,8 @@ export class GameWorld {
               left: { kind: 'stowed' },
               right: { kind: 'stowed' },
             };
+            this.hookHoldSinceLaunch = { left: false, right: false };
+            this.walking = { kind: 'none' };
             this.shieldStatus = 'ready';
             this.cannonCharge = { kind: 'idle' };
             const pos: Vec2 = {
@@ -1955,14 +2247,15 @@ export class GameWorld {
     }
   }
 
-  private applyPlayerProjectileToEnemy(
-    proj: ProjectileEntity,
+  private damageEnemy(
     enemy: EnemyEntity,
+    damage: number,
     hitPoint: Vec2,
+    isOverload: boolean,
     events: WorldEvent[],
   ): void {
     const spec = ENEMY_TIER_SPECS[enemy.tier];
-    if (spec.overloadOnly && proj.chargeTier !== 'overload') {
+    if (spec.overloadOnly && !isOverload) {
       events.push({
         kind: 'enemyHit',
         enemyId: enemy.id,
@@ -1973,7 +2266,7 @@ export class GameWorld {
       return;
     }
 
-    enemy.hp -= proj.damage;
+    enemy.hp -= damage;
     const remainingHp = Math.max(0, enemy.hp);
     events.push({
       kind: 'enemyHit',
@@ -1985,7 +2278,7 @@ export class GameWorld {
     if (enemy.hp <= 0) {
       this.enemies.delete(enemy.id);
       const basePoints = spec.score;
-      const overloadKill = proj.chargeTier === 'overload';
+      const overloadKill = isOverload;
       const overloadBonusAwarded = overloadKill
         ? Math.round(basePoints * SCORE_OVERLOAD_KILL_BONUS_RATIO)
         : 0;
@@ -2013,13 +2306,14 @@ export class GameWorld {
     }
   }
 
-  private applyPlayerProjectileToBoss(
-    proj: ProjectileEntity,
+  private damageBoss(
     boss: BossEntity,
+    damage: number,
     hitPoint: Vec2,
+    isOverload: boolean,
     events: WorldEvent[],
   ): void {
-    boss.hp -= proj.damage;
+    boss.hp -= damage;
     const remainingHp = Math.max(0, boss.hp);
     events.push({
       kind: 'bossHit',
@@ -2032,7 +2326,7 @@ export class GameWorld {
       this.boss = null;
       this.bossDefeated = true;
       const basePoints = SCORE_BOSS;
-      const overloadKill = proj.chargeTier === 'overload';
+      const overloadKill = isOverload;
       const overloadBonusAwarded = overloadKill
         ? Math.round(basePoints * SCORE_OVERLOAD_KILL_BONUS_RATIO)
         : 0;
@@ -2069,6 +2363,88 @@ export class GameWorld {
     }
   }
 
+  private triggerOverloadExplosion(
+    center: Vec2,
+    excludeId: string | null,
+    events: WorldEvent[],
+  ): void {
+    const radius = OVERLOAD_EXPLOSION_BASE_RADIUS * this.devParams.overloadExplosionRatio;
+    events.push({
+      kind: 'overloadExplosion',
+      position: center,
+      radius,
+    });
+
+    const enemySnapshot = [...this.enemies.values()];
+    for (const enemy of enemySnapshot) {
+      if (enemy.id === excludeId || !this.enemies.has(enemy.id)) {
+        continue;
+      }
+      if (distance(center, enemy.position) <= radius + enemy.radius) {
+        this.damageEnemy(enemy, CANNON_OVERLOAD_DAMAGE, enemy.position, true, events);
+      }
+    }
+
+    if (
+      this.boss &&
+      this.boss.id !== excludeId &&
+      distance(center, this.boss.position) <= radius + this.boss.radius
+    ) {
+      this.damageBoss(this.boss, CANNON_OVERLOAD_DAMAGE, this.boss.position, true, events);
+    }
+
+    const asteroidSnapshot = [...this.asteroids.values()];
+    for (const ast of asteroidSnapshot) {
+      if (ast.id === excludeId || !this.asteroids.has(ast.id)) {
+        continue;
+      }
+      if (distance(center, ast.body.position) > radius + ast.radius) {
+        continue;
+      }
+      if (ast.kind === 'breakable' || ast.kind === 'heavyBreakable') {
+        ast.hp -= CANNON_OVERLOAD_DAMAGE;
+        const remainingHp = Math.max(0, ast.hp);
+        events.push({
+          kind: 'asteroidHit',
+          asteroidId: ast.id,
+          point: { x: ast.body.position.x, y: ast.body.position.y },
+          remainingHp,
+        });
+        if (ast.hp <= 0) {
+          this.shatterAsteroid(ast, events);
+        }
+      } else if (ast.kind === 'habited' && !ast.disturbed) {
+        this.disturbHabitedAsteroid(ast, events);
+      }
+    }
+  }
+
+  private applyPlayerProjectileToEnemy(
+    proj: ProjectileEntity,
+    enemy: EnemyEntity,
+    hitPoint: Vec2,
+    events: WorldEvent[],
+  ): void {
+    const isOverload = proj.chargeTier === 'overload';
+    this.damageEnemy(enemy, proj.damage, hitPoint, isOverload, events);
+    if (isOverload) {
+      this.triggerOverloadExplosion(hitPoint, enemy.id, events);
+    }
+  }
+
+  private applyPlayerProjectileToBoss(
+    proj: ProjectileEntity,
+    boss: BossEntity,
+    hitPoint: Vec2,
+    events: WorldEvent[],
+  ): void {
+    const isOverload = proj.chargeTier === 'overload';
+    this.damageBoss(boss, proj.damage, hitPoint, isOverload, events);
+    if (isOverload) {
+      this.triggerOverloadExplosion(hitPoint, boss.id, events);
+    }
+  }
+
   private applyPlayerProjectileToAsteroid(
     proj: ProjectileEntity,
     ast: AsteroidEntity,
@@ -2076,6 +2452,7 @@ export class GameWorld {
     events: WorldEvent[],
   ): void {
     const dir = normalize(proj.velocity);
+    const isOverload = proj.chargeTier === 'overload';
     switch (ast.kind) {
       case 'breakable': {
         const massScale = clamp(
@@ -2102,6 +2479,9 @@ export class GameWorld {
         if (ast.hp <= 0) {
           this.shatterAsteroid(ast, events);
         }
+        if (isOverload) {
+          this.triggerOverloadExplosion(hitPoint, ast.id, events);
+        }
         return;
       }
       case 'heavyBreakable': {
@@ -2110,7 +2490,7 @@ export class GameWorld {
           0.3,
           1.5,
         );
-        if (proj.chargeTier !== 'overload') {
+        if (!isOverload) {
           const pushMatter =
             BREAKABLE_HIT_PUSH_SPEED * massScale * proj.pushMultiplier * 0.25 * FIXED_DT_SEC;
           Matter.Body.setVelocity(ast.body, {
@@ -2146,6 +2526,7 @@ export class GameWorld {
         if (ast.hp <= 0) {
           this.shatterAsteroid(ast, events);
         }
+        this.triggerOverloadExplosion(hitPoint, ast.id, events);
         return;
       }
       case 'anchor': {
@@ -2157,6 +2538,9 @@ export class GameWorld {
           point: hitPoint,
           remainingHp: ast.hp,
         });
+        if (isOverload) {
+          this.triggerOverloadExplosion(hitPoint, ast.id, events);
+        }
         return;
       }
       case 'habited': {
@@ -2170,6 +2554,9 @@ export class GameWorld {
         });
         if (!ast.disturbed) {
           this.disturbHabitedAsteroid(ast, events);
+        }
+        if (isOverload) {
+          this.triggerOverloadExplosion(hitPoint, ast.id, events);
         }
         return;
       }
@@ -2221,6 +2608,10 @@ export class GameWorld {
       });
     }
 
+    if (this.walking.kind === 'walking' && this.walking.asteroidId === ast.id) {
+      this.exitWalkingMode(events, false);
+    }
+
     for (const hand of HANDS) {
       const hook = this.hooks[hand];
       if (hook.kind === 'anchored' && hook.asteroidId === ast.id) {
@@ -2228,6 +2619,7 @@ export class GameWorld {
           kind: 'retracting',
           position: hook.worldAnchor,
         };
+        this.hookHoldSinceLaunch[hand] = false;
         this.relaxSiblingHookAfterRelease(hand);
         events.push({
           kind: 'hookReleased',
@@ -2275,28 +2667,32 @@ export class GameWorld {
     const toRobot = sub(this.robotBody.position, astPos);
     const dir = lengthSq(toRobot) > 1e-6 ? normalize(toRobot) : { x: -1, y: 0 };
     const baseAngle = Math.atan2(dir.y, dir.x);
-    const spawnDist = ast.radius + 24;
+    const crawlerRadius = 18;
+    const orbitDist = ast.radius + crawlerRadius;
+    const angularSpeed = CRAWLER_WALK_LINEAR_SPEED / orbitDist;
 
     const enemyId1 = createEnemyId(`${ast.id}-defender-1`);
     const enemyId2 = createEnemyId(`${ast.id}-defender-2`);
     const defenderSpecs = [
       {
         id: enemyId1,
-        angleOffset: -0.55,
+        angleOffset: 0.55,
+        walkDirection: 1 as const,
         fireCooldownMs: Math.min(800, ast.defenderFireIntervalMs * 0.4),
       },
       {
         id: enemyId2,
-        angleOffset: 0.55,
+        angleOffset: -0.55,
+        walkDirection: -1 as const,
         fireCooldownMs: Math.min(1150, ast.defenderFireIntervalMs * 0.65),
       },
     ] as const;
 
     for (const spec of defenderSpecs) {
-      const spawnAngle = baseAngle + spec.angleOffset;
+      const surfaceAngle = baseAngle + spec.angleOffset;
       const spawnPos: Vec2 = {
-        x: astPos.x + Math.cos(spawnAngle) * spawnDist,
-        y: clamp(astPos.y + Math.sin(spawnAngle) * spawnDist, 44, VIEWPORT_HEIGHT - 44),
+        x: astPos.x + Math.cos(surfaceAngle) * orbitDist,
+        y: astPos.y + Math.sin(surfaceAngle) * orbitDist,
       };
       const toRobotFromSpawn = sub(this.robotBody.position, spawnPos);
       const aimAngle =
@@ -2308,16 +2704,23 @@ export class GameWorld {
         id: spec.id,
         archetype: 'crawler',
         tier: 'small',
-        baseX: spawnPos.x,
-        baseY: spawnPos.y,
+        motion: {
+          kind: 'asteroidWalk',
+          asteroidId: ast.id,
+          surfaceAngle,
+          walkDirection: spec.walkDirection,
+          angularSpeed,
+        },
         position: spawnPos,
-        radius: 18,
+        radius: crawlerRadius,
         maxHp: ast.defenderHp,
         hp: ast.defenderHp,
         fireIntervalMs: ast.defenderFireIntervalMs,
         fireCooldownMs: spec.fireCooldownMs,
         aimAngle,
         phaseOffset: this.enemies.size * 1.7,
+        disabledMs: 0,
+        disabledDurationMs: 0,
       });
     }
 
@@ -2523,8 +2926,8 @@ export class GameWorld {
 
       Matter.Engine.update(this.engine, dtMs);
 
-      const targetX = this.cameraX + VIEWPORT_WIDTH * 0.5;
-      const targetY = this.cameraY + VIEWPORT_HEIGHT * 0.5;
+      const targetX = this.stage.finishLineX;
+      const targetY = VIEWPORT_HEIGHT * 0.5;
       const alpha = 1 - Math.exp(-6.5 * dtSec);
       const pos = this.robotBody.position;
       Matter.Body.setPosition(this.robotBody, {
@@ -2532,6 +2935,11 @@ export class GameWorld {
         y: pos.y + (targetY - pos.y) * alpha,
       });
       Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
+
+      const targetCamX = Math.max(0, this.stage.finishLineX - VIEWPORT_WIDTH * 0.5);
+      const camAlpha = 1 - Math.exp(-6 * dtSec);
+      this.cameraX += (targetCamX - this.cameraX) * camAlpha;
+      this.cameraY += (0 - this.cameraY) * camAlpha;
     } else {
       let nextVx: number;
       const nextVy = this.robotBody.velocity.y * Math.exp(-4.5 * dtSec);
@@ -2592,6 +3000,8 @@ export class GameWorld {
       left: { kind: 'stowed' },
       right: { kind: 'stowed' },
     };
+    this.hookHoldSinceLaunch = { left: false, right: false };
+    this.walking = { kind: 'none' };
     this.cannonCharge = { kind: 'idle' };
     this.shieldStatus = 'ready';
     this.signalStrength = 1;

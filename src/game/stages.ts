@@ -255,6 +255,30 @@ export const STAGES: readonly StageDefinition[] = [
   },
 ];
 
+export const TUTORIAL_STAGE: StageDefinition = {
+  id: 'stage-tutorial',
+  name: 'Training Yard',
+  length: 2600,
+  scrollSpeed: 0,
+  robotSpawn: { x: 220, y: 360 },
+  finishLineX: 2360,
+  asteroids: [
+    anchor('tut-a1', 440, 220, 46),
+    anchor('tut-a2', 480, 520, 44),
+    breakable('tut-b1', 720, 360, 32, 1),
+    anchor('tut-a3', 920, 210, 48),
+    habited('tut-hab1', 1180, 500, 48, 2, 2400),
+    anchor('tut-a4', 1420, 220, 46),
+    anchor('tut-a5', 1760, 200, 46),
+    anchor('tut-a6', 1760, 520, 46),
+    heavyBreakable('tut-h1', 1940, 360, 48, 6),
+    anchor('tut-a7', 2140, 230, 44),
+  ],
+  enemies: [
+    enemy('tut-e1', 1420, 430, 18, 2, 2600, 'small'),
+  ],
+};
+
 export function validateStageDefinition(stage: StageDefinition): readonly string[] {
   const errors: string[] = [];
 
@@ -267,8 +291,8 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
   if (stage.length < VIEWPORT_WIDTH) {
     errors.push(`Stage length (${stage.length}) must be >= ${VIEWPORT_WIDTH}`);
   }
-  if (stage.scrollSpeed <= 0) {
-    errors.push(`Stage scrollSpeed (${stage.scrollSpeed}) must be positive`);
+  if (stage.scrollSpeed < 0) {
+    errors.push(`Stage scrollSpeed (${stage.scrollSpeed}) must be non-negative`);
   }
 
   if (
