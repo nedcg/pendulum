@@ -52,7 +52,7 @@ const TEXT_COLORS = {
   soot: '#11100e',
 } as const;
 
-type MainMenuAction = 'newGame' | 'continueGame' | 'options' | 'history';
+type MainMenuAction = 'newGame' | 'continueGame' | 'tutorial' | 'options' | 'history';
 type OptionRowId = 'audio' | 'screenShake' | 'language' | 'touchControls' | 'clearSave' | 'back';
 
 const TOUCH_CONTROLS_CYCLE: readonly TouchControlsMode[] = ['auto', 'on', 'off'];
@@ -60,7 +60,8 @@ const TOUCH_CONTROLS_CYCLE: readonly TouchControlsMode[] = ['auto', 'on', 'off']
 type TitleModalState =
   | { readonly kind: 'main' }
   | { readonly kind: 'options'; readonly selectedIndex: number }
-  | { readonly kind: 'history' };
+  | { readonly kind: 'history' }
+  | { readonly kind: 'tutorialPrompt'; readonly selectedIndex: 0 | 1 };
 
 interface MenuRowElements {
   readonly action: MainMenuAction;
@@ -79,6 +80,14 @@ interface OptionRowElements {
   readonly accentBar: Phaser.GameObjects.Rectangle;
   readonly labelText: Phaser.GameObjects.Text;
   readonly valueText: Phaser.GameObjects.Text;
+}
+
+interface TutorialPromptButtonElements {
+  readonly index: 0 | 1;
+  readonly labelKey: TranslationKey;
+  readonly hitArea: Phaser.GameObjects.Rectangle;
+  readonly accentBar: Phaser.GameObjects.Rectangle;
+  readonly labelText: Phaser.GameObjects.Text;
 }
 
 interface DustMote {
@@ -129,6 +138,10 @@ export class TitleScene extends Phaser.Scene {
   private footerHintText: Phaser.GameObjects.Text | null = null;
   private optionsHeaderText: Phaser.GameObjects.Text | null = null;
   private optionsSubheaderText: Phaser.GameObjects.Text | null = null;
+  private tutorialPromptContainer: Phaser.GameObjects.Container | null = null;
+  private tutorialPromptTitleText: Phaser.GameObjects.Text | null = null;
+  private tutorialPromptBodyText: Phaser.GameObjects.Text | null = null;
+  private tutorialPromptButtons: TutorialPromptButtonElements[] = [];
 
   private onKeyDownBound: ((event: KeyboardEvent) => void) | null = null;
   private unsubscribeI18n: (() => void) | null = null;
@@ -145,6 +158,7 @@ export class TitleScene extends Phaser.Scene {
     this.mainSelectedIndex = this.saveRun ? 1 : 0;
     this.menuRows = [];
     this.optionRows = [];
+    this.tutorialPromptButtons = [];
     this.dustMotes = [];
   }
 
@@ -161,9 +175,11 @@ export class TitleScene extends Phaser.Scene {
     this.createLeftMenuPanel(width, height);
     this.createOptionsModal(width, height);
     this.createHistoryModal(width, height);
+    this.createTutorialPromptModal(width, height);
 
     this.refreshMainMenuVisuals();
     this.refreshOptionsVisuals();
+    this.refreshTutorialPromptVisuals();
     this.syncModalVisibility();
 
     this.onKeyDownBound = (event: KeyboardEvent) => {
@@ -204,6 +220,10 @@ export class TitleScene extends Phaser.Scene {
       this.footerHintText = null;
       this.optionsHeaderText = null;
       this.optionsSubheaderText = null;
+      this.tutorialPromptContainer = null;
+      this.tutorialPromptTitleText = null;
+      this.tutorialPromptBodyText = null;
+      this.tutorialPromptButtons = [];
       this.menuRows = [];
       this.optionRows = [];
       this.dustMotes = [];
@@ -643,7 +663,6 @@ export class TitleScene extends Phaser.Scene {
       .setResolution(TEXT_RESOLUTION)
       .setDepth(6);
 
-    // Four menu entries
     const entries: readonly {
       readonly action: MainMenuAction;
       readonly index: string;
@@ -651,13 +670,14 @@ export class TitleScene extends Phaser.Scene {
     }[] = [
       { action: 'newGame', index: '01', labelKey: 'title.menuNewGame' },
       { action: 'continueGame', index: '02', labelKey: 'title.menuContinueGame' },
-      { action: 'options', index: '03', labelKey: 'title.menuOptions' },
-      { action: 'history', index: '04', labelKey: 'title.menuHistory' },
+      { action: 'tutorial', index: '03', labelKey: 'title.menuTutorial' },
+      { action: 'options', index: '04', labelKey: 'title.menuOptions' },
+      { action: 'history', index: '05', labelKey: 'title.menuHistory' },
     ];
 
-    const rowStartY = panelY + 186;
-    const rowHeight = 66;
-    const rowGap = 14;
+    const rowStartY = panelY + 174;
+    const rowHeight = 56;
+    const rowGap = 10;
     const rowW = panelW - 56;
     const rowX = panelX + 28;
 
@@ -675,7 +695,7 @@ export class TitleScene extends Phaser.Scene {
         .setDepth(7);
 
       const indexText = this.add
-        .text(rowX + 20, y + 14, entry.index, {
+        .text(rowX + 20, y + 11, entry.index, {
           fontFamily: FONT_FAMILY,
           fontSize: '12px',
           fontStyle: 'bold',
@@ -685,9 +705,9 @@ export class TitleScene extends Phaser.Scene {
         .setDepth(7);
 
       const labelText = this.add
-        .text(rowX + 52, y + 12, i18n.t(entry.labelKey), {
+        .text(rowX + 52, y + 9, i18n.t(entry.labelKey), {
           fontFamily: FONT_FAMILY,
-          fontSize: '20px',
+          fontSize: '18px',
           fontStyle: 'bold',
           color: TEXT_COLORS.parchment,
           letterSpacing: 2,
@@ -696,7 +716,7 @@ export class TitleScene extends Phaser.Scene {
         .setDepth(7);
 
       const statusText = this.add
-        .text(rowX + 52, y + 39, '', {
+        .text(rowX + 52, y + 34, '', {
           fontFamily: FONT_FAMILY,
           fontSize: '11px',
           color: TEXT_COLORS.parchmentMuted,
@@ -963,6 +983,119 @@ export class TitleScene extends Phaser.Scene {
     this.rebuildHistoryModalContent();
   }
 
+  private createTutorialPromptModal(width: number, height: number): void {
+    const container = this.add.container(0, 0).setDepth(20);
+
+    const scrim = this.add
+      .rectangle(width * 0.5, height * 0.5, width, height, COLORS.modalScrim, 0.8)
+      .setInteractive();
+
+    const modalW = 580;
+    const modalH = 310;
+    const modalX = (width - modalW) * 0.5;
+    const modalY = (height - modalH) * 0.5;
+
+    const frame = this.add.graphics();
+    frame.fillStyle(COLORS.panelFill, 0.98);
+    frame.fillRect(modalX, modalY, modalW, modalH);
+    frame.lineStyle(2, COLORS.brassBright, 0.85);
+    frame.strokeRect(modalX, modalY, modalW, modalH);
+    frame.lineStyle(1, COLORS.brassDark, 0.65);
+    frame.strokeRect(modalX + 8, modalY + 8, modalW - 16, modalH - 16);
+    frame.lineBetween(modalX + 28, modalY + 62, modalX + modalW - 28, modalY + 62);
+
+    const titleText = this.add
+      .text(modalX + 28, modalY + 24, i18n.t('title.tutorialPromptTitle'), {
+        fontFamily: FONT_FAMILY,
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: TEXT_COLORS.ochre,
+        letterSpacing: 2,
+      })
+      .setResolution(TEXT_RESOLUTION);
+    this.tutorialPromptTitleText = titleText;
+
+    const bodyText = this.add
+      .text(modalX + 28, modalY + 82, i18n.t('title.tutorialPromptBody'), {
+        fontFamily: FONT_FAMILY,
+        fontSize: '15px',
+        color: TEXT_COLORS.parchment,
+        lineSpacing: 6,
+        wordWrap: { width: modalW - 56 },
+      })
+      .setResolution(TEXT_RESOLUTION);
+    this.tutorialPromptBodyText = bodyText;
+
+    container.add([scrim, frame, titleText, bodyText]);
+
+    const defs: readonly { readonly index: 0 | 1; readonly labelKey: TranslationKey }[] = [
+      { index: 0, labelKey: 'title.tutorialPromptYes' },
+      { index: 1, labelKey: 'title.tutorialPromptNo' },
+    ];
+
+    const btnW = modalW - 56;
+    const btnH = 50;
+    const btnGap = 12;
+    const btnX = modalX + 28;
+    const btnStartY = modalY + modalH - 28 - (btnH * 2 + btnGap);
+
+    for (const def of defs) {
+      const y = btnStartY + def.index * (btnH + btnGap);
+
+      const hitArea = this.add
+        .rectangle(btnX + btnW * 0.5, y + btnH * 0.5, btnW, btnH, COLORS.ironDark, 0.85)
+        .setStrokeStyle(1.5, COLORS.brassDark, 0.8)
+        .setInteractive({ useHandCursor: true });
+
+      const accentBar = this.add.rectangle(
+        btnX + 4,
+        y + btnH * 0.5,
+        6,
+        btnH - 8,
+        COLORS.brassBright,
+        1,
+      );
+
+      const labelText = this.add
+        .text(btnX + 22, y + btnH * 0.5, i18n.t(def.labelKey), {
+          fontFamily: FONT_FAMILY,
+          fontSize: '17px',
+          fontStyle: 'bold',
+          color: TEXT_COLORS.parchment,
+          letterSpacing: 1,
+        })
+        .setOrigin(0, 0.5)
+        .setResolution(TEXT_RESOLUTION);
+
+      hitArea.on(Phaser.Input.Events.GAMEOBJECT_POINTER_OVER, () => {
+        if (this.modalState.kind !== 'tutorialPrompt') {
+          return;
+        }
+        this.modalState = { kind: 'tutorialPrompt', selectedIndex: def.index };
+        this.refreshTutorialPromptVisuals();
+      });
+
+      hitArea.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => {
+        if (this.modalState.kind !== 'tutorialPrompt') {
+          return;
+        }
+        this.modalState = { kind: 'tutorialPrompt', selectedIndex: def.index };
+        this.activateTutorialPromptOption(def.index);
+      });
+
+      container.add([hitArea, accentBar, labelText]);
+      this.tutorialPromptButtons.push({
+        index: def.index,
+        labelKey: def.labelKey,
+        hitArea,
+        accentBar,
+        labelText,
+      });
+    }
+
+    this.tutorialPromptContainer = container;
+  }
+
   private rebuildHistoryModalContent(): void {
     const container = this.historyContainer;
     const rulesGraphics = this.historyRulesGraphics;
@@ -1026,6 +1159,8 @@ export class TitleScene extends Phaser.Scene {
     this.footerHintText?.setText(i18n.t('title.footerHint'));
     this.optionsHeaderText?.setText(i18n.t('title.optionsHeader'));
     this.optionsSubheaderText?.setText(i18n.t('title.optionsSubheader'));
+    this.tutorialPromptTitleText?.setText(i18n.t('title.tutorialPromptTitle'));
+    this.tutorialPromptBodyText?.setText(i18n.t('title.tutorialPromptBody'));
 
     for (const row of this.menuRows) {
       row.labelText.setText(i18n.t(row.labelKey));
@@ -1033,10 +1168,14 @@ export class TitleScene extends Phaser.Scene {
     for (const row of this.optionRows) {
       row.labelText.setText(i18n.t(row.labelKey));
     }
+    for (const button of this.tutorialPromptButtons) {
+      button.labelText.setText(i18n.t(button.labelKey));
+    }
 
     this.rebuildHistoryModalContent();
     this.refreshMainMenuVisuals();
     this.refreshOptionsVisuals();
+    this.refreshTutorialPromptVisuals();
   }
 
   private isMainRowSelectable(index: number): boolean {
@@ -1074,6 +1213,8 @@ export class TitleScene extends Phaser.Scene {
         }
       } else if (row.action === 'newGame') {
         row.statusText.setText(i18n.t('title.statusNewGame'));
+      } else if (row.action === 'tutorial') {
+        row.statusText.setText(i18n.t('title.statusTutorial'));
       } else if (row.action === 'options') {
         row.statusText.setText(
           i18n.t('title.statusOptions', {
@@ -1201,9 +1342,30 @@ export class TitleScene extends Phaser.Scene {
     });
   }
 
+  private refreshTutorialPromptVisuals(): void {
+    const selectedIndex: 0 | 1 =
+      this.modalState.kind === 'tutorialPrompt' ? this.modalState.selectedIndex : 0;
+
+    for (const button of this.tutorialPromptButtons) {
+      const selected = button.index === selectedIndex;
+      if (selected) {
+        button.hitArea.setFillStyle(COLORS.panelHover, 1);
+        button.hitArea.setStrokeStyle(2, COLORS.brassBright, 1);
+        button.accentBar.setVisible(true);
+        button.labelText.setColor(TEXT_COLORS.parchment);
+      } else {
+        button.hitArea.setFillStyle(COLORS.ironDark, 0.85);
+        button.hitArea.setStrokeStyle(1.5, COLORS.brassDark, 0.8);
+        button.accentBar.setVisible(false);
+        button.labelText.setColor(TEXT_COLORS.parchmentMuted);
+      }
+    }
+  }
+
   private syncModalVisibility(): void {
     this.optionsContainer?.setVisible(this.modalState.kind === 'options');
     this.historyContainer?.setVisible(this.modalState.kind === 'history');
+    this.tutorialPromptContainer?.setVisible(this.modalState.kind === 'tutorialPrompt');
   }
 
   private closeModal(): void {
@@ -1213,9 +1375,26 @@ export class TitleScene extends Phaser.Scene {
     this.refreshMainMenuVisuals();
   }
 
+  private activateTutorialPromptOption(selectedIndex: 0 | 1): void {
+    this.options = { ...this.options, tutorialPrompted: true };
+    saveOptions({ tutorialPrompted: true });
+    if (selectedIndex === 0) {
+      this.scene.start('PlayScene', { tutorial: true });
+      return;
+    }
+    clearSaveRun();
+    this.scene.start('PlayScene', { stageIndex: 0 });
+  }
+
   private activateMainMenuAction(action: MainMenuAction): void {
     switch (action) {
       case 'newGame':
+        if (!this.options.tutorialPrompted) {
+          this.modalState = { kind: 'tutorialPrompt', selectedIndex: 0 };
+          this.refreshTutorialPromptVisuals();
+          this.syncModalVisibility();
+          return;
+        }
         clearSaveRun();
         this.scene.start('PlayScene', { stageIndex: 0 });
         return;
@@ -1229,6 +1408,13 @@ export class TitleScene extends Phaser.Scene {
         this.scene.start('PlayScene', { stageIndex: currentSave.stageIndex });
         return;
       }
+      case 'tutorial':
+        if (!this.options.tutorialPrompted) {
+          this.options = { ...this.options, tutorialPrompted: true };
+          saveOptions({ tutorialPrompted: true });
+        }
+        this.scene.start('PlayScene', { tutorial: true });
+        return;
       case 'options':
         this.saveClearedNotice = false;
         this.modalState = { kind: 'options', selectedIndex: 0 };
@@ -1321,10 +1507,18 @@ export class TitleScene extends Phaser.Scene {
     const code = event.code;
     const isUp = code === 'ArrowUp' || code === 'KeyW';
     const isDown = code === 'ArrowDown' || code === 'KeyS';
+    const isLeft = code === 'ArrowLeft' || code === 'KeyA';
+    const isRight = code === 'ArrowRight' || code === 'KeyD';
     const isConfirm = code === 'Enter' || code === 'Space';
     const isEscape = code === 'Escape';
 
-    if (isUp || isDown || isConfirm || isEscape) {
+    if (
+      isUp ||
+      isDown ||
+      isConfirm ||
+      isEscape ||
+      (this.modalState.kind === 'tutorialPrompt' && (isLeft || isRight))
+    ) {
       event.preventDefault();
     }
 
@@ -1379,6 +1573,22 @@ export class TitleScene extends Phaser.Scene {
       case 'history': {
         if (isEscape || isConfirm) {
           this.closeModal();
+        }
+        return;
+      }
+      case 'tutorialPrompt': {
+        if (isEscape) {
+          this.closeModal();
+          return;
+        }
+        if (isUp || isDown || isLeft || isRight) {
+          const nextIndex: 0 | 1 = this.modalState.selectedIndex === 0 ? 1 : 0;
+          this.modalState = { kind: 'tutorialPrompt', selectedIndex: nextIndex };
+          this.refreshTutorialPromptVisuals();
+          return;
+        }
+        if (isConfirm) {
+          this.activateTutorialPromptOption(this.modalState.selectedIndex);
         }
         return;
       }

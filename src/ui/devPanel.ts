@@ -1,16 +1,20 @@
 import {
   MAX_ASTEROID_DENSITY,
+  MAX_CHAIN_DISABLE_MS,
   MAX_ENEMY_DENSITY,
   MAX_HOOK_MAX_CHAIN_LENGTH,
   MAX_HOOK_REEL_SPEED,
   MAX_HOOK_REPAIR_TIME_MS,
+  MAX_OVERLOAD_EXPLOSION_RATIO,
   MAX_PROJECTILE_SPEED_SCALE,
   MAX_SCROLL_SPEED_SCALE,
   MIN_ASTEROID_DENSITY,
+  MIN_CHAIN_DISABLE_MS,
   MIN_ENEMY_DENSITY,
   MIN_HOOK_MAX_CHAIN_LENGTH,
   MIN_HOOK_REEL_SPEED,
   MIN_HOOK_REPAIR_TIME_MS,
+  MIN_OVERLOAD_EXPLOSION_RATIO,
   MIN_PROJECTILE_SPEED_SCALE,
   MIN_SCROLL_SPEED_SCALE,
 } from '../game/config';
@@ -116,6 +120,10 @@ export class DevPanel {
   private readonly projectileSpeedReadout: HTMLSpanElement | null;
   private readonly scrollInput: HTMLInputElement | null;
   private readonly scrollReadout: HTMLSpanElement | null;
+  private readonly chainDisableInput: HTMLInputElement | null;
+  private readonly chainDisableReadout: HTMLSpanElement | null;
+  private readonly overloadExplosionInput: HTMLInputElement | null;
+  private readonly overloadExplosionReadout: HTMLSpanElement | null;
   private readonly localizedElements: readonly LocalizedElement[];
   private readonly unsubscribeI18n: (() => void) | null;
 
@@ -127,6 +135,8 @@ export class DevPanel {
   private lastHookRepairText = '';
   private lastProjectileSpeedText = '';
   private lastScrollText = '';
+  private lastChainDisableText = '';
+  private lastOverloadExplosionText = '';
 
   constructor(options: DevPanelOptions) {
     if (typeof document === 'undefined' || !document.body) {
@@ -148,6 +158,10 @@ export class DevPanel {
       this.projectileSpeedReadout = null;
       this.scrollInput = null;
       this.scrollReadout = null;
+      this.chainDisableInput = null;
+      this.chainDisableReadout = null;
+      this.overloadExplosionInput = null;
+      this.overloadExplosionReadout = null;
       this.localizedElements = [];
       this.unsubscribeI18n = null;
       return;
@@ -295,6 +309,30 @@ export class DevPanel {
       },
     });
 
+    const chainDisableRow = createSliderRow({
+      id: 'dev-chain-disable',
+      label: i18n.t('dev.chainDisable'),
+      min: MIN_CHAIN_DISABLE_MS,
+      max: MAX_CHAIN_DISABLE_MS,
+      step: 100,
+      value: options.initialParams.chainDisableMs,
+      onInput: (chainDisableMs) => {
+        options.onChange({ chainDisableMs });
+      },
+    });
+
+    const overloadExplosionRow = createSliderRow({
+      id: 'dev-overload-explosion-ratio',
+      label: i18n.t('dev.overloadExplosionRatio'),
+      min: MIN_OVERLOAD_EXPLOSION_RATIO,
+      max: MAX_OVERLOAD_EXPLOSION_RATIO,
+      step: 0.05,
+      value: options.initialParams.overloadExplosionRatio,
+      onInput: (overloadExplosionRatio) => {
+        options.onChange({ overloadExplosionRatio });
+      },
+    });
+
     const resetButton = document.createElement('button');
     resetButton.type = 'button';
     resetButton.id = 'dev-reset-defaults';
@@ -315,6 +353,8 @@ export class DevPanel {
       hookRepairRow.row,
       projectileSpeedRow.row,
       scrollRow.row,
+      chainDisableRow.row,
+      overloadExplosionRow.row,
       resetButton,
     );
     root.append(toggleButton, panelBody);
@@ -338,6 +378,10 @@ export class DevPanel {
     this.projectileSpeedReadout = projectileSpeedRow.readout;
     this.scrollInput = scrollRow.input;
     this.scrollReadout = scrollRow.readout;
+    this.chainDisableInput = chainDisableRow.input;
+    this.chainDisableReadout = chainDisableRow.readout;
+    this.overloadExplosionInput = overloadExplosionRow.input;
+    this.overloadExplosionReadout = overloadExplosionRow.readout;
     this.localizedElements = [
       { element: toggleButton, key: 'dev.toggle' },
       { element: title, key: 'dev.title' },
@@ -349,6 +393,8 @@ export class DevPanel {
       { element: hookRepairRow.labelEl, key: 'dev.hookRepairTime' },
       { element: projectileSpeedRow.labelEl, key: 'dev.projectileSpeed' },
       { element: scrollRow.labelEl, key: 'dev.scrollSpeedScale' },
+      { element: chainDisableRow.labelEl, key: 'dev.chainDisable' },
+      { element: overloadExplosionRow.labelEl, key: 'dev.overloadExplosionRatio' },
       { element: resetButton, key: 'dev.resetDefaults' },
     ];
     this.syncLanguageSelect();
@@ -419,7 +465,11 @@ export class DevPanel {
       !this.projectileSpeedInput ||
       !this.projectileSpeedReadout ||
       !this.scrollInput ||
-      !this.scrollReadout
+      !this.scrollReadout ||
+      !this.chainDisableInput ||
+      !this.chainDisableReadout ||
+      !this.overloadExplosionInput ||
+      !this.overloadExplosionReadout
     ) {
       return;
     }
@@ -491,6 +541,28 @@ export class DevPanel {
     if (scrollText !== this.lastScrollText) {
       this.lastScrollText = scrollText;
       this.scrollReadout.textContent = scrollText;
+    }
+
+    if (Math.abs(Number.parseFloat(this.chainDisableInput.value) - params.chainDisableMs) > 1e-6) {
+      this.chainDisableInput.value = String(params.chainDisableMs);
+    }
+    const chainDisableText = `${(params.chainDisableMs / 1000).toFixed(1)}s`;
+    if (chainDisableText !== this.lastChainDisableText) {
+      this.lastChainDisableText = chainDisableText;
+      this.chainDisableReadout.textContent = chainDisableText;
+    }
+
+    if (
+      Math.abs(
+        Number.parseFloat(this.overloadExplosionInput.value) - params.overloadExplosionRatio,
+      ) > 1e-6
+    ) {
+      this.overloadExplosionInput.value = String(params.overloadExplosionRatio);
+    }
+    const overloadExplosionText = `${params.overloadExplosionRatio.toFixed(2)}x`;
+    if (overloadExplosionText !== this.lastOverloadExplosionText) {
+      this.lastOverloadExplosionText = overloadExplosionText;
+      this.overloadExplosionReadout.textContent = overloadExplosionText;
     }
   }
 

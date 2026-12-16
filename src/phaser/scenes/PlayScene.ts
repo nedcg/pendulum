@@ -9,7 +9,7 @@ import {
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../../game/config';
-import { STAGES } from '../../game/stages';
+import { STAGES, TUTORIAL_STAGE } from '../../game/stages';
 import {
   clearSaveRun,
   loadOptions,
@@ -173,6 +173,35 @@ function drawAnalogGauge(
 
 interface PlaySceneInitData {
   readonly stageIndex?: number;
+  readonly tutorial?: boolean;
+}
+
+interface TutorialProgress {
+  hookAnchored: boolean;
+  walkedOnAsteroid: boolean;
+  braked: boolean;
+  cannonFired: boolean;
+  reachedExit: boolean;
+}
+
+function createEmptyTutorialProgress(): TutorialProgress {
+  return {
+    hookAnchored: false,
+    walkedOnAsteroid: false,
+    braked: false,
+    cannonFired: false,
+    reachedExit: false,
+  };
+}
+
+function computeWalkAxis(leftHeld: boolean, rightHeld: boolean): -1 | 0 | 1 {
+  if (leftHeld && !rightHeld) {
+    return -1;
+  }
+  if (rightHeld && !leftHeld) {
+    return 1;
+  }
+  return 0;
 }
 
 interface HudElements {
@@ -186,8 +215,16 @@ interface HudElements {
   readonly rightHookText: Phaser.GameObjects.Text;
   readonly cannonText: Phaser.GameObjects.Text;
   readonly muteText: Phaser.GameObjects.Text;
+  readonly brakeText: Phaser.GameObjects.Text;
+  readonly walkModeText: Phaser.GameObjects.Text;
   readonly bossHudText: Phaser.GameObjects.Text;
   readonly hintText: Phaser.GameObjects.Text;
+}
+
+interface TutorialBannerElements {
+  readonly container: Phaser.GameObjects.Container;
+  readonly background: Phaser.GameObjects.Graphics;
+  readonly text: Phaser.GameObjects.Text;
 }
 
 interface OverlayElements {
@@ -317,9 +354,12 @@ export class PlayScene extends Phaser.Scene {
   private touchControls!: TouchControls;
   private hud!: HudElements;
   private overlay!: OverlayElements;
+  private tutorialBanner!: TutorialBannerElements;
   private unsubscribeI18n: (() => void) | null = null;
 
   private initialStageIndex = 0;
+  private isTutorial = false;
+  private tutorialProgress: TutorialProgress = createEmptyTutorialProgress();
   private screenShakeEnabled = true;
   private accumulatorMs = 0;
   private shakeIntensity = 0;
@@ -330,11 +370,15 @@ export class PlayScene extends Phaser.Scene {
   private pendingLeftHook = false;
   private pendingRightHook = false;
   private pendingCannonTap = false;
+  private pendingBrake = false;
   private leftHookHeld = false;
   private rightHookHeld = false;
   private cannonHeld = false;
   private shieldHeld = false;
+  private walkLeftHeld = false;
+  private walkRightHeld = false;
   private lastOverlaySignature = '';
+  private lastTutorialBannerText = '';
 
   private readonly handleWindowBlur = (): void => {
     this.clearHeldInputs();
@@ -345,6 +389,11 @@ export class PlayScene extends Phaser.Scene {
   }
 
   init(data?: PlaySceneInitData): void {
+    this.isTutorial = Boolean(data?.tutorial);
+    if (this.isTutorial) {
+      this.initialStageIndex = 0;
+      return;
+    }
     const requested = data?.stageIndex;
     if (typeof requested === 'number' && Number.isInteger(requested) && requested >= 0) {
       this.initialStageIndex = Phaser.Math.Clamp(requested, 0, Math.max(0, STAGES.length - 1));
@@ -359,7 +408,9 @@ export class PlayScene extends Phaser.Scene {
     const options = loadOptions();
     this.screenShakeEnabled = options.screenShake;
 
-    this.world = new GameWorld(STAGES, this.initialStageIndex);
+    this.world = this.isTutorial
+      ? new GameWorld([TUTORIAL_STAGE], 0)
+      : new GameWorld(STAGES, this.initialStageIndex);
     this.worldRenderer = new WorldRenderer(this);
     this.audio = new GameAudio();
     this.audio.setMuted(options.muted);
@@ -367,14 +418,18 @@ export class PlayScene extends Phaser.Scene {
     this.shakeIntensity = 0;
     this.pendingLeftHook = false;
     this.pendingRightHook = false;
+    this.tutorialProgress = createEmptyTutorialProgress();
     this.clearHeldInputs();
     this.lastOverlaySignature = '';
+    this.lastTutorialBannerText = '';
 
-    saveRunProgress({
-      stageIndex: this.initialStageIndex,
-      score: 0,
-      updatedAt: Date.now(),
-    });
+    if (!this.isTutorial) {
+      saveRunProgress({
+        stageIndex: this.initialStageIndex,
+        score: 0,
+        updatedAt: Date.now(),
+      });
+    }
 
     this.devPanel = new DevPanel({
       initialParams: this.world.getDevParams(),
@@ -409,13 +464,16 @@ export class PlayScene extends Phaser.Scene {
     });
 
     this.createHud();
+    this.createTutorialBanner();
     this.createOverlay();
     this.bindInput();
 
     this.unsubscribeI18n = i18n.onChange(() => {
       this.lastOverlaySignature = '';
+      this.lastTutorialBannerText = '';
       const current = this.world.getSnapshot();
       this.updateHud(current);
+      this.updateTutorialBanner(current);
       this.updateOverlay(current);
     });
 
@@ -443,6 +501,7 @@ export class PlayScene extends Phaser.Scene {
     const aimWorld = this.getAimWorldPoint(initial.cameraX, initial.cameraY);
     this.worldRenderer.render(initial, aimWorld, 0);
     this.updateHud(initial);
+    this.updateTutorialBanner(initial);
     this.updateOverlay(initial);
     this.touchControls.sync(initial, this.audio.isMuted());
     this.devPanel.sync(initial.devParams, {
@@ -472,10 +531,13 @@ export class PlayScene extends Phaser.Scene {
         fireCannon: !this.cannonHeld && this.pendingCannonTap,
         holdCannon: this.cannonHeld,
         holdShield: this.shieldHeld,
+        brake: this.pendingBrake,
+        walkAxis: computeWalkAxis(this.walkLeftHeld, this.walkRightHeld),
       };
       this.pendingLeftHook = false;
       this.pendingRightHook = false;
       this.pendingCannonTap = false;
+      this.pendingBrake = false;
 
       const events = this.world.step(inputFrame, FIXED_DT_MS);
       this.handleWorldEvents(events);
@@ -518,6 +580,7 @@ export class PlayScene extends Phaser.Scene {
 
     this.worldRenderer.render(snapshot, aimWorld, time);
     this.updateHud(snapshot);
+    this.updateTutorialBanner(snapshot);
     this.updateOverlay(snapshot);
     this.touchControls.sync(snapshot, this.audio.isMuted());
     this.devPanel.sync(snapshot.devParams, {
@@ -585,6 +648,24 @@ export class PlayScene extends Phaser.Scene {
         this.pendingRightHook = false;
       } else if (event.kind === 'propulsionIgnited') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 9.5));
+      } else if (event.kind === 'overloadExplosion') {
+        this.shakeIntensity = Math.min(14, Math.max(this.shakeIntensity, 11.5));
+      } else if (event.kind === 'robotBraked') {
+        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 3.0));
+      }
+
+      if (this.isTutorial) {
+        if (event.kind === 'hookAnchored') {
+          this.tutorialProgress.hookAnchored = true;
+        } else if (event.kind === 'walkModeEntered') {
+          this.tutorialProgress.walkedOnAsteroid = true;
+        } else if (event.kind === 'robotBraked') {
+          this.tutorialProgress.braked = true;
+        } else if (event.kind === 'cannonFired') {
+          this.tutorialProgress.cannonFired = true;
+        } else if (event.kind === 'stageCleared') {
+          this.tutorialProgress.reachedExit = true;
+        }
       }
     }
   }
@@ -595,6 +676,9 @@ export class PlayScene extends Phaser.Scene {
     this.cannonHeld = false;
     this.shieldHeld = false;
     this.pendingCannonTap = false;
+    this.pendingBrake = false;
+    this.walkLeftHeld = false;
+    this.walkRightHeld = false;
   }
 
   private resetStage(stageIndex?: number): void {
@@ -604,9 +688,13 @@ export class PlayScene extends Phaser.Scene {
     this.shakeIntensity = 0;
     this.pendingLeftHook = false;
     this.pendingRightHook = false;
+    if (this.isTutorial) {
+      this.tutorialProgress = createEmptyTutorialProgress();
+      this.lastTutorialBannerText = '';
+    }
     this.clearHeldInputs();
     this.lastOverlaySignature = '';
-    if (stageIndex !== undefined) {
+    if (!this.isTutorial && stageIndex !== undefined) {
       const snap = this.world.getSnapshot();
       saveRunProgress({
         stageIndex: snap.stageIndex,
@@ -625,6 +713,10 @@ export class PlayScene extends Phaser.Scene {
       return;
     }
     if (phase.kind === 'cleared') {
+      if (this.isTutorial) {
+        this.scene.start('PlayScene', { stageIndex: 0 });
+        return;
+      }
       const isFinal = snap.stageIndex + 1 >= snap.stageCount;
       if (isFinal) {
         clearSaveRun();
@@ -841,6 +933,40 @@ export class PlayScene extends Phaser.Scene {
       this.setShieldHeld(false);
     });
 
+    keyboard.on(`${kd}S`, (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const phaseKind = this.world.getSnapshot().phase.kind;
+      if (this.isControlBlockedPhase(phaseKind)) {
+        return;
+      }
+      this.audio.unlock();
+      this.pendingBrake = true;
+    });
+
+    const handleWalkLeftDown = (): void => {
+      this.walkLeftHeld = true;
+    };
+    const handleWalkLeftUp = (): void => {
+      this.walkLeftHeld = false;
+    };
+    const handleWalkRightDown = (): void => {
+      this.walkRightHeld = true;
+    };
+    const handleWalkRightUp = (): void => {
+      this.walkRightHeld = false;
+    };
+
+    keyboard.on(`${kd}A`, handleWalkLeftDown);
+    keyboard.on(`${ku}A`, handleWalkLeftUp);
+    keyboard.on(`${kd}LEFT`, handleWalkLeftDown);
+    keyboard.on(`${ku}LEFT`, handleWalkLeftUp);
+    keyboard.on(`${kd}D`, handleWalkRightDown);
+    keyboard.on(`${ku}D`, handleWalkRightUp);
+    keyboard.on(`${kd}RIGHT`, handleWalkRightDown);
+    keyboard.on(`${ku}RIGHT`, handleWalkRightUp);
+
     const handlePauseToggle = (event: KeyboardEvent): void => {
       if (event.repeat) {
         return;
@@ -904,7 +1030,7 @@ export class PlayScene extends Phaser.Scene {
     });
 
     keyboard.on(`${kd}ONE`, (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.repeat || this.isTutorial) {
         return;
       }
       this.audio.unlock();
@@ -912,7 +1038,7 @@ export class PlayScene extends Phaser.Scene {
     });
 
     keyboard.on(`${kd}TWO`, (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.repeat || this.isTutorial) {
         return;
       }
       this.audio.unlock();
@@ -920,7 +1046,7 @@ export class PlayScene extends Phaser.Scene {
     });
 
     keyboard.on(`${kd}THREE`, (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.repeat || this.isTutorial) {
         return;
       }
       this.audio.unlock();
@@ -1029,6 +1155,33 @@ export class PlayScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(31);
 
+    const brakeText = this.add
+      .text(14, TOP_HUD_HEIGHT + 10, '', {
+        ...baseStyle,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#4ade80',
+        backgroundColor: '#161412d8',
+        padding: { x: 8, y: 3 },
+      })
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setDepth(31);
+
+    const walkModeText = this.add
+      .text(14, TOP_HUD_HEIGHT + 36, '', {
+        ...baseStyle,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#67e8f9',
+        backgroundColor: '#0f252bd8',
+        padding: { x: 8, y: 3 },
+      })
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setDepth(31)
+      .setVisible(false);
+
     const bossHudText = this.add
       .text(VIEWPORT_WIDTH / 2, 70, '', {
         ...baseStyle,
@@ -1070,9 +1223,91 @@ export class PlayScene extends Phaser.Scene {
       rightHookText,
       cannonText,
       muteText,
+      brakeText,
+      walkModeText,
       bossHudText,
       hintText,
     };
+  }
+
+  private createTutorialBanner(): void {
+    const background = this.add.graphics();
+    const text = this.add
+      .text(0, 0, '', {
+        fontFamily: FONT_FAMILY,
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#f6cf88',
+        align: 'center',
+        resolution: TEXT_RESOLUTION,
+      })
+      .setOrigin(0.5);
+
+    const container = this.add
+      .container(VIEWPORT_WIDTH / 2, TOP_HUD_HEIGHT + 24, [background, text])
+      .setScrollFactor(0)
+      .setDepth(32)
+      .setVisible(false);
+
+    this.tutorialBanner = { container, background, text };
+  }
+
+  private updateTutorialBanner(snapshot: WorldSnapshot): void {
+    if (!this.isTutorial || snapshot.phase.kind === 'cleared') {
+      this.tutorialBanner.container.setVisible(false);
+      return;
+    }
+
+    let bannerText: string;
+    if (!this.tutorialProgress.hookAnchored) {
+      bannerText = i18n.t('tutorial.bannerFormat', {
+        step: 1,
+        total: 5,
+        instruction: i18n.t('tutorial.step1'),
+      });
+    } else if (!this.tutorialProgress.walkedOnAsteroid) {
+      bannerText = i18n.t('tutorial.bannerFormat', {
+        step: 2,
+        total: 5,
+        instruction: i18n.t('tutorial.step2'),
+      });
+    } else if (!this.tutorialProgress.braked) {
+      bannerText = i18n.t('tutorial.bannerFormat', {
+        step: 3,
+        total: 5,
+        instruction: i18n.t('tutorial.step3'),
+      });
+    } else if (!this.tutorialProgress.cannonFired) {
+      bannerText = i18n.t('tutorial.bannerFormat', {
+        step: 4,
+        total: 5,
+        instruction: i18n.t('tutorial.step4'),
+      });
+    } else if (!this.tutorialProgress.reachedExit) {
+      bannerText = i18n.t('tutorial.bannerFormat', {
+        step: 5,
+        total: 5,
+        instruction: i18n.t('tutorial.step5'),
+      });
+    } else {
+      bannerText = i18n.t('tutorial.completeBanner');
+    }
+
+    this.tutorialBanner.container.setVisible(true);
+    if (bannerText !== this.lastTutorialBannerText) {
+      this.lastTutorialBannerText = bannerText;
+      this.tutorialBanner.text.setText(bannerText);
+      const padX = 18;
+      const padY = 8;
+      const boxW = Math.max(360, Math.ceil(this.tutorialBanner.text.width + padX * 2));
+      const boxH = Math.ceil(this.tutorialBanner.text.height + padY * 2);
+      const bg = this.tutorialBanner.background;
+      bg.clear();
+      bg.fillStyle(0x161412, 0.92);
+      bg.fillRoundedRect(-boxW / 2, -boxH / 2, boxW, boxH, 6);
+      bg.lineStyle(1.5, 0xc2a162, 0.9);
+      bg.strokeRoundedRect(-boxW / 2, -boxH / 2, boxW, boxH, 6);
+    }
   }
 
   private updateHud(snapshot: WorldSnapshot): void {
@@ -1161,7 +1396,9 @@ export class PlayScene extends Phaser.Scene {
       this.hud.bossHudText.setVisible(false);
     }
 
-    const stageId = STAGES[snapshot.stageIndex]?.id ?? '';
+    const stageId = this.isTutorial
+      ? TUTORIAL_STAGE.id
+      : (STAGES[snapshot.stageIndex]?.id ?? '');
     const localizedStageName = i18n.tStageName(stageId, snapshot.stageName);
     syncText(
       this.hud.stageText,
@@ -1211,6 +1448,23 @@ export class PlayScene extends Phaser.Scene {
       this.audio.isMuted() ? i18n.t('hud.sfxOff') : i18n.t('hud.sfxOn'),
       this.audio.isMuted() ? '#f87171' : '#aba193',
     );
+
+    const brake = snapshot.robot.brake;
+    if (brake.ready) {
+      syncText(this.hud.brakeText, i18n.t('hud.brakeReady'), '#4ade80');
+    } else {
+      syncText(
+        this.hud.brakeText,
+        i18n.t('hud.brakeCooldown', { seconds: (brake.cooldownMs / 1000).toFixed(1) }),
+        '#fbbf24',
+      );
+    }
+
+    const isWalking = snapshot.robot.walking.kind === 'walking';
+    this.hud.walkModeText.setVisible(isWalking);
+    if (isWalking) {
+      syncText(this.hud.walkModeText, i18n.t('hud.walkMode'), '#67e8f9');
+    }
 
     const isTouchVisible = this.touchControls.isVisible();
     syncText(
@@ -1293,10 +1547,10 @@ export class PlayScene extends Phaser.Scene {
     const isTouch = this.touchControls.isVisible();
     const signature =
       phase.kind === 'dead'
-        ? `dead:${formatDeathReasonKey(phase.reason)}:${snapshot.boss !== null}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
+        ? `dead:${this.isTutorial}:${formatDeathReasonKey(phase.reason)}:${snapshot.boss !== null}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
         : phase.kind === 'cleared'
-          ? `cleared:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
-          : `${phase.kind}:${snapshot.stageIndex}:${isTouch}`;
+          ? `cleared:${this.isTutorial}:${snapshot.stageIndex}:${Math.round(snapshot.elapsedMs)}:${snapshot.score}:${isTouch}`
+          : `${phase.kind}:${this.isTutorial}:${snapshot.stageIndex}:${isTouch}`;
 
     if (signature === this.lastOverlaySignature) {
       return;
@@ -1319,7 +1573,9 @@ export class PlayScene extends Phaser.Scene {
     let borderColor = 0x8f7244;
     let titleColor = '#e5dfd3';
     let promptColor = '#c2a162';
-    const stageId = STAGES[snapshot.stageIndex]?.id ?? '';
+    const stageId = this.isTutorial
+      ? TUTORIAL_STAGE.id
+      : (STAGES[snapshot.stageIndex]?.id ?? '');
     const localizedStageName = i18n.tStageName(stageId, snapshot.stageName);
 
     switch (phase.kind) {
@@ -1400,8 +1656,20 @@ export class PlayScene extends Phaser.Scene {
         borderColor = 0x68b5a6;
         titleColor = '#a7e3d4';
         promptColor = '#68b5a6';
-        const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
         const b = snapshot.scoreBreakdown;
+        if (this.isTutorial) {
+          this.overlay.title.setText(i18n.t('tutorial.clearedTitle'));
+          this.overlay.body.setText(
+            i18n.t('tutorial.clearedBody', {
+              time: formatElapsedTime(b.elapsedMs),
+            }),
+          );
+          this.overlay.prompt.setText(
+            isTouch ? i18n.t('tutorial.clearedPromptTouch') : i18n.t('tutorial.clearedPrompt'),
+          );
+          break;
+        }
+        const isFinal = snapshot.stageIndex + 1 >= snapshot.stageCount;
         const totalAsteroids = b.breakablesDestroyed + b.heavyBreakablesDestroyed;
         const epilogue = i18n.getStoryContent().epilogue;
         const epiloguePrefix = isFinal ? `${epilogue.lines.join('\n')}\n\n` : '';
