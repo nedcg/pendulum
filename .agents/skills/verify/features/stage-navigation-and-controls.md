@@ -1,6 +1,6 @@
 # Stage navigation and controls
 
-Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`. On-screen touch controls provide hook, cannon, pause, restart, title, mute, and phase actions when enabled in `OPTIONS` or detected automatically on a compact screen or coarse pointer.
+Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`. On-screen touch controls provide a circular aim pad on the left, both hooks and the cannon in a right-side action cluster, plus pause, restart, title, mute, and phase actions when enabled in `OPTIONS` or detected automatically on a compact screen or coarse pointer.
 
 ## Sub-features
 
@@ -10,7 +10,8 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - `stage-restart` resets the active stage back to its `ready` overlay and spawn position via `R` (or resets to the Stage 3 boss checkpoint once reached, whereas pressing `3` resets all of Stage 3).
 - `audio-mute-toggle` toggles procedural sound effects via `M` and persists the mute preference in `localStorage`; the state is visible in the Dev Panel's `#dev-sfx-toggle`.
 - `dev-panel-shortcut` toggles `#dev-panel` visibility via `` ` ``, `F2`, or `#dev-panel-toggle`.
-- `touch-control-buttons` provides on-screen hook, cannon, pause, restart, title, mute, and phase-action buttons when touch controls are enabled.
+- `touch-aim-pad` aims by dragging the left circular pad; its knob recenters on release while the last aim direction remains active.
+- `touch-control-buttons` groups both hook controls and the cannon on the right, with pause, restart, title, mute, and phase-action controls retained.
 
 ## How to get to it (user POV)
 
@@ -21,6 +22,7 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - Press `M` at any time to mute or unmute sound effects.
 - Press `` ` `` or `F2`, or click the top-right `DEV` button, to toggle the Development Panel.
 - Set `TOUCH CONTROLS` to `ON` in `TitleScene` `OPTIONS`, or use `AUTO` on a compact screen or coarse-pointer device, to show on-screen controls.
+- On a compact landscape screen, drag the lower-left `AIM` pad to aim and use the lower-right cluster for both hooks and the cannon.
 
 ## Driving it with agent-browser
 
@@ -34,7 +36,16 @@ Preconditions:
 - **Start play, pause/resume, and restart with R.** Press `Space`, wait `250` ms, verify overlay disappeared, press `p` (or `Escape`), wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-3-paused.png` (`PAUSED` overlay visible with `[T] Title` option). Press `p` again to resume, then press `r`, wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-3-restarted.png`. The `RIG-09 "PENDULUM"` overlay returns for `Stage 3/3 · Slingshot Run` with hooks `STOWED`.
 - **Toggle mute.** With the Dev Panel collapsed, press `m`, click `#dev-panel-toggle`, wait `100` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-off.png`. `#dev-sfx-toggle` has `aria-pressed="false"`. Collapse the panel, press `m` again, reopen the panel, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-on.png`; `#dev-sfx-toggle` has `aria-pressed="true"`. Collapse the panel.
 - **Return to TitleScene via T and resume.** From `ready` (or `paused`), press `t`, wait `200` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/returned-title.png` (`TitleScene` is visible and `CONTINUE GAME` is enabled). Press `Enter` to re-enter `PlayScene`, then press `1` and wait `150` ms so the session returns to baseline Stage 1.
-- **Verify on-screen touch controls.** From Stage 1 `ready`, press `t` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, then `Enter` to open it. Press `ArrowDown` three times to select `TOUCH CONTROLS`, then press `Enter` until its value reads `ON`. Press `Escape` to close `OPTIONS`, `ArrowUp` twice to select the saved `CONTINUE GAME` entry, and `Enter` to resume. In Stage 1 `ready`, capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-ready.png`. The on-screen `#touch-btn-left-hook`, `#touch-btn-right-hook`, `#touch-btn-cannon`, `#touch-btn-pause`, `#touch-btn-restart`, `#touch-btn-title`, and `#touch-btn-mute` buttons are visible. Press `Space` to start play, click `#touch-btn-pause`, and capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-paused.png`; the `PAUSED` overlay appears. Click `#touch-btn-pause` to resume, then click `#touch-btn-title` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, press `Enter`, then press `ArrowDown` three times to select `TOUCH CONTROLS`. Press `Enter` until the value reads `AUTO`. Press `Escape`, `ArrowUp` twice, and `Enter` to resume the saved Stage 1 run.
+- **Verify on-screen touch controls.** From Stage 1 `ready`, press `t` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, then `Enter` to open it. Press `ArrowDown` three times to select `TOUCH CONTROLS`, then press `Enter` until its value reads `ON`. Press `Escape` to close `OPTIONS`, `ArrowUp` twice to select the saved `CONTINUE GAME` entry, and `Enter` to resume. In Stage 1 `ready`, capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-ready.png`. The `#touch-aim-pad` is visible on the left, and `#touch-btn-left-hook`, `#touch-btn-right-hook`, and `#touch-btn-cannon` are grouped on the right alongside `#touch-btn-pause`, `#touch-btn-restart`, `#touch-btn-title`, and `#touch-btn-mute`. Press `Space` to start play, click `#touch-btn-pause`, and capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-paused.png`; the `PAUSED` overlay appears. Click `#touch-btn-pause` to resume, then click `#touch-btn-title` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, press `Enter`, then press `ArrowDown` three times to select `TOUCH CONTROLS`. Press `Enter` until its value reads `AUTO`. Press `Escape`, `ArrowUp` twice, and `Enter` to resume the saved Stage 1 run.
+- **Verify compact landscape aim and spacing.** Enter Stage 1 `ready` with `TOUCH CONTROLS` set to `AUTO`. Set the browser viewport to `844x390`. Capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-landscape.png`. Confirm the `AIM` pad sits at lower left. Confirm both hooks and the cannon fit at lower right. Confirm the utility bar stays centered along the bottom and the phase action stays above it.
+
+  Drag the pad from its center near `(76, 318)` toward `(106, 288)`. Run these commands in order:
+
+  - `agent-browser --session pendulum-<run-id> mouse move 76 318`
+  - `agent-browser --session pendulum-<run-id> mouse down left`
+  - `agent-browser --session pendulum-<run-id> mouse move 106 288`
+
+  The knob moves within the circle and the aim indicator points upper-right. Run `agent-browser --session pendulum-<run-id> mouse up left`. The knob returns to center while the aim indicator keeps its direction. Repeat with pointer cancellation, browser blur, and document hide. Each action recenters the knob without resetting the aim direction.
 - **Verify zero runtime errors.** Run `agent-browser --session pendulum-<run-id> errors`. Output reports no uncaught exceptions.
 
 ## Gotchas

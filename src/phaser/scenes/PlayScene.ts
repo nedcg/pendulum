@@ -42,6 +42,11 @@ const TEXT_RESOLUTION =
 const TOP_HUD_HEIGHT = 56;
 const GAUGE_CENTER_Y = 28;
 const GAUGE_RADIUS = 19;
+const TOUCH_AIM_DISTANCE = Math.hypot(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+const INITIAL_AIM_POINT: Vec2 = {
+  x: VIEWPORT_WIDTH * 0.62,
+  y: VIEWPORT_HEIGHT * 0.5,
+};
 
 const STAGE_PLAQUE_X = 12;
 const STAGE_PLAQUE_WIDTH = 182;
@@ -360,7 +365,6 @@ function drawHookInstrument(
       g.strokePath();
     }
 
-    // Reverse-spinning damaged winch spool
     g.fillStyle(0x181512, 1);
     g.fillCircle(cx, cy, 5.8);
     g.lineStyle(1.4, 0xd9483b, 0.92);
@@ -379,7 +383,6 @@ function drawHookInstrument(
     g.fillStyle(0xd9483b, 0.95);
     g.fillCircle(cx, cy, 1.5);
 
-    // Pulsing hazard lamp
     g.fillStyle(0xd9483b, 0.35 + 0.45 * pulse);
     g.fillCircle(cx, lampY, 3.2);
     g.fillStyle(0xf87171, 0.72 + 0.28 * pulse);
@@ -689,6 +692,10 @@ interface TutorialProgress {
   reachedExit: boolean;
 }
 
+type AimInput =
+  | { readonly kind: 'pointer'; readonly point: Vec2 }
+  | { readonly kind: 'touch'; readonly direction: Vec2 };
+
 function createEmptyTutorialProgress(): TutorialProgress {
   return {
     hookAnchored: false,
@@ -894,9 +901,9 @@ export class PlayScene extends Phaser.Scene {
   private screenShakeEnabled = true;
   private accumulatorMs = 0;
   private shakeIntensity = 0;
-  private pointerScreen: Vec2 = {
-    x: VIEWPORT_WIDTH * 0.62,
-    y: VIEWPORT_HEIGHT * 0.5,
+  private aimInput: AimInput = {
+    kind: 'pointer',
+    point: INITIAL_AIM_POINT,
   };
   private pendingLeftHook = false;
   private pendingRightHook = false;
@@ -960,6 +967,10 @@ export class PlayScene extends Phaser.Scene {
     this.pendingLeftHook = false;
     this.pendingRightHook = false;
     this.tutorialProgress = createEmptyTutorialProgress();
+    this.aimInput = {
+      kind: 'pointer',
+      point: INITIAL_AIM_POINT,
+    };
     this.clearHeldInputs();
     this.lastOverlaySignature = '';
     this.lastTutorialBannerText = '';
@@ -994,6 +1005,9 @@ export class PlayScene extends Phaser.Scene {
       onRightHookUp: () => this.triggerRightHookUp(),
       onCannonDown: () => this.triggerCannonDown(),
       onCannonUp: () => this.triggerCannonUp(),
+      onAimDirection: (direction) => {
+        this.aimInput = { kind: 'touch', direction };
+      },
       onPauseToggle: () => this.togglePause(),
       onPhaseAction: () => this.handlePhaseAction(),
       onRestart: () => {
@@ -1039,7 +1053,7 @@ export class PlayScene extends Phaser.Scene {
 
     const initial = this.world.getSnapshot();
     this.cameras.main.setScroll(initial.cameraX, initial.cameraY);
-    const aimWorld = this.getAimWorldPoint(initial.cameraX, initial.cameraY);
+    const aimWorld = this.getAimWorldPoint(initial);
     this.worldRenderer.render(initial, aimWorld, 0);
     this.updateHud(initial, 0);
     this.updateTutorialBanner(initial);
@@ -1058,7 +1072,7 @@ export class PlayScene extends Phaser.Scene {
     this.accumulatorMs += clampedDelta;
 
     let snapshot = this.world.getSnapshot();
-    let aimWorld = this.getAimWorldPoint(snapshot.cameraX, snapshot.cameraY);
+    let aimWorld = this.getAimWorldPoint(snapshot);
 
     while (this.accumulatorMs >= FIXED_DT_MS) {
       this.accumulatorMs -= FIXED_DT_MS;
@@ -1106,7 +1120,7 @@ export class PlayScene extends Phaser.Scene {
       if (snapshot.phase.kind !== 'paused' && snapshot.phase.kind !== 'bossIntro') {
         this.worldRenderer.updateParticles(FIXED_DT_SEC);
       }
-      aimWorld = this.getAimWorldPoint(snapshot.cameraX, snapshot.cameraY);
+      aimWorld = this.getAimWorldPoint(snapshot);
     }
 
     this.shakeIntensity = Math.max(0, this.shakeIntensity - clampedDelta * 0.025);
@@ -1141,10 +1155,26 @@ export class PlayScene extends Phaser.Scene {
     });
   }
 
-  private getAimWorldPoint(cameraX: number, cameraY: number): Vec2 {
-    this.cameras.main.setScroll(cameraX, cameraY);
-    const worldPt = this.cameras.main.getWorldPoint(this.pointerScreen.x, this.pointerScreen.y);
-    return { x: worldPt.x, y: worldPt.y };
+  private getAimWorldPoint(snapshot: WorldSnapshot): Vec2 {
+    switch (this.aimInput.kind) {
+      case 'pointer': {
+        this.cameras.main.setScroll(snapshot.cameraX, snapshot.cameraY);
+        const worldPoint = this.cameras.main.getWorldPoint(
+          this.aimInput.point.x,
+          this.aimInput.point.y,
+        );
+        return { x: worldPoint.x, y: worldPoint.y };
+      }
+      case 'touch':
+        return {
+          x: snapshot.robot.position.x + this.aimInput.direction.x * TOUCH_AIM_DISTANCE,
+          y: snapshot.robot.position.y + this.aimInput.direction.y * TOUCH_AIM_DISTANCE,
+        };
+      default: {
+        const _exhaustive: never = this.aimInput;
+        return _exhaustive;
+      }
+    }
   }
 
   private handleWorldEvents(events: readonly WorldEvent[]): void {
@@ -1384,12 +1414,12 @@ export class PlayScene extends Phaser.Scene {
 
   private bindInput(): void {
     this.input.on(Phaser.Input.Events.POINTER_MOVE, (pointer: Phaser.Input.Pointer) => {
-      this.pointerScreen = { x: pointer.x, y: pointer.y };
+      this.aimInput = { kind: 'pointer', point: { x: pointer.x, y: pointer.y } };
     });
 
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       this.audio.unlock();
-      this.pointerScreen = { x: pointer.x, y: pointer.y };
+      this.aimInput = { kind: 'pointer', point: { x: pointer.x, y: pointer.y } };
       const isTouchAim = pointer.wasTouch && this.touchControls.isVisible();
       if (isTouchAim) {
         return;
@@ -1843,7 +1873,6 @@ export class PlayScene extends Phaser.Scene {
 
     drawCannonInstrument(g, CANNON_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, snapshot.robot, timeMs);
 
-    // Boss HP bar at top-center during bossFight
     if (snapshot.boss !== null && snapshot.phase.kind === 'bossFight') {
       const boss = snapshot.boss;
       const bossRatio = boss.maxHp > 0 ? Phaser.Math.Clamp(boss.hp / boss.maxHp, 0, 1) : 0;

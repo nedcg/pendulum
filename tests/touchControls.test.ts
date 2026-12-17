@@ -7,6 +7,7 @@ import {
 import {
   SMALL_SCREEN_MAX_HEIGHT,
   SMALL_SCREEN_MAX_WIDTH,
+  normalizeAimDirection,
   shouldShowTouchControls,
   type ViewportMetrics,
 } from '../src/ui/touchControls';
@@ -34,6 +35,16 @@ const TABLET_COARSE: ViewportMetrics = {
   height: 768,
   coarsePointer: true,
 };
+
+describe('normalizeAimDirection', () => {
+  it('ignores movement inside the dead zone', () => {
+    expect(normalizeAimDirection({ x: 0.1, y: 0 })).toBeNull();
+  });
+
+  it('returns a normalized direction outside the dead zone', () => {
+    expect(normalizeAimDirection({ x: 4, y: 3 })).toEqual({ x: 0.8, y: 0.6 });
+  });
+});
 
 describe('shouldShowTouchControls', () => {
   it('always returns true when mode is on', () => {

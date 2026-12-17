@@ -67,7 +67,7 @@
   "hud.sfxOff": "SFX NO [M]",
   "hud.bossHud": "{designation} \"{callsign}\" · CASCO {pct}%",
   "hud.desktopHint": "RATÓN Apuntar | LMB/Q y RMB/E Ganchos (Mantener Recoger) | ESPACIO Cañón (Mantener Cargar) | P/ESC Pausa | R Reiniciar | T Título | 1-3 Fase | M Silenciar | `/F2 Dev",
-  "hud.touchHint": "ARRASTRA para Apuntar | Ganchos I/D (Mantener Recoger) | FUEGO Cañón (Mantener Cargar) | Barra superior: Pausa / Reiniciar / Título / SFX",
+  "hud.touchHint": "CONTROL IZQ.: APUNTAR | DERECHA: GANCHOS I/D + FUEGO (Mantener para recoger/cargar) | Barra superior: Pausa / Reiniciar / Título / SFX",
 
   "hook.stowed": "GUARDADO",
   "hook.flying": "VOLANDO",
@@ -151,6 +151,7 @@
   "tutorial.clearedPrompt": "Pulsa ESPACIO o ENTER para ir al Sector 01 · [T] Título",
   "tutorial.clearedPromptTouch": "Toca SIGUIENTE FASE para ir al Sector 01",
 
+  "touch.aim": "APUNTAR",
   "touch.leftHook": "GANCHO I",
   "touch.rightHook": "GANCHO D",
   "touch.cannon": "FUEGO",

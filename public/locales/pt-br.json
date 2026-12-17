@@ -67,7 +67,7 @@
   "hud.sfxOff": "SFX DESL. [M]",
   "hud.bossHud": "{designation} \"{callsign}\" · CASCO {pct}%",
   "hud.desktopHint": "MOUSE Mirar | LMB/Q e RMB/E Ganchos (Segurar Recolher) | ESPAÇO Canhão (Segurar Carregar) | P/ESC Pausa | R Reiniciar | T Título | 1-3 Fase | M Silenciar | `/F2 Dev",
-  "hud.touchHint": "ARRASTE para Mirar | Ganchos E/D (Segurar Recolher) | FOGO Canhão (Segurar Carregar) | Barra superior: Pausa / Reiniciar / Título / SFX",
+  "hud.touchHint": "CONTROLE ESQ.: MIRAR | DIREITA: GANCHOS E/D + FOGO (Segure para recolher/carregar) | Barra superior: Pausa / Reiniciar / Título / SFX",
 
   "hook.stowed": "RECOLHIDO",
   "hook.flying": "VOANDO",
@@ -151,6 +151,7 @@
   "tutorial.clearedPrompt": "Pressione ESPAÇO ou ENTER para o Setor 01 · [T] Título",
   "tutorial.clearedPromptTouch": "Toque em PRÓXIMA FASE para iniciar o Setor 01",
 
+  "touch.aim": "MIRAR",
   "touch.leftHook": "GANCHO E",
   "touch.rightHook": "GANCHO D",
   "touch.cannon": "FOGO",

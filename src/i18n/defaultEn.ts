@@ -76,7 +76,7 @@ export const DEFAULT_EN_MESSAGES = {
   'hud.desktopHint':
     'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge) | P/ESC Pause | R Restart | T Title | 1-3 Stage | M Mute | `/F2 Dev',
   'hud.touchHint':
-    'DRAG Playfield to Aim | L/R Hooks (Hold Reel) | FIRE Cannon (Hold Charge) | Top Bar: Pause / Restart / Title / SFX',
+    'LEFT AIM PAD | RIGHT: L/R HOOKS + FIRE (Hold to Reel/Charge) | Top Bar: Pause / Restart / Title / SFX',
 
   'hook.stowed': 'STOWED',
   'hook.flying': 'FLYING',
@@ -163,6 +163,7 @@ export const DEFAULT_EN_MESSAGES = {
   'tutorial.clearedPrompt': 'Press SPACE or ENTER for Sector 01 · [T] Title',
   'tutorial.clearedPromptTouch': 'Tap NEXT STAGE to launch Sector 01',
 
+  'touch.aim': 'AIM',
   'touch.leftHook': 'L HOOK',
   'touch.rightHook': 'R HOOK',
   'touch.cannon': 'FIRE',

@@ -192,26 +192,63 @@ body,
   pointer-events: auto;
 }
 
-.touch-cluster-left {
+.touch-aim-pad {
   position: fixed;
   left: calc(12px + env(safe-area-inset-left, 0px));
   bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  display: grid;
-  grid-template-columns: repeat(2, minmax(56px, auto));
-  gap: 8px;
-  align-items: end;
+  width: clamp(112px, 30vw, 136px);
+  aspect-ratio: 1;
+  border: 1.5px solid rgba(194, 161, 98, 0.9);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(33, 29, 24, 0.9), rgba(17, 16, 14, 0.72));
+  box-shadow: inset 0 0 0 5px rgba(143, 114, 68, 0.12), 0 4px 16px rgba(0, 0, 0, 0.38);
   pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-aim-label {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  width: 100%;
+  color: #d4a853;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  pointer-events: none;
+}
+
+.touch-aim-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid #e3c27f;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, rgba(101, 80, 46, 0.96), rgba(36, 30, 22, 0.96));
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.55), inset 0 0 0 3px rgba(194, 161, 98, 0.18);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.touch-aim-pad.is-active .touch-aim-knob {
+  border-color: #f6cf88;
+  background: radial-gradient(circle at 38% 34%, rgba(135, 101, 44, 0.98), rgba(50, 39, 24, 0.98));
 }
 
 .touch-cluster-right {
   position: fixed;
   right: calc(12px + env(safe-area-inset-right, 0px));
   bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(60px, auto));
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  justify-items: center;
+  gap: 6px;
   pointer-events: auto;
 }
 
@@ -299,6 +336,8 @@ body,
 }
 
 .touch-btn-cannon {
+  grid-column: 1 / -1;
+  justify-self: center;
   min-width: 82px;
   min-height: 82px;
   border-radius: 50%;
@@ -574,9 +613,9 @@ body,
     bottom: calc(50px + env(safe-area-inset-bottom, 0px));
   }
 
-  .touch-cluster-left {
+  .touch-aim-pad {
     bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-    gap: 6px;
+    width: clamp(108px, 28vw, 128px);
   }
 
   .touch-cluster-right {
@@ -597,7 +636,7 @@ body,
 }
 
 @media (orientation: portrait) and (max-width: 600px) {
-  .touch-cluster-left {
+  .touch-aim-pad {
     bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   }
 
