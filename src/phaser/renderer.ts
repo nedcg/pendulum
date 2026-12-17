@@ -513,6 +513,29 @@ export class WorldRenderer {
           this.spawnEnemyExplosion(event.position, event.radius, event.tier, event.overloadKill);
           break;
         case 'robotDamaged':
+          this.particles.push({
+            kind: 'flash',
+            x: event.point.x,
+            y: event.point.y,
+            maxRadius: 18,
+            color: 0xffe6b3,
+            age: 0,
+            maxAge: 0.14,
+          });
+          for (let i = 0; i < 3; i++) {
+            this.particles.push({
+              kind: 'dust',
+              x: event.point.x + (i - 1) * 3,
+              y: event.point.y,
+              vx: (i - 1) * 28,
+              vy: -24 - i * 5,
+              startRadius: 2.5,
+              endRadius: 10 + i * 1.5,
+              color: 0x302b26,
+              age: 0,
+              maxAge: 0.4,
+            });
+          }
           this.spawnRadialSparks(event.point, COLOR_HAZARD, 12, 220, 0.3);
           this.particles.push({
             kind: 'ring',
@@ -1003,7 +1026,13 @@ export class WorldRenderer {
     if (rightHookHead !== null) {
       this.drawHookHead(g, rightHookHead, timeMs);
     }
-    this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
+    this.drawAimReticle(
+      g,
+      snapshot.robot,
+      aimWorld,
+      snapshot.devParams.hookMaxChainLength,
+      snapshot.phase.kind,
+    );
     if (snapshot.phase.kind === 'propelling') {
       this.drawPropulsionPlume(g, snapshot.robot, snapshot.phase, timeMs);
     }
@@ -1028,15 +1057,6 @@ export class WorldRenderer {
     }
 
     this.drawParticles(g);
-    if (!inBossArena) {
-      this.drawLeftHazardWall(
-        g,
-        snapshot.cameraX,
-        timeMs,
-        snapshot.signal.drainingBoundary === 'left',
-        snapshot.signal.strength,
-      );
-    }
     this.drawOverlayElements(snapshot, timeMs);
     return morphStep;
   }
@@ -2990,6 +3010,7 @@ export class WorldRenderer {
     g: Phaser.GameObjects.Graphics,
     robot: RobotSnapshot,
     aimWorld: Vec2,
+    maxChainLength: number,
     phaseKind: WorldSnapshot['phase']['kind'],
   ): void {
     if (
@@ -3017,7 +3038,7 @@ export class WorldRenderer {
       const gapLen = 8;
       const ux = dx / dist;
       const uy = dy / dist;
-      const maxLen = Math.min(dist - 10, 420);
+      const maxLen = Math.min(dist - 10, maxChainLength);
       g.lineStyle(1.2, 0x9a9284, 0.35);
       for (let d = 0; d < maxLen; d += dashLen + gapLen) {
         const segEnd = Math.min(d + dashLen, maxLen);
@@ -4136,42 +4157,6 @@ export class WorldRenderer {
     g.fillCircle(nozzleX, nozzleY, 6 * power);
   }
 
-  private drawLeftHazardWall(
-    g: Phaser.GameObjects.Graphics,
-    cameraX: number,
-    timeMs: number,
-    drainingLeft: boolean,
-    signalStrength: number,
-  ): void {
-    const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.008);
-    const drainUrgency = drainingLeft
-      ? 0.55 + 0.45 * (1 - Phaser.Math.Clamp(signalStrength, 0, 1))
-      : 0;
-
-    const stripWidth = drainingLeft ? 8 : 4;
-    const washAlpha = drainingLeft ? (0.11 + 0.08 * drainUrgency) * pulse : 0.045 * pulse;
-    g.fillStyle(COLOR_HAZARD, washAlpha);
-    g.fillRect(cameraX, 0, stripWidth, VIEWPORT_HEIGHT);
-
-    if (drainingLeft) {
-      g.fillStyle(COLOR_HAZARD, 0.045 * drainUrgency * pulse);
-      g.fillRect(cameraX + stripWidth, 0, 8, VIEWPORT_HEIGHT);
-    }
-
-    const edgeWidth = drainingLeft ? 1.5 : 1;
-    const edgeAlpha = drainingLeft ? (0.35 + 0.15 * drainUrgency) * pulse : 0.14 * pulse;
-    g.lineStyle(edgeWidth, 0xfca5a5, edgeAlpha);
-    g.lineBetween(cameraX + 1, 0, cameraX + 1, VIEWPORT_HEIGHT);
-
-    const tickSpacing = 60;
-    const tickLength = drainingLeft ? stripWidth : 4;
-    const offset = positiveMod(timeMs * 0.024, tickSpacing);
-    g.lineStyle(drainingLeft ? 1.3 : 1, COLOR_HAZARD, drainingLeft ? 0.32 : 0.09);
-    for (let y = offset; y < VIEWPORT_HEIGHT; y += tickSpacing) {
-      g.lineBetween(cameraX + 1, y, cameraX + tickLength, y - 4);
-    }
-  }
-
   private drawOverlayElements(snapshot: WorldSnapshot, timeMs: number): void {
     const g = this.overlayGraphics;
     g.clear();
@@ -4378,18 +4363,11 @@ export class WorldRenderer {
     pulse: number,
   ): void {
     const intensity = (0.35 + 0.65 * (1 - Phaser.Math.Clamp(strength, 0, 1))) * (0.75 + 0.25 * pulse);
-    const layers: readonly { readonly thickness: number; readonly alpha: number }[] =
-      boundary === 'left'
-        ? [
-            { thickness: 24, alpha: 0.06 * intensity },
-            { thickness: 10, alpha: 0.12 * intensity },
-            { thickness: 3, alpha: 0.24 * intensity },
-          ]
-        : [
-            { thickness: 40, alpha: 0.11 * intensity },
-            { thickness: 18, alpha: 0.2 * intensity },
-            { thickness: 6, alpha: 0.38 * intensity },
-          ];
+    const layers: readonly { readonly thickness: number; readonly alpha: number }[] = [
+      { thickness: 40, alpha: 0.11 * intensity },
+      { thickness: 18, alpha: 0.2 * intensity },
+      { thickness: 6, alpha: 0.38 * intensity },
+    ];
 
     for (const layer of layers) {
       g.fillStyle(COLOR_HAZARD, layer.alpha);

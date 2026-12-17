@@ -89,8 +89,7 @@ import {
   SCORE_OVERLOAD_KILL_BONUS_RATIO,
   SCORE_PAR_SPEED_MULTIPLIER,
   SCORE_TIME_BONUS_MAX,
-  SIGNAL_GRACE_LEFT_MS,
-  SIGNAL_GRACE_OTHER_MS,
+  SIGNAL_GRACE_MS,
   SIGNAL_RECOVER_RATE,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
@@ -2837,8 +2836,7 @@ export class GameWorld {
 
     if (boundary !== null) {
       this.signalDrainingBoundary = boundary;
-      const graceDurationMs = boundary === 'left' ? SIGNAL_GRACE_LEFT_MS : SIGNAL_GRACE_OTHER_MS;
-      this.signalStrength = Math.max(0, this.signalStrength - dtMs / graceDurationMs);
+      this.signalStrength = Math.max(0, this.signalStrength - dtMs / SIGNAL_GRACE_MS);
 
       if (this.signalStrength <= 0) {
         const reason: DeathReason = { kind: 'signalLost', boundary };

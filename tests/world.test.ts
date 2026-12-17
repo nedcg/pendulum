@@ -1268,49 +1268,58 @@ describe('GameWorld', () => {
     expect(recoveredSnap.signal.strength).toBe(1);
   });
 
-  it('drains signal faster on the left boundary than on right, top, or bottom boundaries', () => {
-    const leftWorld = new GameWorld([
-      makeSandboxStage({ scrollSpeed: 600, robotSpawn: { x: 10, y: 360 } }),
-    ]);
-    const rightWorld = new GameWorld([
-      makeSandboxStage({
-        length: VIEWPORT_WIDTH,
-        scrollSpeed: 1,
-        robotSpawn: { x: VIEWPORT_WIDTH - 10, y: 360 },
-      }),
-    ]);
+  it('drains signal equally after equal out-of-bounds time on every boundary', () => {
+    const worlds = [
+      {
+        boundary: 'left' as const,
+        world: new GameWorld([
+          makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: -10, y: 360 } }),
+        ]),
+      },
+      {
+        boundary: 'right' as const,
+        world: new GameWorld([
+          makeSandboxStage({
+            length: VIEWPORT_WIDTH,
+            finishLineX: VIEWPORT_WIDTH * 2,
+            scrollSpeed: 1,
+            robotSpawn: { x: VIEWPORT_WIDTH + 10, y: 360 },
+          }),
+        ]),
+      },
+      {
+        boundary: 'top' as const,
+        world: new GameWorld([
+          makeSandboxStage({ scrollSpeed: 1, robotSpawn: { x: 400, y: -10 } }),
+        ]),
+      },
+      {
+        boundary: 'bottom' as const,
+        world: new GameWorld([
+          makeSandboxStage({
+            scrollSpeed: 1,
+            robotSpawn: { x: 400, y: VIEWPORT_HEIGHT + 10 },
+          }),
+        ]),
+      },
+    ];
 
-    leftWorld.start();
-    rightWorld.step({
-      aimWorld: { x: 0, y: 360 },
-      toggleLeftHook: false,
-      toggleRightHook: false,
-      fireCannon: true,
+    for (const { world } of worlds) {
+      world.start();
+      for (let i = 0; i < 30; i++) {
+        world.step(idleInput());
+      }
+    }
+
+    const signalDrops = worlds.map(({ boundary, world }) => {
+      const { signal } = world.getSnapshot();
+      expect(signal.drainingBoundary).toBe(boundary);
+      return 1 - signal.strength;
     });
 
-    // Advance each until its signal begins draining
-    for (let i = 0; i < 30; i++) {
-      if (leftWorld.getSnapshot().signal.drainingBoundary === 'left') break;
-      leftWorld.step(idleInput());
+    for (const signalDrop of signalDrops.slice(1)) {
+      expect(signalDrop).toBeCloseTo(signalDrops[0]!, 10);
     }
-    for (let i = 0; i < 30; i++) {
-      if (rightWorld.getSnapshot().signal.drainingBoundary === 'right') break;
-      rightWorld.step(idleInput({ x: 0, y: 360 }));
-    }
-
-    const leftStart = leftWorld.getSnapshot().signal.strength;
-    const rightStart = rightWorld.getSnapshot().signal.strength;
-    expect(leftWorld.getSnapshot().signal.drainingBoundary).toBe('left');
-    expect(rightWorld.getSnapshot().signal.drainingBoundary).toBe('right');
-
-    for (let i = 0; i < 30; i++) {
-      leftWorld.step(idleInput());
-      rightWorld.step(idleInput({ x: 0, y: 360 }));
-    }
-
-    const leftDrop = leftStart - leftWorld.getSnapshot().signal.strength;
-    const rightDrop = rightStart - rightWorld.getSnapshot().signal.strength;
-    expect(leftDrop).toBeGreaterThan(rightDrop * 1.8);
   });
 
   it('pauses and resumes cleanly without advancing time, camera, or robot position', () => {
