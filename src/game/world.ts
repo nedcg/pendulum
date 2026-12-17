@@ -9,7 +9,6 @@ import {
   BOSS_MOVE_SPEED,
   BOSS_PHASE2_FIRE_INTERVAL_MS,
   BOSS_PHASE2_MOVE_SPEED,
-  BRAKE_COOLDOWN_MS,
   BREAKABLE_AIR_FRICTION,
   BREAKABLE_DENSITY,
   BREAKABLE_HIT_PUSH_SPEED,
@@ -91,13 +90,6 @@ import {
   SCORE_OVERLOAD_KILL_BONUS_RATIO,
   SCORE_PAR_SPEED_MULTIPLIER,
   SCORE_TIME_BONUS_MAX,
-  SHIELD_BLOCK_ENERGY_COST,
-  SHIELD_DRAIN_PER_SEC,
-  SHIELD_MAX_ENERGY,
-  SHIELD_MIN_ACTIVATE_ENERGY,
-  SHIELD_RADIUS,
-  SHIELD_RECHARGE_DELAY_MS,
-  SHIELD_RECHARGE_PER_SEC,
   SIGNAL_GRACE_LEFT_MS,
   SIGNAL_GRACE_OTHER_MS,
   SIGNAL_RECOVER_RATE,
@@ -137,7 +129,6 @@ import {
   type BossAttackPattern,
   type BossConfig,
   type BossSnapshot,
-  type BrakeSnapshot,
   type CannonChargeSnapshot,
   type CannonChargeTier,
   type DeathBoundary,
@@ -156,8 +147,6 @@ import {
   type PropulsionStage,
   type RobotWalkingSnapshot,
   type RunPhase,
-  type ShieldSnapshot,
-  type ShieldStatus,
   type StageDefinition,
   type StageScoreBreakdown,
   type Vec2,
@@ -432,7 +421,6 @@ export class GameWorld {
     left: false,
     right: false,
   };
-  private brakeCooldownMs = 0;
   private walking: RobotWalkingState = { kind: 'none' };
   private asteroids = new Map<AsteroidId, AsteroidEntity>();
   private enemies = new Map<EnemyId, EnemyEntity>();
@@ -449,9 +437,6 @@ export class GameWorld {
   private asteroidPoints = 0;
   private enemyPoints = 0;
   private overloadBonusPoints = 0;
-  private shieldEnergy = SHIELD_MAX_ENERGY;
-  private shieldStatus: ShieldStatus = 'ready';
-  private shieldRechargeDelayMs = 0;
   private cameraX = 0;
   private cameraY = 0;
   private arenaBounds: ArenaBounds | null = null;
@@ -599,7 +584,6 @@ export class GameWorld {
     this.updateAimAngle(input.aimWorld);
 
     const holdCannon = input.holdCannon ?? false;
-    const holdShield = input.holdShield ?? false;
     const holdHooks: Record<HookHand, boolean> = {
       left: input.holdLeftHook ?? false,
       right: input.holdRightHook ?? false,
@@ -610,9 +594,7 @@ export class GameWorld {
         input.toggleLeftHook ||
         input.toggleRightHook ||
         input.fireCannon ||
-        holdCannon ||
-        holdShield ||
-        input.brake
+        holdCannon
       ) {
         this.phase = { kind: 'playing' };
       } else {
@@ -623,11 +605,6 @@ export class GameWorld {
     const dtSec = dtMs / 1000;
     this.elapsedMs += dtMs;
     this.cannonCooldownMs = Math.max(0, this.cannonCooldownMs - dtMs);
-    this.brakeCooldownMs = Math.max(0, this.brakeCooldownMs - dtMs);
-
-    if (input.brake) {
-      this.handleBrakeInput(events);
-    }
 
     if (input.toggleLeftHook) {
       if (this.walking.kind === 'walking') {
@@ -643,7 +620,6 @@ export class GameWorld {
     }
 
     this.stepCannonInput(holdCannon, input.fireCannon, dtMs, events);
-    this.stepShield(holdShield, dtMs, dtSec, events);
 
     Matter.Engine.update(this.engine, dtMs);
     this.stepAnchorNudges(dtSec);
@@ -801,8 +777,6 @@ export class GameWorld {
         cannonCooldownMs: this.cannonCooldownMs,
         cannonCooldownMaxMs: CANNON_COOLDOWN_MS,
         cannonCharge: this.getCannonChargeSnapshot(),
-        shield: this.getShieldSnapshot(),
-        brake: this.getBrakeSnapshot(),
         walking: this.getWalkingSnapshot(),
         hooks: {
           left: this.hooks.left,
@@ -872,7 +846,6 @@ export class GameWorld {
     this.aimAngle = 0;
     this.cannonCooldownMs = 0;
     this.cannonCharge = { kind: 'idle' };
-    this.brakeCooldownMs = 0;
     this.walking = { kind: 'none' };
     this.hooks = {
       left: { kind: 'stowed' },
@@ -895,9 +868,6 @@ export class GameWorld {
     this.asteroidPoints = 0;
     this.enemyPoints = 0;
     this.overloadBonusPoints = 0;
-    this.shieldEnergy = SHIELD_MAX_ENERGY;
-    this.shieldStatus = 'ready';
-    this.shieldRechargeDelayMs = 0;
     this.cameraX = 0;
     this.cameraY = 0;
     this.arenaBounds = null;
@@ -961,36 +931,6 @@ export class GameWorld {
     if (lengthSq(delta) > 1e-6) {
       this.aimAngle = Math.atan2(delta.y, delta.x);
     }
-  }
-
-  private handleBrakeInput(events: WorldEvent[]): void {
-    if (this.walking.kind === 'walking') {
-      this.exitWalkingMode(events, true);
-      return;
-    }
-    if (this.brakeCooldownMs > 0) {
-      return;
-    }
-    const previousVelocity: Vec2 = {
-      x: this.robotBody.velocity.x / FIXED_DT_SEC,
-      y: this.robotBody.velocity.y / FIXED_DT_SEC,
-    };
-    Matter.Body.setVelocity(this.robotBody, { x: 0, y: 0 });
-    Matter.Body.setAngularVelocity(this.robotBody, 0);
-    this.brakeCooldownMs = BRAKE_COOLDOWN_MS;
-    events.push({
-      kind: 'robotBraked',
-      position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-      previousVelocity,
-    });
-  }
-
-  private getBrakeSnapshot(): BrakeSnapshot {
-    return {
-      cooldownMs: this.brakeCooldownMs,
-      cooldownMaxMs: BRAKE_COOLDOWN_MS,
-      ready: this.brakeCooldownMs <= 0,
-    };
   }
 
   private getWalkingSnapshot(): RobotWalkingSnapshot {
@@ -1266,16 +1206,6 @@ export class GameWorld {
     });
   }
 
-  private getShieldSnapshot(): ShieldSnapshot {
-    return {
-      status: this.shieldStatus,
-      active: this.shieldStatus === 'active',
-      energy: this.shieldEnergy,
-      maxEnergy: SHIELD_MAX_ENERGY,
-      ratio: clamp(this.shieldEnergy / SHIELD_MAX_ENERGY, 0, 1),
-    };
-  }
-
   private getScoreBreakdown(): StageScoreBreakdown {
     return computeScoreBreakdown({
       breakablesDestroyed: this.breakablesDestroyed,
@@ -1289,52 +1219,6 @@ export class GameWorld {
       parTimeMs: computeStageParTimeMs(this.stage),
       includeTimeBonus: this.phase.kind === 'cleared',
     });
-  }
-
-  private stepShield(
-    holdShield: boolean,
-    dtMs: number,
-    dtSec: number,
-    events: WorldEvent[],
-  ): void {
-    if (holdShield && this.shieldStatus !== 'depleted' && this.shieldEnergy > 0) {
-      if (this.shieldStatus !== 'active') {
-        this.shieldStatus = 'active';
-        events.push({
-          kind: 'shieldActivated',
-          position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-        });
-      }
-      this.shieldEnergy -= SHIELD_DRAIN_PER_SEC * dtSec;
-      if (this.shieldEnergy <= 0) {
-        this.shieldEnergy = 0;
-        this.shieldStatus = 'depleted';
-        this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
-        events.push({
-          kind: 'shieldBroken',
-          position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-        });
-      }
-      return;
-    }
-
-    if (this.shieldStatus === 'active') {
-      this.shieldStatus = 'ready';
-      this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
-    }
-
-    if (this.shieldRechargeDelayMs > 0) {
-      this.shieldRechargeDelayMs = Math.max(0, this.shieldRechargeDelayMs - dtMs);
-    } else if (this.shieldEnergy < SHIELD_MAX_ENERGY) {
-      this.shieldEnergy = Math.min(
-        SHIELD_MAX_ENERGY,
-        this.shieldEnergy + SHIELD_RECHARGE_PER_SEC * dtSec,
-      );
-    }
-
-    if (this.shieldStatus === 'depleted' && this.shieldEnergy >= SHIELD_MIN_ACTIVATE_ENERGY) {
-      this.shieldStatus = 'ready';
-    }
   }
 
   private stepAnchorNudges(dtSec: number): void {
@@ -2121,15 +2005,6 @@ export class GameWorld {
           continue;
         }
         const asteroidHit = this.findEarliestAsteroidHit(start, end, proj.radius);
-        const shieldHit =
-          this.shieldStatus === 'active'
-            ? segmentCircleHit(
-                start,
-                end,
-                this.robotBody.position,
-                SHIELD_RADIUS + proj.radius,
-              )
-            : null;
         const robotHit = segmentCircleHit(
           start,
           end,
@@ -2139,23 +2014,10 @@ export class GameWorld {
         const chainHit = this.findEarliestHookChainHit(start, end, proj.radius + 3);
 
         if (
-          shieldHit &&
-          (!asteroidHit || shieldHit.t < asteroidHit.t) &&
-          (!chainHit || shieldHit.t <= chainHit.t)
-        ) {
-          this.absorbWithShield(shieldHit.point, events);
-          continue;
-        }
-
-        if (
           chainHit &&
           (!asteroidHit || chainHit.t < asteroidHit.t) &&
           (!robotHit || chainHit.t < robotHit.t)
         ) {
-          if (this.shieldStatus === 'active') {
-            this.absorbWithShield(chainHit.point, events);
-            continue;
-          }
           if (this.devParams.hookRepairTimeMs > 0) {
             const totalMs = Math.max(
               this.devParams.hookRepairTimeMs,
@@ -2229,7 +2091,6 @@ export class GameWorld {
             };
             this.hookHoldSinceLaunch = { left: false, right: false };
             this.walking = { kind: 'none' };
-            this.shieldStatus = 'ready';
             this.cannonCharge = { kind: 'idle' };
             const pos: Vec2 = {
               x: this.robotBody.position.x,
@@ -2272,24 +2133,6 @@ export class GameWorld {
       this.phase.kind === 'bossDying'
         ? surviving.filter((p) => p.owner !== 'enemy')
         : surviving;
-  }
-
-  private absorbWithShield(point: Vec2, events: WorldEvent[]): void {
-    this.shieldEnergy = Math.max(0, this.shieldEnergy - SHIELD_BLOCK_ENERGY_COST);
-    this.shieldRechargeDelayMs = SHIELD_RECHARGE_DELAY_MS;
-    events.push({
-      kind: 'shieldBlocked',
-      point,
-      remainingEnergy: this.shieldEnergy,
-    });
-    if (this.shieldEnergy <= 0) {
-      this.shieldEnergy = 0;
-      this.shieldStatus = 'depleted';
-      events.push({
-        kind: 'shieldBroken',
-        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-      });
-    }
   }
 
   private damageEnemy(
@@ -3045,7 +2888,6 @@ export class GameWorld {
     this.hookHoldSinceLaunch = { left: false, right: false };
     this.walking = { kind: 'none' };
     this.cannonCharge = { kind: 'idle' };
-    this.shieldStatus = 'ready';
     this.signalStrength = 1;
     this.signalDrainingBoundary = null;
     this.phase = {

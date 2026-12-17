@@ -17,7 +17,6 @@ import {
   saveRunProgress,
 } from '../../game/storage';
 import type {
-  BrakeSnapshot,
   CannonChargeTier,
   DeathBoundary,
   DeathReason,
@@ -50,9 +49,8 @@ const STAGE_PLAQUE_HEIGHT = 38;
 
 const SECT_GAUGE_X = 224;
 const HULL_GAUGE_X = 318;
-const SHLD_GAUGE_X = 420;
 
-const SCORE_ODOMETER_X = 508;
+const SCORE_ODOMETER_X = 420;
 const SCORE_ODOMETER_WIDTH = 122;
 const SCORE_ODOMETER_HEIGHT = 38;
 const SCORE_DIGIT_COUNT = 6;
@@ -60,10 +58,9 @@ const SCORE_WINDOW_INSET_X = 7;
 const SCORE_WINDOW_WIDTH = SCORE_ODOMETER_WIDTH - SCORE_WINDOW_INSET_X * 2;
 const SCORE_SLOT_WIDTH = SCORE_WINDOW_WIDTH / SCORE_DIGIT_COUNT;
 
-const LEFT_HOOK_GAUGE_X = 666;
-const RIGHT_HOOK_GAUGE_X = 784;
-const CANNON_GAUGE_X = 906;
-const BRAKE_GAUGE_X = 1048;
+const LEFT_HOOK_GAUGE_X = 600;
+const RIGHT_HOOK_GAUGE_X = 760;
+const CANNON_GAUGE_X = 930;
 
 const GAUGE_LABEL_OFFSET_X = GAUGE_RADIUS + 5;
 const DIAL_START_RAD = Phaser.Math.DegToRad(-200);
@@ -681,70 +678,6 @@ function drawCannonInstrument(
   drawDialNeedle(g, cx, cy, DIAL_START_RAD + DIAL_SWEEP_RAD * needleRatio, radius - 4.2, needleColor);
 }
 
-function drawBrakeParkInstrument(
-  g: Phaser.GameObjects.Graphics,
-  cx: number,
-  cy: number,
-  radius: number,
-  brake: BrakeSnapshot,
-  isWalking: boolean,
-): void {
-  const glowColor = isWalking ? 0x67e8f9 : brake.ready ? 0x4ade80 : undefined;
-  const glowAlpha = isWalking ? 0.42 : 0.28;
-
-  drawBrassDialBase(g, cx, cy, radius, 0x0e0d0b, glowColor, glowAlpha);
-
-  if (!isWalking && !brake.ready) {
-    const progress =
-      brake.cooldownMaxMs > 0
-        ? Phaser.Math.Clamp(1 - brake.cooldownMs / brake.cooldownMaxMs, 0, 1)
-        : 1;
-    const trackRadius = radius - 3.6;
-    g.lineStyle(2, 0x2a251f, 0.92);
-    g.strokeCircle(cx, cy, trackRadius);
-    if (progress > 0.005) {
-      g.lineStyle(2.2, 0xfbbf24, 0.95);
-      g.beginPath();
-      g.arc(
-        cx,
-        cy,
-        trackRadius,
-        -Math.PI / 2,
-        -Math.PI / 2 + Phaser.Math.TAU * progress,
-        false,
-      );
-      g.strokePath();
-    }
-  } else if (isWalking) {
-    g.lineStyle(1.4, 0x67e8f9, 0.48);
-    g.strokeCircle(cx, cy, radius - 3.6);
-  }
-
-  const symbolColor = isWalking ? 0x67e8f9 : brake.ready ? 0x4ade80 : 0xd97706;
-  const symbolAlpha = isWalking ? 1 : brake.ready ? 0.96 : 0.58;
-
-  g.lineStyle(1.7, symbolColor, symbolAlpha);
-  g.strokeCircle(cx, cy, 7.5);
-
-  g.lineStyle(2, symbolColor, symbolAlpha);
-  g.beginPath();
-  g.arc(cx, cy, 11.2, Phaser.Math.DegToRad(142), Phaser.Math.DegToRad(218), false);
-  g.strokePath();
-
-  g.beginPath();
-  g.arc(cx, cy, 11.2, Phaser.Math.DegToRad(-38), Phaser.Math.DegToRad(38), false);
-  g.strokePath();
-
-  drawBrassDialBezel(
-    g,
-    cx,
-    cy,
-    radius,
-    isWalking ? 0x67e8f9 : 0x8f7244,
-    isWalking ? 0xf6cf88 : 0xc2a162,
-  );
-}
-
 interface PlaySceneInitData {
   readonly stageIndex?: number;
   readonly tutorial?: boolean;
@@ -753,7 +686,6 @@ interface PlaySceneInitData {
 interface TutorialProgress {
   hookAnchored: boolean;
   walkedOnAsteroid: boolean;
-  braked: boolean;
   cannonFired: boolean;
   reachedExit: boolean;
 }
@@ -762,7 +694,6 @@ function createEmptyTutorialProgress(): TutorialProgress {
   return {
     hookAnchored: false,
     walkedOnAsteroid: false,
-    braked: false,
     cannonFired: false,
     reachedExit: false,
   };
@@ -784,14 +715,11 @@ interface HudElements {
   readonly stageNameText: Phaser.GameObjects.Text;
   readonly sectText: Phaser.GameObjects.Text;
   readonly hpText: Phaser.GameObjects.Text;
-  readonly shieldText: Phaser.GameObjects.Text;
   readonly scoreHeaderText: Phaser.GameObjects.Text;
   readonly scoreDigits: readonly Phaser.GameObjects.Text[];
   readonly leftHookText: Phaser.GameObjects.Text;
   readonly rightHookText: Phaser.GameObjects.Text;
   readonly cannonText: Phaser.GameObjects.Text;
-  readonly brakeParkGlyphText: Phaser.GameObjects.Text;
-  readonly brakeLabelText: Phaser.GameObjects.Text;
   readonly bossHudText: Phaser.GameObjects.Text;
   readonly hintText: Phaser.GameObjects.Text;
 }
@@ -985,11 +913,9 @@ export class PlayScene extends Phaser.Scene {
   private pendingLeftHook = false;
   private pendingRightHook = false;
   private pendingCannonTap = false;
-  private pendingBrake = false;
   private leftHookHeld = false;
   private rightHookHeld = false;
   private cannonHeld = false;
-  private shieldHeld = false;
   private walkLeftHeld = false;
   private walkRightHeld = false;
   private lastOverlaySignature = '';
@@ -1080,10 +1006,8 @@ export class PlayScene extends Phaser.Scene {
       onLeftHookUp: () => this.triggerLeftHookUp(),
       onRightHookDown: () => this.triggerRightHookDown(),
       onRightHookUp: () => this.triggerRightHookUp(),
-      onShieldChange: (held) => this.setShieldHeld(held),
       onCannonDown: () => this.triggerCannonDown(),
       onCannonUp: () => this.triggerCannonUp(),
-      onBrake: () => this.triggerBrake(),
       onWalkLeftChange: (held) => {
         if (held) {
           this.audio.unlock();
@@ -1173,14 +1097,11 @@ export class PlayScene extends Phaser.Scene {
         holdRightHook: this.rightHookHeld,
         fireCannon: !this.cannonHeld && this.pendingCannonTap,
         holdCannon: this.cannonHeld,
-        holdShield: this.shieldHeld,
-        brake: this.pendingBrake,
         walkAxis: computeWalkAxis(this.walkLeftHeld, this.walkRightHeld),
       };
       this.pendingLeftHook = false;
       this.pendingRightHook = false;
       this.pendingCannonTap = false;
-      this.pendingBrake = false;
 
       const events = this.world.step(inputFrame, FIXED_DT_MS);
       this.handleWorldEvents(events);
@@ -1279,10 +1200,6 @@ export class PlayScene extends Phaser.Scene {
         this.pendingLeftHook = false;
         this.pendingRightHook = false;
         this.shakeIntensity = Math.min(13, Math.max(this.shakeIntensity, 11));
-      } else if (event.kind === 'shieldBlocked') {
-        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 2.5));
-      } else if (event.kind === 'shieldBroken') {
-        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 4.8));
       } else if (event.kind === 'bossEncountered') {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 6.5));
         this.clearHeldInputs();
@@ -1306,8 +1223,6 @@ export class PlayScene extends Phaser.Scene {
         this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, 9.5));
       } else if (event.kind === 'overloadExplosion') {
         this.shakeIntensity = Math.min(14, Math.max(this.shakeIntensity, 11.5));
-      } else if (event.kind === 'robotBraked') {
-        this.shakeIntensity = Math.min(10, Math.max(this.shakeIntensity, 3.0));
       }
 
       if (this.isTutorial) {
@@ -1315,8 +1230,6 @@ export class PlayScene extends Phaser.Scene {
           this.tutorialProgress.hookAnchored = true;
         } else if (event.kind === 'walkModeEntered') {
           this.tutorialProgress.walkedOnAsteroid = true;
-        } else if (event.kind === 'robotBraked') {
-          this.tutorialProgress.braked = true;
         } else if (event.kind === 'cannonFired') {
           this.tutorialProgress.cannonFired = true;
         } else if (event.kind === 'stageCleared') {
@@ -1330,9 +1243,7 @@ export class PlayScene extends Phaser.Scene {
     this.leftHookHeld = false;
     this.rightHookHeld = false;
     this.cannonHeld = false;
-    this.shieldHeld = false;
     this.pendingCannonTap = false;
-    this.pendingBrake = false;
     this.walkLeftHeld = false;
     this.walkRightHeld = false;
   }
@@ -1435,19 +1346,6 @@ export class PlayScene extends Phaser.Scene {
     this.rightHookHeld = false;
   }
 
-  private setShieldHeld(held: boolean): void {
-    if (!held) {
-      this.shieldHeld = false;
-      return;
-    }
-    const phaseKind = this.world.getSnapshot().phase.kind;
-    if (this.isControlBlockedPhase(phaseKind)) {
-      return;
-    }
-    this.audio.unlock();
-    this.shieldHeld = true;
-  }
-
   private triggerCannonDown(): void {
     this.audio.unlock();
     const phaseKind = this.world.getSnapshot().phase.kind;
@@ -1469,15 +1367,6 @@ export class PlayScene extends Phaser.Scene {
 
   private triggerCannonUp(): void {
     this.cannonHeld = false;
-  }
-
-  private triggerBrake(): void {
-    const phaseKind = this.world.getSnapshot().phase.kind;
-    if (this.isControlBlockedPhase(phaseKind)) {
-      return;
-    }
-    this.audio.unlock();
-    this.pendingBrake = true;
   }
 
   private togglePause(): void {
@@ -1595,24 +1484,6 @@ export class PlayScene extends Phaser.Scene {
 
     keyboard.on(`${ku}SPACE`, () => {
       this.triggerCannonUp();
-    });
-
-    keyboard.on(`${kd}W`, (event: KeyboardEvent) => {
-      if (event.repeat) {
-        return;
-      }
-      this.setShieldHeld(true);
-    });
-
-    keyboard.on(`${ku}W`, () => {
-      this.setShieldHeld(false);
-    });
-
-    keyboard.on(`${kd}S`, (event: KeyboardEvent) => {
-      if (event.repeat) {
-        return;
-      }
-      this.triggerBrake();
     });
 
     const handleWalkLeftDown = (): void => {
@@ -1782,15 +1653,6 @@ export class PlayScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(31);
 
-    const shieldText = this.add
-      .text(SHLD_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
-        ...gaugeLabelStyle,
-        color: '#4cb8d8',
-      })
-      .setOrigin(0, 0.5)
-      .setScrollFactor(0)
-      .setDepth(31);
-
     const scoreHeaderText = this.add
       .text(SCORE_ODOMETER_X + SCORE_ODOMETER_WIDTH / 2, 14.5, '', {
         ...baseStyle,
@@ -1847,26 +1709,6 @@ export class PlayScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(31);
 
-    const brakeParkGlyphText = this.add
-      .text(BRAKE_GAUGE_X + 0.5, GAUGE_CENTER_Y, 'P', {
-        ...baseStyle,
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#4ade80',
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(31);
-
-    const brakeLabelText = this.add
-      .text(BRAKE_GAUGE_X + GAUGE_LABEL_OFFSET_X, GAUGE_CENTER_Y, '', {
-        ...gaugeLabelStyle,
-        color: '#4ade80',
-      })
-      .setOrigin(0, 0.5)
-      .setScrollFactor(0)
-      .setDepth(31);
-
     const bossHudText = this.add
       .text(VIEWPORT_WIDTH / 2, 70, '', {
         ...baseStyle,
@@ -1903,14 +1745,11 @@ export class PlayScene extends Phaser.Scene {
       stageNameText,
       sectText,
       hpText,
-      shieldText,
       scoreHeaderText,
       scoreDigits,
       leftHookText,
       rightHookText,
       cannonText,
-      brakeParkGlyphText,
-      brakeLabelText,
       bossHudText,
       hintText,
     };
@@ -1948,32 +1787,26 @@ export class PlayScene extends Phaser.Scene {
     if (!this.tutorialProgress.hookAnchored) {
       bannerText = i18n.t('tutorial.bannerFormat', {
         step: 1,
-        total: 5,
+        total: 4,
         instruction: i18n.t('tutorial.step1'),
       });
     } else if (!this.tutorialProgress.walkedOnAsteroid) {
       bannerText = i18n.t('tutorial.bannerFormat', {
         step: 2,
-        total: 5,
+        total: 4,
         instruction: i18n.t('tutorial.step2'),
-      });
-    } else if (!this.tutorialProgress.braked) {
-      bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 3,
-        total: 5,
-        instruction: i18n.t('tutorial.step3'),
       });
     } else if (!this.tutorialProgress.cannonFired) {
       bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 4,
-        total: 5,
-        instruction: i18n.t('tutorial.step4'),
+        step: 3,
+        total: 4,
+        instruction: i18n.t('tutorial.step3'),
       });
     } else if (!this.tutorialProgress.reachedExit) {
       bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 5,
-        total: 5,
-        instruction: i18n.t('tutorial.step5'),
+        step: 4,
+        total: 4,
+        instruction: i18n.t('tutorial.step4'),
       });
     } else {
       bannerText = i18n.t('tutorial.completeBanner');
@@ -2027,18 +1860,6 @@ export class PlayScene extends Phaser.Scene {
       needleColor: hpNeedleColor,
     });
 
-    const shield = snapshot.robot.shield;
-    const shieldRatio = Phaser.Math.Clamp(shield.ratio, 0, 1);
-    const shieldColorHex =
-      shield.status === 'depleted' ? 0x5c554a : shield.active ? 0x7dd3fc : 0x4cb8d8;
-    const shieldColorCss =
-      shield.status === 'depleted' ? '#8f8575' : shield.active ? '#7dd3fc' : '#4cb8d8';
-    drawAnalogGauge(g, SHLD_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, shieldRatio, {
-      activeArcColor: shieldColorHex,
-      needleColor: shield.active ? 0xe0f7fa : 0x7dd3fc,
-      ...(shield.active ? { bezelGlowColor: 0x4cb8d8 } : {}),
-    });
-
     drawScoreOdometer(g, SCORE_ODOMETER_X, GAUGE_CENTER_Y, SCORE_ODOMETER_WIDTH, SCORE_ODOMETER_HEIGHT);
 
     const leftHook = snapshot.robot.hooks.left;
@@ -2080,10 +1901,6 @@ export class PlayScene extends Phaser.Scene {
     );
 
     drawCannonInstrument(g, CANNON_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, snapshot.robot, timeMs);
-
-    const brake = snapshot.robot.brake;
-    const isWalking = snapshot.robot.walking.kind === 'walking';
-    drawBrakeParkInstrument(g, BRAKE_GAUGE_X, GAUGE_CENTER_Y, GAUGE_RADIUS, brake, isWalking);
 
     // Boss HP bar at top-center during bossFight
     if (snapshot.boss !== null && snapshot.phase.kind === 'bossFight') {
@@ -2156,13 +1973,6 @@ export class PlayScene extends Phaser.Scene {
     );
     fitTextWidth(this.hud.hpText, 52);
 
-    syncText(
-      this.hud.shieldText,
-      `${i18n.t('hud.shldLabel')}\n${i18n.t('hud.shldKey')}`,
-      shieldColorCss,
-    );
-    fitTextWidth(this.hud.shieldText, 58);
-
     syncText(this.hud.scoreHeaderText, i18n.t('hud.scoreLabel'), '#c2a162');
     const scoreValue = Math.min(999999, Math.max(0, Math.floor(snapshot.score)));
     const paddedScore = String(scoreValue).padStart(SCORE_DIGIT_COUNT, '0');
@@ -2200,33 +2010,6 @@ export class PlayScene extends Phaser.Scene {
       cannonLabel.color,
     );
     fitTextWidth(this.hud.cannonText, 92);
-
-    const brakeColorCss = isWalking ? '#67e8f9' : brake.ready ? '#4ade80' : '#fbbf24';
-    syncText(
-      this.hud.brakeParkGlyphText,
-      'P',
-      isWalking ? '#67e8f9' : brake.ready ? '#4ade80' : '#d97706',
-    );
-    if (isWalking) {
-      syncText(
-        this.hud.brakeLabelText,
-        `${i18n.t('hud.brakeParkLabel')}\n${i18n.t('hud.walkMode')}`,
-        brakeColorCss,
-      );
-    } else if (brake.ready) {
-      syncText(
-        this.hud.brakeLabelText,
-        `${i18n.t('hud.brakeLabel')}\n${i18n.t('hud.brakeReadyShort')}`,
-        brakeColorCss,
-      );
-    } else {
-      syncText(
-        this.hud.brakeLabelText,
-        `${i18n.t('hud.brakeLabel')}\n${(brake.cooldownMs / 1000).toFixed(1)}s`,
-        brakeColorCss,
-      );
-    }
-    fitTextWidth(this.hud.brakeLabelText, 90);
 
     const isTouchVisible = this.touchControls.isVisible();
     syncText(

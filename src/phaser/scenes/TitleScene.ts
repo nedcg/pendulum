@@ -500,7 +500,7 @@ export class TitleScene extends Phaser.Scene {
     g.fillRoundedRect(74, -22, 54, 44, 6);
     g.lineStyle(2, COLORS.brassMid, 0.95);
     g.strokeRoundedRect(74, -22, 54, 44, 6);
-    // Heavy barrel + recoil collar + muzzle brake
+    // Heavy barrel, recoil collar, and muzzle shroud
     g.fillStyle(COLORS.ironMid, 1);
     g.fillRect(118, -14, 34, 28);
     g.fillStyle(COLORS.brassDark, 1);

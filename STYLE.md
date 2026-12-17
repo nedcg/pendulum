@@ -21,7 +21,7 @@ Readable silhouettes and luminance separation take priority over surface detail.
 
 1. **Background megastructure (6% to 12% luminance, 15 to 30 out of 255).** Interior bulkhead panels, structural ribs, trusses, and riveted circular oculus viewports. Stars appear only inside the circular viewports.
 2. **Interactive foreground mass (18% to 45% luminance, 45 to 115 out of 255).** Faceted asteroids, player hull, and enemy bodies. Use top-left directional lighting and a crisp rim stroke so every object separates in grayscale.
-3. **Gameplay signals (45% to 95% luminance, 115 to 245 out of 255).** Reserve saturated bright color strictly for grapple chains, cannon fire, overload arcs, shield energy, warnings, and HUD readouts.
+3. **Gameplay signals (45% to 95% luminance, 115 to 245 out of 255).** Reserve saturated bright color for limited grapple-chain accents, cannon fire, overload arcs, warnings, and HUD readouts.
 
 ### Environment, structure, and metal tokens
 
@@ -40,15 +40,14 @@ Readable silhouettes and luminance separation take priority over surface detail.
 
 | Role | Hex tokens | Usage |
 |---|---|---|
-| Left grapple chain | `#4cb8d8` accent, `#1e293b` to `#e2e8f0` steel links | Left hook (`Q` or LMB), winch spool, and walking mag-feet. |
-| Right grapple chain | `#e59532` accent, `#f6cf88` bright | Right hook (`E` or RMB), boss Phase 1 glow, and arena chevrons. |
+| Field-repaired grapple chains | `#24211d` outer, `#3e3a34` main, `#595247` highlight, `#6e5633` to `#b89658` brass pins | Both hooks use cast-iron links with tarnished-brass pins; damaged links show scorched ochre. |
+| Grapple signals | `#4cb8d8` left, `#e59532` right | Use sparingly on a few links, hook heads, winch spools, and walking mag-feet. |
 | Breakable slag | `#4a2915` fill, `#753c1b` inner, `#c97b32` rim, `#f59e0b` cracks | Destructible obstacles with amber cracks that widen with damage. |
 | Habited rock | `#33261d` fill, `#b87634` rim, `#d97706` glow, `#c94a38` crimson | Crawler nests that cool to `#2c261f` and `#706a60` once disturbed. |
 | Heavy overload armor | `#181f2b` fill, `#243044` inner, `#5b88c9` rim, `#a8d1ff` seam | Overload-only `heavyBreakable` asteroids and `big` barges in tempered arc-steel. |
 | Overload discharge | `#7cb4ff` welding-arc blue, `#22d3ee` electric cyan, `#ffffff` core | Dual-hook overload shot, barrel coils, overload blast, and HUD redline `#7cb4ff`. |
-| Shield, reel, and brake | `#22d3ee`, `#67e8f9`, `#bae6fd`, `#e0f7fa` | Hex shield dome, electrified chain stun arcs, reeling surge, and space brake vent. |
 | Hazard and enemy fire | `#d9483b` hazard, `#d9533b` enemy rim, `#ef4444` and `#f87171` shots | Enemy rims, enemy fire, left edge drain, boss Phase 2, and hull danger. |
-| Oculus and heal | `#68b5a6` outer and heal, `#a7e3d4` inner | Finish Oculus ring, beacon light, breakable heal feedback, and ready brake. |
+| Oculus and heal | `#68b5a6` outer and heal, `#a7e3d4` inner | Finish Oculus ring, beacon light, and breakable heal feedback. |
 
 ## Entity silhouettes and state grammar
 
@@ -56,7 +55,7 @@ Keep every vessel compact, riveted, and industrial. Use the `RIG-XX` naming sche
 
 | Entity class | Silhouette and construction | State telegraphs |
 |---|---|---|
-| `RIG-09 "PENDULUM"` | Bulbous ovoid riveted cast-iron bathyscaphe with no wings and no pointy nose. Rear ballast housing with RCS cones, ochre weld patches, brass waist ring, amber viewport dome, twin shoulder winch pods, and stubby nose demolition cannon. | Overload armed: cannon extends `12px`, brass and iron shrouds slide open, and 3 induction coils glow. Walking: 3 brass and iron legs with `#4cb8d8` mag-feet. Shield: hex cyan dome and electrified chains. Stage exit: cannon rotates rear-facing into a 3-layer plasma thruster with Mach diamonds. |
+| `RIG-09 "PENDULUM"` | Bulbous ovoid riveted cast-iron bathyscaphe with no wings and no pointy nose. Rear ballast housing with RCS cones, ochre weld patches, brass waist ring, amber viewport dome, twin shoulder winch pods, and stubby nose demolition cannon. | Overload armed: cannon extends `12px`, brass and iron shrouds slide open, and 3 induction coils glow. Walking: 3 brass and iron legs with `#4cb8d8` mag-feet. Stage exit: cannon rotates rear-facing into a 3-layer plasma thruster with Mach diamonds. |
 | Warden bosses (`RIG-XX`) | Circular heavy-caisson pressure hull (`r=44` for `RIG-04 "BALLAST"`), dark oxidized-iron body (`#382820`), riveted ochre armor plates, 10-rivet dome cap, twin flank salvage clamps, recessed vertical viewport slit, and front rotary demolition mortar. | Radial fire-charge telegraph arc. Phase 1 (at least 50% HP): `#e59532` amber visor and vents. Phase 2 (below 50% HP): `#d9483b` crimson visor, vents, and danger halo. Death: escalating jitter, white and amber breach cracks, and a 3-ring detonation. |
 | `crawler` | Six articulated brass-jointed legs, dark iron ribbed abdomen, domed ochre carapace, front mandibles, glowing amber eyes, and dorsal turret barrel. | Clings to asteroid rims or scuttles in space. Cyan `#22d3ee` electric arcs flash while chain-stunned. |
 | `small` enemy | Diving-Bell Patrol Pod. Chunky ovoid riveted iron drum, ochre rear patch, crimson porthole eye (`#d9483b`), and single nose pipe blaster. | Crimson telegraph flash before firing. |
@@ -70,15 +69,15 @@ Keep every vessel compact, riveted, and industrial. Use the `RIG-XX` naming sche
 - **Harpoon latch (`0.42s`).** Closed flukes morph open with overshoot into a 5-crack socket crater, emitting spinning stone chips, concrete dust puffs, brass sparks, and a shockwave arc.
 - **Cannon recoil and overload.** Normal shots kick the hull backward with orange `#f97316` and `#fef08a` flashes. Dual-hook overload discharges pair `#7cb4ff` welding-arc blue and `#22d3ee` cyan rings with crackling arcs from both shoulder pods to the muzzle.
 - **Boss radar minimap.** Bottom-right `220x132` soot-black panel with a brass border, 4 by 2 grid crosshairs, color-coded asteroid dots, a cyan player dot, a pulsing boss diamond, and an off-screen directional edge arrow.
-- **Procedural Web Audio (`src/phaser/audio.ts`).** Synthesize every sound from Web Audio oscillators and filtered noise without sample packs. Use dual-bandpass metallic clanks and highpass grit for hook latches, low sine thumps for cannon fire, `1650 Hz` to `820 Hz` triangle pings for armor deflection, bandpass air-vent hisses for space brake, sawtooth crackles for chain stun, servo whirs with 4 ratchet clicks and a hydraulic clunk for propulsion conversion, and a detuned lowpass brass foghorn stepping `122 Hz`, `92 Hz`, `74 Hz` for warden boss encounters.
+- **Procedural Web Audio (`src/phaser/audio.ts`).** Synthesize every sound from Web Audio oscillators and filtered noise without sample packs. Use dual-bandpass metallic clanks and highpass grit for hook latches, low sine thumps for cannon fire, `1650 Hz` to `820 Hz` triangle pings for armor deflection, sawtooth crackles for chain stun, servo whirs with 4 ratchet clicks and a hydraulic clunk for propulsion conversion, and a detuned lowpass brass foghorn stepping `122 Hz`, `92 Hz`, `74 Hz` for warden boss encounters.
 
 ## HUD and UI instruments
 
 Use `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace` for all canvas text and DOM overlays.
 
-- **PlayScene top bulkhead bar.** Fixed `56px` soot-black bar (`#161412` at 94% alpha) with a `1.5px` tarnished brass bottom rule (`#8f7244`). Riveted brass circular dials (`r=19`, 220-degree sweep, `#0e0d0b` face) display `SECT`, `HULL`, `SHLD`, `L-HOOK`, `R-HOOK`, `CANNON` (amber 0% to 65%, welding-arc blue `#7cb4ff` overload 65% to 100%), and `BRAKE` (`(P)` glyph). Pair them with the riveted Stage Plaque and a 6-digit rolling-drum `SCORE` odometer (`#090807` window, `#f6e2b3` digits).
+- **PlayScene top bulkhead bar.** Fixed `56px` soot-black bar (`#161412` at 94% alpha) with a `1.5px` tarnished brass bottom rule (`#8f7244`). Riveted brass circular dials (`r=19`, 220-degree sweep, `#0e0d0b` face) display `SECT`, `HULL`, `L-HOOK`, `R-HOOK`, and `CANNON` (amber 0% to 65%, welding-arc blue `#7cb4ff` overload 65% to 100%). Pair them with the riveted Stage Plaque and a 6-digit rolling-drum `SCORE` odometer (`#090807` window, `#f6e2b3` digits).
 - **Title screen and modals.** Use a dual-pane bulkhead layout with `14px` brass L-brackets, numbered rows (`01` to `05`), and civic archive headers using `//` separators (for example, `CIVIC ARCHIVE DOSSIER // RIG-09 "PENDULUM"`). Frame modals with double brass borders over a `#0a0908` scrim.
-- **Touch and dev overlays (`src/style.css`).** Match the same `#161412` panel fill, `#8f7244` and `#c2a162` brass borders, `#e5dfd3` parchment text, and `#4cb8d8` / `#e59532` hook colors.
+- **Touch and dev overlays (`src/style.css`).** Match the same `#161412` panel fill, `#8f7244` and `#c2a162` brass borders, `#e5dfd3` parchment text, and restrained `#4cb8d8` / `#e59532` hook accents.
 
 ## Visual boundaries
 

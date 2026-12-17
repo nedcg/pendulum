@@ -2,7 +2,6 @@ import * as Phaser from 'phaser';
 import {
   BOSS_DEATH_CLIMAX_MS,
   CANNON_MUZZLE_OFFSET,
-  SHIELD_RADIUS,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../game/config';
@@ -61,6 +60,10 @@ const COLOR_ENEMY_RIM = 0xd9533b;
 const COLOR_BRASS_DARK = 0x6e5633;
 const COLOR_BRASS_MID = 0x8f7244;
 const COLOR_BRASS_BRIGHT = 0xb89658;
+const COLOR_CHAIN_IRON = 0x24211d;
+const COLOR_CHAIN_IRON_MID = 0x3e3a34;
+const COLOR_CHAIN_IRON_HIGHLIGHT = 0x595247;
+const COLOR_CHAIN_SCORCHED = 0x87673e;
 const COLOR_HEAL = 0x68b5a6;
 const COLOR_HAZARD = 0xd9483b;
 const COLOR_PORTAL_OUTER = 0x68b5a6;
@@ -495,47 +498,6 @@ export class WorldRenderer {
         case 'enemyDestroyed':
           this.spawnEnemyExplosion(event.position, event.radius, event.tier, event.overloadKill);
           break;
-        case 'shieldActivated':
-          this.spawnRadialSparks(event.position, 0x22d3ee, 8, 120, 0.22);
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: SHIELD_RADIUS * 0.55,
-            endRadius: SHIELD_RADIUS + 4,
-            color: 0x22d3ee,
-            age: 0,
-            maxAge: 0.2,
-          });
-          break;
-        case 'shieldBlocked':
-          this.spawnRadialSparks(event.point, 0x67e8f9, 10, 210, 0.24);
-          this.spawnRadialSparks(event.point, 0xffffff, 5, 160, 0.18);
-          this.particles.push({
-            kind: 'ring',
-            x: event.point.x,
-            y: event.point.y,
-            startRadius: 3,
-            endRadius: 26,
-            color: 0x67e8f9,
-            age: 0,
-            maxAge: 0.2,
-          });
-          break;
-        case 'shieldBroken':
-          this.spawnRadialSparks(event.position, 0x22d3ee, 16, 250, 0.36);
-          this.spawnRadialSparks(event.position, 0xe0f2fe, 10, 190, 0.3);
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: SHIELD_RADIUS * 0.85,
-            endRadius: SHIELD_RADIUS + 30,
-            color: 0x38bdf8,
-            age: 0,
-            maxAge: 0.3,
-          });
-          break;
         case 'robotDamaged':
           this.spawnRadialSparks(event.point, COLOR_HAZARD, 12, 220, 0.3);
           this.particles.push({
@@ -691,31 +653,6 @@ export class WorldRenderer {
             maxAge: 0.55,
           });
           break;
-        case 'robotBraked': {
-          const speed = Math.hypot(event.previousVelocity.x, event.previousVelocity.y);
-          if (speed > 10) {
-            const dir: Vec2 = {
-              x: event.previousVelocity.x / speed,
-              y: event.previousVelocity.y / speed,
-            };
-            const opp: Vec2 = { x: -dir.x, y: -dir.y };
-            this.spawnSparks(event.position, dir, 0x67e8f9, 10, 220, 0.26);
-            this.spawnSparks(event.position, opp, COLOR_BRASS_BRIGHT, 6, 140, 0.22);
-          } else {
-            this.spawnRadialSparks(event.position, 0x67e8f9, 10, 150, 0.24);
-          }
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: 10,
-            endRadius: 42,
-            color: 0x67e8f9,
-            age: 0,
-            maxAge: 0.24,
-          });
-          break;
-        }
         case 'enemyDisabled': {
           if (event.resisted) {
             this.spawnRadialSparks(event.position, 0x94a3b8, 8, 160, 0.22);
@@ -2648,20 +2585,15 @@ export class WorldRenderer {
     const linkSpacing = 9.5;
     const steps = Math.max(2, Math.ceil(dist / linkSpacing));
     const straight = isTaut || isReeling;
+    const reelPulse = 0.72 + 0.18 * Math.sin(timeMs * 0.025);
 
-    if (isReeling) {
-      const reelPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.025);
-      g.lineStyle(12, 0x22d3ee, 0.22 * reelPulse);
+    if (isReeling || isTaut) {
+      g.lineStyle(7.5, COLOR_CHAIN_IRON, 0.94);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
-      g.lineStyle(5.5, accent, 0.44 * reelPulse);
-      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
-    } else if (isTaut) {
-      g.lineStyle(7.5, accent, 0.22);
-      g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
-      g.lineStyle(3.2, 0xe2e8f0, 0.28);
+      g.lineStyle(2.8, COLOR_CHAIN_IRON_MID, isReeling ? 0.8 * reelPulse : 0.62);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
     } else if (isRetracting) {
-      g.lineStyle(4.2, accent, 0.16);
+      g.lineStyle(4.2, COLOR_CHAIN_IRON, 0.62);
       g.lineBetween(shoulder.x, shoulder.y, tip.x, tip.y);
     }
 
@@ -2696,15 +2628,14 @@ export class WorldRenderer {
             const linkLen = Math.max(7.5, segLen * 1.24);
             const linkW = 5.0;
             const outerColor = nearCut
-              ? COLOR_HAZARD
+              ? COLOR_CHAIN_SCORCHED
               : scorched
-                ? 0xf59e0b
-                : 0x706a60;
-            const fillCol = nearCut ? 0x3a1816 : 0x24211d;
+                ? COLOR_BRASS_DARK
+                : COLOR_CHAIN_IRON_HIGHLIGHT;
 
-            g.fillStyle(fillCol, 0.94);
+            g.fillStyle(COLOR_CHAIN_IRON, 0.96);
             g.fillRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
-            g.fillStyle(COLOR_BG, 0.95);
+            g.fillStyle(COLOR_CHAIN_IRON_MID, 0.94);
             g.fillRoundedRect(
               -linkLen * 0.26,
               -linkW * 0.22,
@@ -2712,43 +2643,59 @@ export class WorldRenderer {
               linkW * 0.44,
               linkW * 0.22,
             );
-            g.lineStyle(1.3, outerColor, nearCut ? 0.92 : 0.78);
+            g.lineStyle(1.3, outerColor, nearCut ? 0.94 : 0.78);
             g.strokeRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
+            g.fillStyle(nearCut ? COLOR_CHAIN_SCORCHED : COLOR_BRASS_DARK, 0.92);
+            g.fillCircle(-linkLen * 0.28, 0, 1.25);
+            g.fillCircle(linkLen * 0.28, 0, 1.25);
           } else {
             const barLen = Math.max(6.2, segLen * 1.08);
             const barH = 2.4;
-            const barColor = nearCut ? 0xf59e0b : scorched ? 0x8f7244 : 0x595247;
+            const barColor = nearCut
+              ? COLOR_CHAIN_SCORCHED
+              : scorched
+                ? COLOR_BRASS_DARK
+                : COLOR_BRASS_MID;
 
-            g.fillStyle(0x11100e, 0.95);
+            g.fillStyle(COLOR_CHAIN_IRON, 0.96);
             g.fillRoundedRect(-barLen * 0.5, -barH * 0.5 - 0.5, barLen, barH + 1.0, 1.3);
             g.fillStyle(barColor, nearCut ? 0.94 : 0.8);
             g.fillRoundedRect(-barLen * 0.46, -barH * 0.44, barLen * 0.92, barH * 0.88, 1.0);
+            g.fillStyle(COLOR_CHAIN_SCORCHED, nearCut ? 0.88 : 0.58);
+            g.fillCircle(0, 0, 1.1);
           }
         } else if (i % 2 === 1) {
           const linkLen = Math.max(8, segLen * 1.3);
           const linkW = 5.4;
-          const outerColor = isReeling ? 0x67e8f9 : isTaut ? 0xe2e8f0 : accent;
-          const fillCol = isReeling ? 0x164e63 : 0x1e293b;
+          const linkAlpha = isRetracting ? 0.72 : 0.96;
 
-          g.fillStyle(fillCol, isRetracting ? 0.88 : 0.96);
+          g.fillStyle(COLOR_CHAIN_IRON, linkAlpha);
           g.fillRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
-          g.fillStyle(COLOR_BG, 0.95);
+          g.fillStyle(COLOR_CHAIN_IRON_MID, linkAlpha);
           g.fillRoundedRect(-linkLen * 0.26, -linkW * 0.22, linkLen * 0.52, linkW * 0.44, linkW * 0.22);
-          g.lineStyle(1.4, outerColor, straight ? 0.98 : isRetracting ? 0.76 : 0.88);
+          g.lineStyle(1.2, COLOR_CHAIN_IRON_HIGHLIGHT, straight ? 0.84 : isRetracting ? 0.48 : 0.68);
           g.strokeRoundedRect(-linkLen * 0.5, -linkW * 0.5, linkLen, linkW, linkW * 0.5);
-          g.lineStyle(0.9, 0xf8fafc, straight ? 0.85 : isRetracting ? 0.36 : 0.52);
-          g.lineBetween(-linkLen * 0.22, -linkW * 0.42, linkLen * 0.22, -linkW * 0.42);
+          g.fillStyle(COLOR_BRASS_DARK, isRetracting ? 0.68 : 0.92);
+          g.fillCircle(-linkLen * 0.3, 0, 1.35);
+          g.fillCircle(linkLen * 0.3, 0, 1.35);
+          g.fillStyle(COLOR_BRASS_MID, isRetracting ? 0.54 : 0.78);
+          g.fillCircle(-linkLen * 0.3 - 0.35, -0.35, 0.62);
+          g.fillCircle(linkLen * 0.3 - 0.35, -0.35, 0.62);
+          if (i % 8 === 1) {
+            g.fillStyle(accent, isRetracting ? 0.42 : 0.72);
+            g.fillRoundedRect(-linkLen * 0.43, -0.8, linkLen * 0.16, 1.6, 0.6);
+          }
         } else {
           const barLen = Math.max(6.5, segLen * 1.12);
-          const barH = 2.6;
-          const barColor = isReeling ? 0xe0f2fe : isTaut ? accent : 0x94a3b8;
+          const barH = 3.0;
+          const pinAlpha = isReeling ? reelPulse : isRetracting ? 0.58 : 0.86;
 
-          g.fillStyle(0x0f172a, 0.98);
+          g.fillStyle(COLOR_CHAIN_IRON, 0.98);
           g.fillRoundedRect(-barLen * 0.5, -barH * 0.5 - 0.6, barLen, barH + 1.2, 1.5);
-          g.fillStyle(barColor, straight ? 0.98 : isRetracting ? 0.76 : 0.9);
+          g.fillStyle(COLOR_BRASS_DARK, pinAlpha);
           g.fillRoundedRect(-barLen * 0.46, -barH * 0.44, barLen * 0.92, barH * 0.88, 1.1);
-          g.lineStyle(0.85, 0xf8fafc, straight ? 0.88 : isRetracting ? 0.34 : 0.5);
-          g.lineBetween(-barLen * 0.28, -0.35, barLen * 0.28, -0.35);
+          g.fillStyle(COLOR_BRASS_BRIGHT, pinAlpha * 0.72);
+          g.fillCircle(0, 0, 1.1);
         }
 
         g.restore();
@@ -2763,7 +2710,7 @@ export class WorldRenderer {
     const headAngle = Math.atan2(tangentY, tangentX);
 
     if (isDamaged) {
-      this.drawSeveredChainTip(g, tip, headAngle, hand, timeMs);
+      this.drawSeveredChainTip(g, tip, headAngle, hand);
       return;
     }
 
@@ -2787,51 +2734,6 @@ export class WorldRenderer {
       timeMs,
     );
 
-    if (robot.shield.active && (hook.kind === 'anchored' || hook.kind === 'flying')) {
-      const timeStep = Math.floor(timeMs / 42);
-      const handSeed = hand === 'left' ? 1.3 : 4.7;
-      const boltSegments = Math.max(5, Math.min(22, Math.ceil(dist / 26)));
-
-      for (let bolt = 0; bolt < 2; bolt++) {
-        const points: Phaser.Math.Vector2[] = [];
-        const boltPhase = timeStep * (2.37 + bolt * 1.61) + handSeed + bolt * 3.1;
-        const amp = bolt === 0 ? 7.5 : 5.5;
-
-        for (let i = 0; i <= boltSegments; i++) {
-          const t = i / boltSegments;
-          const inv = 1 - t;
-          const bx = straight
-            ? shoulder.x + dx * t
-            : inv * inv * shoulder.x + 2 * inv * t * ctrlX + t * t * tip.x;
-          const by = straight
-            ? shoulder.y + dy * t
-            : inv * inv * shoulder.y + 2 * inv * t * ctrlY + t * t * tip.y;
-
-          if (i === 0 || i === boltSegments) {
-            points.push(new Phaser.Math.Vector2(bx, by));
-          } else {
-            const envelope = Math.sin(t * Math.PI);
-            const jitter =
-              Math.sin(i * 4.31 + boltPhase) * 0.65 +
-              Math.sin(i * 9.73 - boltPhase * 1.43) * 0.35;
-            const offset = jitter * amp * (0.45 + 0.55 * envelope);
-            points.push(new Phaser.Math.Vector2(bx + perpX * offset, by + perpY * offset));
-          }
-        }
-
-        g.lineStyle(2.2, 0x4cb8d8, 0.78);
-        g.strokePoints(points, false, false);
-        g.lineStyle(1.1, 0xe0f7fa, 0.95);
-        g.strokePoints(points, false, false);
-      }
-
-      // Pulsing cyan-white electric corona ring around the grapple tip/anchor
-      const coronaPulse = 0.65 + 0.35 * Math.sin(timeMs * 0.032 + handSeed);
-      g.lineStyle(2.6, 0x4cb8d8, 0.42 * coronaPulse);
-      g.strokeCircle(tip.x, tip.y, 12.5 + coronaPulse * 3.2);
-      g.lineStyle(1.3, 0xe0f7fa, 0.9 * coronaPulse);
-      g.strokeCircle(tip.x, tip.y, 8.8 + coronaPulse * 2);
-    }
   }
 
   private drawSeveredChainTip(
@@ -2839,45 +2741,30 @@ export class WorldRenderer {
     tip: Vec2,
     angle: number,
     hand: HookHand,
-    timeMs: number,
   ): void {
-    const seed = hand === 'left' ? 0.8 : 3.7;
-    const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.022 + seed);
+    const accent = hookAccentColor(hand);
 
     g.save();
     g.translateCanvas(tip.x, tip.y);
     g.rotateCanvas(angle);
 
-    // Smoldering hazard ember halo
-    g.fillStyle(COLOR_HAZARD, 0.24 + 0.2 * pulse);
-    g.fillCircle(0, 0, 7.2 + pulse * 2.2);
+    g.fillStyle(COLOR_CHAIN_SCORCHED, 0.3);
+    g.fillCircle(0, 0, 7.2);
 
-    // Jagged torn iron shackle halves
-    g.lineStyle(1.9, 0x3e3a34, 0.96);
+    g.lineStyle(2, COLOR_CHAIN_IRON, 0.98);
     g.lineBetween(-4.2, -2.6, 2.8, -4.4);
     g.lineBetween(-4.2, 2.6, 3.2, 4.0);
-    g.lineStyle(1.3, 0xf59e0b, 0.92);
+    g.lineStyle(1.35, COLOR_CHAIN_SCORCHED, 0.94);
     g.lineBetween(-1.5, -2.2, 3.6, -4.1);
     g.lineBetween(-1.5, 2.2, 3.8, 3.6);
     g.lineBetween(0.2, 0, 4.6, -1.2);
 
-    // Glowing cut-metal core
-    g.fillStyle(0xf59e0b, 0.88);
+    g.fillStyle(COLOR_CHAIN_SCORCHED, 0.92);
     g.fillCircle(0.8, 0, 2.5);
-    g.fillStyle(0xfef08a, 0.95 * pulse);
-    g.fillCircle(1.0, 0, 1.3);
-
-    // Flickering frayed sparks along the cut end
-    for (let s = 0; s < 3; s++) {
-      const sparkPhase = ((timeMs * 0.0045 + seed + s * 0.37) % 1);
-      const spreadAngle = (s - 1) * 0.65 + Math.sin(timeMs * 0.015 + s * 2.1) * 0.25;
-      const dist = 3.5 + sparkPhase * 9.5;
-      const sx = Math.cos(spreadAngle) * dist;
-      const sy = Math.sin(spreadAngle) * dist;
-      const alpha = (1 - sparkPhase) * 0.92;
-      g.fillStyle(s === 1 ? 0xf59e0b : COLOR_HAZARD, alpha);
-      g.fillCircle(sx, sy, 1.6 * (1 - sparkPhase * 0.45));
-    }
+    g.fillStyle(COLOR_BRASS_DARK, 0.92);
+    g.fillCircle(-3, -2.4, 1.1);
+    g.fillStyle(accent, 0.62);
+    g.fillCircle(3.8, -3.2, 1);
 
     g.restore();
   }
@@ -3682,9 +3569,6 @@ export class WorldRenderer {
       }
     }
 
-    if (!isPropelling) {
-      this.drawRobotShield(g, robot, timeMs);
-    }
   }
 
   private getActiveCannonMorphPose(
@@ -3801,73 +3685,6 @@ export class WorldRenderer {
     }
 
     g.restore();
-  }
-
-  private drawRobotShield(
-    g: Phaser.GameObjects.Graphics,
-    robot: RobotSnapshot,
-    timeMs: number,
-  ): void {
-    const { x, y } = robot.position;
-    const shield = robot.shield;
-    const ratio = Phaser.Math.Clamp(shield.ratio, 0, 1);
-
-    if (shield.active) {
-      const pulse = 0.78 + 0.22 * Math.sin(timeMs * 0.022);
-      const domeR = SHIELD_RADIUS;
-
-      g.fillStyle(0x22d3ee, 0.14 * pulse);
-      g.fillCircle(x, y, domeR);
-      g.fillStyle(0x67e8f9, 0.08 * pulse);
-      g.fillCircle(x, y, domeR * 0.82);
-
-      g.lineStyle(3.2, 0x22d3ee, 0.28 * pulse);
-      g.strokeCircle(x, y, domeR + 1.5);
-      g.lineStyle(1.8, 0x67e8f9, 0.75 * pulse);
-      g.strokeCircle(x, y, domeR);
-
-      const spin = timeMs * 0.0018;
-      const segCount = 6;
-      const hexPts: Phaser.Math.Vector2[] = [];
-      for (let i = 0; i < segCount; i++) {
-        const a = spin + (i / segCount) * Phaser.Math.TAU;
-        hexPts.push(
-          new Phaser.Math.Vector2(x + Math.cos(a) * (domeR - 2.5), y + Math.sin(a) * (domeR - 2.5)),
-        );
-      }
-      g.lineStyle(1.1, 0xbae6fd, 0.34 * pulse);
-      g.strokePoints(hexPts, true, true);
-
-      if (ratio > 0.01) {
-        g.lineStyle(2.6, 0xe0f2fe, 0.92);
-        g.beginPath();
-        g.arc(
-          x,
-          y,
-          domeR + 2.5,
-          -Math.PI / 2,
-          -Math.PI / 2 + ratio * Phaser.Math.TAU,
-          false,
-        );
-        g.strokePath();
-      }
-      return;
-    }
-
-    if (shield.status === 'depleted' && ratio > 0.01) {
-      const rechargeR = robot.radius + 8;
-      g.lineStyle(1.4, 0x38bdf8, 0.28);
-      g.beginPath();
-      g.arc(
-        x,
-        y,
-        rechargeR,
-        -Math.PI / 2,
-        -Math.PI / 2 + ratio * Phaser.Math.TAU,
-        false,
-      );
-      g.strokePath();
-    }
   }
 
   private drawShoulderPod(

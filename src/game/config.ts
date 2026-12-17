@@ -17,7 +17,6 @@ export const ROBOT_RESTITUTION = 0.45;
 export const ROBOT_DENSITY = 0.002;
 export const MAX_ROBOT_SPEED = 620;
 export const SHOULDER_OFFSET = 14;
-export const BRAKE_COOLDOWN_MS = 2200;
 export const WALK_DETACH_IMPULSE = 220;
 export const ROBOT_WALK_LINEAR_SPEED = 145;
 export const WALK_ENGAGE_DISTANCE_EPS = 12;
@@ -78,14 +77,6 @@ export const ENEMY_TIER_SPECS: Record<EnemyTier, EnemyTierSpec> = {
     overloadOnly: true,
   },
 };
-
-export const SHIELD_MAX_ENERGY = 100;
-export const SHIELD_DRAIN_PER_SEC = 45;
-export const SHIELD_RECHARGE_PER_SEC = 28;
-export const SHIELD_RECHARGE_DELAY_MS = 650;
-export const SHIELD_MIN_ACTIVATE_ENERGY = 20;
-export const SHIELD_BLOCK_ENERGY_COST = 28;
-export const SHIELD_RADIUS = ROBOT_RADIUS + 14;
 
 export const HEAL_BREAKABLE = 12;
 export const HEAL_HEAVY_BREAKABLE = 25;

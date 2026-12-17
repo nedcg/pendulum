@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOSS_DEATH_EXPLOSION_MS,
-  BRAKE_COOLDOWN_MS,
   CAMERA_FOLLOW_LEAD_RATIO,
   CANNON_COOLDOWN_MS,
   CANNON_FULL_CHARGE_MS,
@@ -46,10 +45,6 @@ import {
   SCORE_ENEMY,
   SCORE_HEAVY_BREAKABLE,
   SCORE_OVERLOAD_KILL_BONUS_RATIO,
-  SHIELD_BLOCK_ENERGY_COST,
-  SHIELD_MAX_ENERGY,
-  SHIELD_MIN_ACTIVATE_ENERGY,
-  SHIELD_RECHARGE_DELAY_MS,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../src/game/config';
@@ -2219,118 +2214,11 @@ describe('GameWorld', () => {
     expect(clampWorld.getSnapshot().cameraX).toBeCloseTo(maxCameraX, 1);
   });
 
-  it('activates W shield, blocks enemy projectiles without hull damage, drains/depletes energy, and recharges past threshold', () => {
-    const stage = makeSandboxStage({
-      scrollSpeed: 1,
-      robotSpawn: { x: 300, y: 360 },
-      enemies: [
-        {
-          id: createEnemyId('shield-shooter'),
-          x: 560,
-          y: 360,
-          radius: 18,
-          hp: 2,
-          fireIntervalMs: 120,
-          tier: 'small',
-          archetype: 'spaceship',
-        },
-      ],
-    });
-    const world = new GameWorld([stage]);
+  it('omits removed mechanics from robot snapshots', () => {
+    const snapshot = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]).getSnapshot();
 
-    const activateEvents = world.step({
-      aimWorld: { x: 560, y: 360 },
-      toggleLeftHook: false,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdShield: true,
-    });
-    expect(world.getSnapshot().phase).toEqual({ kind: 'playing' });
-    expect(activateEvents.some((e) => e.kind === 'shieldActivated')).toBe(true);
-    expect(world.getSnapshot().robot.shield.active).toBe(true);
-    expect(world.getSnapshot().robot.shield.status).toBe('active');
-    expect(world.getSnapshot().robot.shield.energy).toBeLessThan(SHIELD_MAX_ENERGY);
-
-    let blockedEvent: Extract<WorldEvent, { kind: 'shieldBlocked' }> | undefined;
-    let damagedCount = 0;
-    for (let i = 0; i < 60; i++) {
-      const evs = world.step({
-        aimWorld: { x: 560, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdShield: true,
-      });
-      for (const e of evs) {
-        if (e.kind === 'shieldBlocked' && !blockedEvent) {
-          blockedEvent = e;
-        }
-        if (e.kind === 'robotDamaged') {
-          damagedCount++;
-        }
-      }
-      if (blockedEvent) break;
-    }
-
-    expect(blockedEvent).toBeDefined();
-    expect(damagedCount).toBe(0);
-    expect(world.getSnapshot().robot.hp).toBe(ROBOT_MAX_HP);
-    expect(blockedEvent!.remainingEnergy).toBeLessThan(
-      SHIELD_MAX_ENERGY - SHIELD_BLOCK_ENERGY_COST + 1,
-    );
-
-    let brokenEvent: WorldEvent | undefined;
-    for (let i = 0; i < 180; i++) {
-      const evs = world.step({
-        aimWorld: { x: 560, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdShield: true,
-      });
-      brokenEvent = evs.find((e) => e.kind === 'shieldBroken');
-      if (brokenEvent) break;
-    }
-
-    expect(brokenEvent).toBeDefined();
-    expect(world.getSnapshot().robot.shield.status).toBe('depleted');
-    expect(world.getSnapshot().robot.shield.active).toBe(false);
-    expect(world.getSnapshot().robot.shield.energy).toBe(0);
-
-    // Holding shield while depleted does not reactivate until recharged past threshold
-    const delaySteps = Math.ceil(SHIELD_RECHARGE_DELAY_MS / FIXED_DT_MS);
-    for (let i = 0; i < delaySteps + 5; i++) {
-      const evs = world.step({
-        aimWorld: { x: 560, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdShield: true,
-      });
-      expect(evs.some((e) => e.kind === 'shieldActivated')).toBe(false);
-    }
-
-    // Release and allow recharge past SHIELD_MIN_ACTIVATE_ENERGY
-    const rechargeWorld = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
-    for (let i = 0; i < 200; i++) {
-      rechargeWorld.step({
-        aimWorld: { x: 500, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdShield: true,
-      });
-      if (rechargeWorld.getSnapshot().robot.shield.status === 'depleted') break;
-    }
-    expect(rechargeWorld.getSnapshot().robot.shield.status).toBe('depleted');
-
-    for (let i = 0; i < 120; i++) {
-      rechargeWorld.step(idleInput());
-      if (rechargeWorld.getSnapshot().robot.shield.status === 'ready') break;
-    }
-    const rechargedSnap = rechargeWorld.getSnapshot().robot.shield;
-    expect(rechargedSnap.status).toBe('ready');
-    expect(rechargedSnap.energy).toBeGreaterThanOrEqual(SHIELD_MIN_ACTIVATE_ENERGY);
+    expect('shield' in snapshot.robot).toBe(false);
+    expect('brake' in snapshot.robot).toBe(false);
   });
 
   it('enforces enemy tiers and archetypes: big enemies deflect non-overload shots and die to overload, while habited defenders spawn as crawlers', () => {
@@ -2720,7 +2608,6 @@ describe('GameWorld', () => {
         toggleRightHook: false,
         fireCannon: false,
         holdCannon: true,
-        holdShield: true,
       });
     }
     // Ensure at least one enemy projectile is in flight directly between robot and enemy
@@ -2736,7 +2623,6 @@ describe('GameWorld', () => {
         toggleRightHook: false,
         fireCannon: false,
         holdCannon: true,
-        holdShield: true,
       });
     }
     const targetPos = overloadWorld.getSnapshot().enemies[0]!.position;
@@ -3018,12 +2904,12 @@ describe('GameWorld', () => {
     expect(shortWorld.getDevParams().hookMaxChainLength).toBe(MAX_HOOK_MAX_CHAIN_LENGTH);
   });
 
-  it('protects anchored hook chains from enemy projectiles while shield is active', () => {
+  it('severs an anchored hook chain when an enemy projectile crosses it', () => {
     const stage = makeSandboxStage({
       scrollSpeed: 1,
       robotSpawn: { x: 360, y: 360 },
-      asteroids: [{ id: createAsteroidId('shield-chain-anchor'), kind: 'anchor', x: 520, y: 200, radius: 36 }],
-      enemies: [{ id: createEnemyId('shield-chain-cutter'), x: 360, y: 150, radius: 18, hp: 2, fireIntervalMs: 500 }],
+      asteroids: [{ id: createAsteroidId('chain-anchor'), kind: 'anchor', x: 520, y: 200, radius: 36 }],
+      enemies: [{ id: createEnemyId('chain-cutter'), x: 360, y: 150, radius: 18, hp: 2, fireIntervalMs: 500 }],
     });
     const world = new GameWorld([stage]);
 
@@ -3049,13 +2935,12 @@ describe('GameWorld', () => {
     }
     expect(enemyFired).toBe(true);
 
-    // Recoil robot left-down so the enemy shot crosses the anchored chain while holding shield
+    // Recoil the robot so the enemy shot crosses the anchored chain.
     world.step({
       aimWorld: { x: 560, y: 360 },
       toggleLeftHook: false,
       toggleRightHook: false,
       fireCannon: true,
-      holdShield: true,
     });
 
     const collectedEvents: WorldEvent[] = [];
@@ -3065,15 +2950,13 @@ describe('GameWorld', () => {
         toggleLeftHook: false,
         toggleRightHook: false,
         fireCannon: false,
-        holdShield: true,
       });
       collectedEvents.push(...evs);
-      if (evs.some((e) => e.kind === 'shieldBlocked')) break;
+      if (evs.some((e) => e.kind === 'hookSevered')) break;
     }
 
-    expect(collectedEvents.some((e) => e.kind === 'shieldBlocked')).toBe(true);
-    expect(collectedEvents.some((e) => e.kind === 'hookSevered')).toBe(false);
-    expect(world.getSnapshot().robot.hooks.left.kind).toBe('anchored');
+    expect(collectedEvents.some((e) => e.kind === 'hookSevered')).toBe(true);
+    expect(world.getSnapshot().robot.hooks.left.kind).toBe('damaged');
     expect(world.getSnapshot().robot.hp).toBe(ROBOT_MAX_HP);
   });
 
@@ -3135,65 +3018,6 @@ describe('GameWorld', () => {
     expect(MAX_HOOK_MAX_CHAIN_LENGTH).toBe(900);
     const world = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
     expect(world.getDevParams().hookMaxChainLength).toBe(560);
-  });
-
-  it('brakes robot velocity to zero on space brake input and enforces cooldown', () => {
-    const world = new GameWorld([makeSandboxStage({ scrollSpeed: 1 })]);
-    world.step({
-      aimWorld: { x: 100, y: 360 },
-      toggleLeftHook: false,
-      toggleRightHook: false,
-      fireCannon: true,
-    });
-
-    const movingVel = world.getSnapshot().robot.velocity;
-    expect(movingVel.x).toBeGreaterThan(200);
-    expect(world.getSnapshot().robot.brake.ready).toBe(true);
-
-    const brakeEvents = world.step({
-      ...idleInput({ x: 100, y: 360 }),
-      brake: true,
-    });
-    const brakedEvent = brakeEvents.find((e) => e.kind === 'robotBraked');
-    expect(brakedEvent).toBeDefined();
-    if (brakedEvent && brakedEvent.kind === 'robotBraked') {
-      expect(brakedEvent.previousVelocity.x).toBeGreaterThan(200);
-    }
-
-    const stoppedSnap = world.getSnapshot();
-    expect(Math.hypot(stoppedSnap.robot.velocity.x, stoppedSnap.robot.velocity.y)).toBeLessThan(1e-3);
-    expect(stoppedSnap.robot.brake.ready).toBe(false);
-    expect(stoppedSnap.robot.brake.cooldownMs).toBe(BRAKE_COOLDOWN_MS);
-
-    // Firing again then braking during cooldown should NOT brake
-    const cdSteps = Math.ceil(CANNON_COOLDOWN_MS / FIXED_DT_MS) + 2;
-    for (let i = 0; i < cdSteps; i++) {
-      world.step(idleInput({ x: 100, y: 360 }));
-    }
-    world.step({
-      aimWorld: { x: 100, y: 360 },
-      toggleLeftHook: false,
-      toggleRightHook: false,
-      fireCannon: true,
-    });
-    const blockedBrakeEvents = world.step({
-      ...idleInput({ x: 100, y: 360 }),
-      brake: true,
-    });
-    expect(blockedBrakeEvents.some((e) => e.kind === 'robotBraked')).toBe(false);
-    expect(world.getSnapshot().robot.velocity.x).toBeGreaterThan(150);
-
-    // Wait out remaining brake cooldown and verify brake works again
-    const remainingSteps = Math.ceil(BRAKE_COOLDOWN_MS / FIXED_DT_MS) + 2;
-    for (let i = 0; i < remainingSteps; i++) {
-      world.step(idleInput({ x: 100, y: 360 }));
-    }
-    expect(world.getSnapshot().robot.brake.ready).toBe(true);
-    const secondBrakeEvents = world.step({
-      ...idleInput({ x: 100, y: 360 }),
-      brake: true,
-    });
-    expect(secondBrakeEvents.some((e) => e.kind === 'robotBraked')).toBe(true);
   });
 
   it('disables small and medium enemies on chain-shot for chainDisableMs and resists on big enemies', () => {
@@ -3359,17 +3183,7 @@ describe('GameWorld', () => {
       expect(distFromCenter).toBeCloseTo(44 + ROBOT_RADIUS, 1);
     }
 
-    // Brake detaches radially outward and emits walkModeExited
-    const detachEvents = holdWorld.step({ ...idleInput({ x: 460, y: 360 }), brake: true });
-    expect(detachEvents.some((e) => e.kind === 'walkModeExited')).toBe(true);
-    expect(holdWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
-    const detachSpeed = Math.hypot(
-      holdWorld.getSnapshot().robot.velocity.x,
-      holdWorld.getSnapshot().robot.velocity.y,
-    );
-    expect(detachSpeed).toBeGreaterThan(180);
-
-    // 3. Launching a hook while walking exits walking mode and launches the hook
+    // 3. Toggling a hook while walking exits walking mode and launches the hook
     const hookExitWorld = new GameWorld([makeWalkStage()]);
     hookExitWorld.step({
       aimWorld: { x: 460, y: 360 },
@@ -3669,10 +3483,10 @@ describe('GameWorld', () => {
     expect(world.getSnapshot().asteroids.some((a) => a.id === splashBreakId)).toBe(false);
     expect(world.getSnapshot().robot.walking.kind).toBe('walking');
 
-    const brakeClampWorld = new GameWorld([makeStage()]);
-    enterWalkingMode(brakeClampWorld);
+    const hookToggleClampWorld = new GameWorld([makeStage()]);
+    enterWalkingMode(hookToggleClampWorld);
     for (let i = 0; i < overloadSteps; i++) {
-      brakeClampWorld.step({
+      hookToggleClampWorld.step({
         aimWorld: { x: 120, y: 360 },
         toggleLeftHook: false,
         toggleRightHook: false,
@@ -3680,25 +3494,25 @@ describe('GameWorld', () => {
         holdCannon: true,
       });
     }
-    expect(brakeClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
+    expect(hookToggleClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
 
-    brakeClampWorld.step({
+    const walkExitEvents = hookToggleClampWorld.step({
       aimWorld: { x: 120, y: 360 },
-      toggleLeftHook: false,
+      toggleLeftHook: true,
       toggleRightHook: false,
       fireCannon: false,
       holdCannon: true,
-      brake: true,
     });
 
-    const clampedAfterBrake = brakeClampWorld.getSnapshot();
-    expect(clampedAfterBrake.robot.walking).toEqual({ kind: 'none' });
-    expect(clampedAfterBrake.robot.cannonCharge.canOverload).toBe(false);
-    expect(clampedAfterBrake.robot.cannonCharge.tier).toBe('charged');
-    expect(clampedAfterBrake.robot.cannonCharge.overloadRatio).toBe(0);
+    const clampedAfterHookToggle = hookToggleClampWorld.getSnapshot();
+    expect(walkExitEvents.some((event) => event.kind === 'walkModeExited')).toBe(true);
+    expect(clampedAfterHookToggle.robot.walking).toEqual({ kind: 'none' });
+    expect(clampedAfterHookToggle.robot.cannonCharge.canOverload).toBe(false);
+    expect(clampedAfterHookToggle.robot.cannonCharge.tier).toBe('charged');
+    expect(clampedAfterHookToggle.robot.cannonCharge.overloadRatio).toBe(0);
 
-    const releasedAfterBrake = brakeClampWorld.step(idleInput({ x: 120, y: 360 }));
-    const clampedShot = releasedAfterBrake.find(
+    const releasedAfterHookToggle = hookToggleClampWorld.step(idleInput({ x: 120, y: 360 }));
+    const clampedShot = releasedAfterHookToggle.find(
       (e): e is Extract<WorldEvent, { kind: 'cannonFired' }> => e.kind === 'cannonFired',
     );
     expect(clampedShot?.chargeTier).toBe('charged');

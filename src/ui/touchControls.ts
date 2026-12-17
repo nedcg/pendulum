@@ -39,10 +39,8 @@ export interface TouchControlsOptions {
   readonly onLeftHookUp: () => void;
   readonly onRightHookDown: () => void;
   readonly onRightHookUp: () => void;
-  readonly onShieldChange: (held: boolean) => void;
   readonly onCannonDown: () => void;
   readonly onCannonUp: () => void;
-  readonly onBrake: () => void;
   readonly onWalkLeftChange: (held: boolean) => void;
   readonly onWalkRightChange: (held: boolean) => void;
   readonly onPauseToggle: () => void;
@@ -171,11 +169,9 @@ export class TouchControls {
   private readonly muteButton: HTMLButtonElement | null;
   private readonly leftHookButton: HTMLButtonElement | null;
   private readonly rightHookButton: HTMLButtonElement | null;
-  private readonly shieldButton: HTMLButtonElement | null;
   private readonly walkRow: HTMLDivElement | null;
   private readonly walkLeftButton: HTMLButtonElement | null;
   private readonly walkRightButton: HTMLButtonElement | null;
-  private readonly brakeButton: HTMLButtonElement | null;
   private readonly cannonButton: HTMLButtonElement | null;
   private readonly phaseActionButton: HTMLButtonElement | null;
   private readonly holdBindings: readonly HoldButtonBinding[];
@@ -189,8 +185,6 @@ export class TouchControls {
   private lastMuted = false;
   private lastPhaseKind: WorldSnapshot['phase']['kind'] = 'ready';
   private lastIsFinalCleared = false;
-  private lastIsWalking = false;
-  private lastBrakeCooldownSeconds: string | null = null;
 
   private readonly handleViewportChange = (): void => {
     this.updateVisibility();
@@ -212,11 +206,9 @@ export class TouchControls {
       this.muteButton = null;
       this.leftHookButton = null;
       this.rightHookButton = null;
-      this.shieldButton = null;
       this.walkRow = null;
       this.walkLeftButton = null;
       this.walkRightButton = null;
-      this.brakeButton = null;
       this.cannonButton = null;
       this.phaseActionButton = null;
       this.holdBindings = [];
@@ -297,24 +289,12 @@ export class TouchControls {
       onDown: options.onRightHookDown,
       onUp: options.onRightHookUp,
     });
-    const shield = createHoldButton({
-      id: 'touch-btn-shield',
-      className: 'touch-btn touch-btn-shield',
-      onDown: () => options.onShieldChange(true),
-      onUp: () => options.onShieldChange(false),
-    });
-
-    clusterLeft.append(walkRow, leftHook.button, rightHook.button, shield.button);
+    clusterLeft.append(walkRow, leftHook.button, rightHook.button);
 
     const clusterRight = document.createElement('div');
     clusterRight.className = 'touch-cluster-right';
     stopCanvasPropagation(clusterRight);
 
-    const brakeButton = createTapButton({
-      id: 'touch-btn-brake',
-      className: 'touch-btn touch-btn-brake',
-      onClick: options.onBrake,
-    });
     const cannon = createHoldButton({
       id: 'touch-btn-cannon',
       className: 'touch-btn touch-btn-cannon',
@@ -322,7 +302,7 @@ export class TouchControls {
       onUp: options.onCannonUp,
     });
 
-    clusterRight.append(brakeButton, cannon.button);
+    clusterRight.append(cannon.button);
 
     const phaseActionButton = createTapButton({
       id: 'touch-btn-phase-action',
@@ -342,15 +322,13 @@ export class TouchControls {
     this.muteButton = muteButton;
     this.leftHookButton = leftHook.button;
     this.rightHookButton = rightHook.button;
-    this.shieldButton = shield.button;
     this.walkRow = walkRow;
     this.walkLeftButton = walkLeft.button;
     this.walkRightButton = walkRight.button;
-    this.brakeButton = brakeButton;
     this.cannonButton = cannon.button;
     this.phaseActionButton = phaseActionButton;
     this.walkHoldBindings = [walkLeft, walkRight];
-    this.holdBindings = [walkLeft, walkRight, leftHook, rightHook, shield, cannon];
+    this.holdBindings = [walkLeft, walkRight, leftHook, rightHook, cannon];
 
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.handleViewportChange);
@@ -380,23 +358,15 @@ export class TouchControls {
     const isFinalCleared =
       phaseKind === 'cleared' && snapshot.stageIndex + 1 >= snapshot.stageCount;
     const isWalking = snapshot.robot.walking.kind === 'walking';
-    const brake = snapshot.robot.brake;
-    const brakeCooldownSeconds = brake.ready
-      ? null
-      : (Math.max(0, brake.cooldownMs) / 1000).toFixed(1);
 
     const needsLabelRefresh =
       muted !== this.lastMuted ||
       phaseKind !== this.lastPhaseKind ||
-      isFinalCleared !== this.lastIsFinalCleared ||
-      isWalking !== this.lastIsWalking ||
-      brakeCooldownSeconds !== this.lastBrakeCooldownSeconds;
+      isFinalCleared !== this.lastIsFinalCleared;
 
     this.lastMuted = muted;
     this.lastPhaseKind = phaseKind;
     this.lastIsFinalCleared = isFinalCleared;
-    this.lastIsWalking = isWalking;
-    this.lastBrakeCooldownSeconds = brakeCooldownSeconds;
 
     if (needsLabelRefresh) {
       this.refreshLabels();
@@ -420,12 +390,6 @@ export class TouchControls {
       this.rightHookButton.classList.toggle('is-damaged', kind === 'damaged');
     }
 
-    if (this.shieldButton) {
-      const shield = snapshot.robot.shield;
-      this.shieldButton.classList.toggle('is-engaged', shield.active);
-      this.shieldButton.classList.toggle('is-depleted', shield.status === 'depleted');
-    }
-
     if (this.cannonButton) {
       const charge = snapshot.robot.cannonCharge;
       const isOverload =
@@ -435,11 +399,6 @@ export class TouchControls {
       this.cannonButton.classList.toggle('is-overload', isOverload);
       this.cannonButton.classList.toggle('is-charged', isCharged);
       this.cannonButton.classList.toggle('is-charging', isCharging);
-    }
-
-    if (this.brakeButton) {
-      this.brakeButton.classList.toggle('is-cooldown', !isWalking && !brake.ready);
-      this.brakeButton.classList.toggle('is-detach', isWalking);
     }
 
     if (this.walkRow) {
@@ -483,17 +442,11 @@ export class TouchControls {
     if (this.rightHookButton) {
       this.rightHookButton.textContent = i18n.t('touch.rightHook');
     }
-    if (this.shieldButton) {
-      this.shieldButton.textContent = i18n.t('touch.shield');
-    }
     if (this.walkLeftButton) {
       this.walkLeftButton.textContent = i18n.t('touch.walkLeft');
     }
     if (this.walkRightButton) {
       this.walkRightButton.textContent = i18n.t('touch.walkRight');
-    }
-    if (this.brakeButton) {
-      this.brakeButton.textContent = this.getBrakeLabel();
     }
     if (this.cannonButton) {
       this.cannonButton.textContent = i18n.t('touch.cannon');
@@ -519,16 +472,6 @@ export class TouchControls {
     for (const binding of this.holdBindings) {
       binding.release();
     }
-  }
-
-  private getBrakeLabel(): string {
-    if (this.lastIsWalking) {
-      return i18n.t('touch.detach');
-    }
-    if (this.lastBrakeCooldownSeconds !== null) {
-      return `${i18n.t('touch.brake')} ${this.lastBrakeCooldownSeconds}s`;
-    }
-    return i18n.t('touch.brake');
   }
 
   private getPhaseActionLabel(): string {

@@ -108,7 +108,6 @@ export type DeathReason =
 export type EnemyArchetype = 'spaceship' | 'crawler';
 export type EnemyTier = 'small' | 'medium' | 'big';
 export type PropulsionStage = 'converting' | 'igniting' | 'cruising';
-export type ShieldStatus = 'ready' | 'active' | 'depleted';
 
 export interface ArenaBounds {
   readonly minX: number;
@@ -145,20 +144,6 @@ export interface BossSnapshot {
   readonly fireChargeRatio: number;
   readonly attackPattern: BossAttackPattern;
   readonly phaseNumber: 1 | 2;
-}
-
-export interface ShieldSnapshot {
-  readonly status: ShieldStatus;
-  readonly active: boolean;
-  readonly energy: number;
-  readonly maxEnergy: number;
-  readonly ratio: number;
-}
-
-export interface BrakeSnapshot {
-  readonly cooldownMs: number;
-  readonly cooldownMaxMs: number;
-  readonly ready: boolean;
 }
 
 export type RobotWalkingSnapshot =
@@ -239,8 +224,6 @@ export interface InputFrame {
   readonly holdLeftHook?: boolean;
   readonly holdRightHook?: boolean;
   readonly holdCannon?: boolean;
-  readonly holdShield?: boolean;
-  readonly brake?: boolean;
   readonly walkAxis?: -1 | 0 | 1;
 }
 
@@ -349,8 +332,6 @@ export interface RobotSnapshot {
   readonly cannonCooldownMs: number;
   readonly cannonCooldownMaxMs: number;
   readonly cannonCharge: CannonChargeSnapshot;
-  readonly shield: ShieldSnapshot;
-  readonly brake: BrakeSnapshot;
   readonly walking: RobotWalkingSnapshot;
   readonly hooks: {
     readonly left: HookState;
@@ -444,19 +425,6 @@ export type WorldEvent =
       readonly overloadBonusAwarded: number;
     }
   | {
-      readonly kind: 'shieldActivated';
-      readonly position: Vec2;
-    }
-  | {
-      readonly kind: 'shieldBlocked';
-      readonly point: Vec2;
-      readonly remainingEnergy: number;
-    }
-  | {
-      readonly kind: 'shieldBroken';
-      readonly position: Vec2;
-    }
-  | {
       readonly kind: 'robotDamaged';
       readonly amount: number;
       readonly remainingHp: number;
@@ -513,11 +481,6 @@ export type WorldEvent =
       readonly kind: 'stageCleared';
       readonly stageIndex: number;
       readonly position: Vec2;
-    }
-  | {
-      readonly kind: 'robotBraked';
-      readonly position: Vec2;
-      readonly previousVelocity: Vec2;
     }
   | {
       readonly kind: 'enemyDisabled';

@@ -12,7 +12,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Driving conventions
 
-- A fresh launch lands on `TitleScene` (`IRON HULL`). Press `Enter` (or click `NEW GAME`) to enter Stage 1 `ready`, and press `1` to return to Stage 1 `ready` between in-game recipes unless a recipe's preconditions say otherwise.
+- A fresh launch lands on `TitleScene` (`IRON HULL`). Press `Enter` (or click `NEW GAME`). On a fresh profile, choose `RUN TUTORIAL` or `SKIP TO SECTOR 01` from the first-launch prompt. Press `1` to return to Stage 1 `ready` between in-game recipes unless a recipe's preconditions say otherwise.
 - Keep the viewport at `1280x720` so `mouse move <x> <y>` coordinates match the Phaser `1280x720` stage coordinates 1:1.
 - Prefer keyboard shortcuts (`q`, `e`, `w`, `Space`, `Enter`, `p`, `Escape`, `t`, `r`, `m`, `1`, `2`, `3`) when testing keyboard entry points, and `mouse move` + `mouse down`/`up` when testing pointer entry points.
 - Run cleanup with `.agents/skills/verify/scripts/pendulum-verify.sh cleanup --run-id <run-id>` after every run (even failed runs). Cleanup preserves `/tmp/pendulum-verify-evidence/<run-id>/`.
@@ -39,10 +39,10 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Title menu and persistence](./title-menu-and-persistence.md) covers `TitleScene` (`NEW GAME`, `CONTINUE GAME`, `OPTIONS`, `HISTORY`), keyboard and pointer navigation, `localStorage` persistence, and returning to the title screen via `T`.
-- [Boot and ready overlay](./boot-and-ready-overlay.md) covers initial load onto `TitleScene`, entering Stage 1 `ready` (`RIG-09 "PENDULUM"`), the analog HUD gauges (`SECT`, `HULL`, `SHLD`), `#dev-panel-toggle` mounting, and dismissing the ready card.
-- [Harpoons and swinging](./harpoons-and-swinging.md) covers aiming, launching, anchoring, reeling, and retracting left/right harpoon hooks across all four asteroid kinds, chain damage (`REPAIR X.Xs`), and shield-electrified chain protection.
+- [Boot and ready overlay](./boot-and-ready-overlay.md) covers initial load onto `TitleScene`, entering Stage 1 `ready` (`RIG-09 "PENDULUM"`), the analog HUD gauges (`SECT`, `HULL`, `L-HOOK`, `R-HOOK`, `CANNON`), `#dev-panel-toggle` mounting, and dismissing the ready card.
+- [Harpoons and swinging](./harpoons-and-swinging.md) covers aiming, launching, anchoring, reeling, and retracting left/right harpoon hooks across all four asteroid kinds, plus chain damage (`REPAIR X.Xs`).
 - [Cannon recoil and breakables](./cannon-recoil-and-breakables.md) covers base, charged, and dual-hook overload shots, piercing, enemy-shot cancellation, `heavyBreakable` deflection, breakable score/heal rewards, and `habited` asteroid disturbance.
-- [Shield, enemies, and boss](./shield-enemies-and-boss.md) covers the `W` active shield dome and `SHLD` gauge, retro enemy tiers and crawler defenders, and the Stage 3 `RIG-04 "BALLAST"` boss encounter and epilogue.
+- [Enemies and boss](./enemies-and-boss.md) covers retro enemy tiers and crawler defenders, plus the Stage 3 `RIG-04 "BALLAST"` boss encounter and epilogue.
 - [Stage navigation and controls](./stage-navigation-and-controls.md) covers switching stages `1`-`3`, pausing with `P`/`Escape`, returning to title with `T`, restarting with `R` (including Stage 3 boss checkpoint), toggling SFX mute with `M`, and persistence boundaries.
 - [Hazards and retry](./hazards-and-retry.md) covers viewport-edge signal drain (`SIGNAL LOST`), hull destruction (`HULL DESTROYED`), and retrying via `R`, `Space`, or `Enter` (or returning to title via `T`).
 - [Dev panel](./dev-panel.md) covers toggling `#dev-panel` in `PlayScene`, tuning all 7 live sliders, and resetting defaults.
