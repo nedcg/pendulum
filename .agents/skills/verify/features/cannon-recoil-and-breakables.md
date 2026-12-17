@@ -20,7 +20,7 @@ Tapping `Space` fires a base cannon projectile toward the pointer and recoils th
 Preconditions:
 
 - Instance launched and `doctor` passed for `--run-id <run-id>`.
-- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) and Stage 1 (`Drift Yard`) is in `ready` state (press `1` if needed). Robot spawns at `(220, 360)` and the first 1-HP breakable asteroid `s1-b1` sits directly to the right at `(700, 360)`.
+- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) and Stage 1 (`Drift Yard`) is in `ready` state (press `1` if needed). If the first-launch prompt appears, press `ArrowDown` and `Enter` to choose `SKIP TO SECTOR 01`. The robot spawns at `(220, 360)` and the first 1-HP breakable asteroid `s1-b1` sits directly to the right at `(700, 360)`.
 
 - **Aim at breakable asteroid.** Run `agent-browser --session pendulum-<run-id> mouse move 700 360` and capture `/tmp/pendulum-verify-evidence/<run-id>/cannon-before.png`. The HUD shows `CANNON READY`, `SCORE 0`, and `s1-b1` is visible ahead of the robot.
 - **Fire cannon and capture reload state.** Press `Space` (`agent-browser --session pendulum-<run-id> press Space`), wait `80` ms (`agent-browser --session pendulum-<run-id> wait 80`), and capture `/tmp/pendulum-verify-evidence/<run-id>/cannon-reload.png`. The HUD displays `CANNON RELOAD`, a projectile travels right toward `(700, 360)`, and the robot recoils left.

@@ -18,7 +18,7 @@ Stages populate three enemy ship tiers (`small`, `medium`, `big`) and `crawler` 
 Preconditions:
 
 - Instance launched and `doctor` passed for `--run-id <run-id>`.
-- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) on Stage 1 (`Drift Yard`) `ready` state.
+- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) on Stage 1 (`Drift Yard`) `ready` state. If the first-launch prompt appears, press `ArrowDown` and `Enter` to choose `SKIP TO SECTOR 01`.
 
 - **Verify enemy tiers.** Open `#dev-panel-toggle` and inspect the Stage 1 enemy count (`#dev-enemy-density`). Raise it to `3.0` to observe more enemy ships while the stage scrolls.
 - **Verify the boss flow.** Traverse Stage 3 to reach the `RIG-04 "BALLAST"` intro, fight in the arena, and clear it for the epilogue. Pair the live flow with `npm test` for deterministic coverage of the `2400x1440` arena, radar state, boss explosion, checkpoint retry, and epilogue.

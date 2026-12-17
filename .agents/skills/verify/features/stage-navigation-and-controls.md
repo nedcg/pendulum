@@ -1,6 +1,6 @@
 # Stage navigation and controls
 
-Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`.
+Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`. On-screen touch controls provide hook, cannon, pause, restart, title, mute, and phase actions when enabled in `OPTIONS` or detected automatically on a compact screen or coarse pointer.
 
 ## Sub-features
 
@@ -8,8 +8,9 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - `pause-resume` toggles the `PAUSED` overlay during `playing` via `P` or `Escape`, freezing physics until resumed with `P` or `Escape`.
 - `return-to-title` transitions from `PlayScene` back to `TitleScene` via `T` while in `ready`, `paused`, `dead`, or `cleared`.
 - `stage-restart` resets the active stage back to its `ready` overlay and spawn position via `R` (or resets to the Stage 3 boss checkpoint once reached, whereas pressing `3` resets all of Stage 3).
-- `audio-mute-toggle` switches the HUD between `SFX ON [M]` and `SFX OFF [M]` via `M` and persists the mute preference in `localStorage`.
+- `audio-mute-toggle` toggles procedural sound effects via `M` and persists the mute preference in `localStorage`; the state is visible in the Dev Panel's `#dev-sfx-toggle`.
 - `dev-panel-shortcut` toggles `#dev-panel` visibility via `` ` ``, `F2`, or `#dev-panel-toggle`.
+- `touch-control-buttons` provides on-screen hook, cannon, pause, restart, title, mute, and phase-action buttons when touch controls are enabled.
 
 ## How to get to it (user POV)
 
@@ -19,19 +20,21 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - Press `R` at any time to restart the current stage (or retry the Stage 3 boss checkpoint once reached).
 - Press `M` at any time to mute or unmute sound effects.
 - Press `` ` `` or `F2`, or click the top-right `DEV` button, to toggle the Development Panel.
+- Set `TOUCH CONTROLS` to `ON` in `TitleScene` `OPTIONS`, or use `AUTO` on a compact screen or coarse-pointer device, to show on-screen controls.
 
 ## Driving it with agent-browser
 
 Preconditions:
 
 - Instance launched and `doctor` passed for `--run-id <run-id>`.
-- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) on Stage 1 (`Drift Yard`) `ready` state.
+- Entered `PlayScene` from `TitleScene` (`agent-browser --session pendulum-<run-id> press Enter`) on Stage 1 (`Drift Yard`) `ready` state. If the first-launch prompt appears, press `ArrowDown` and `Enter` to choose `SKIP TO SECTOR 01`.
 
 - **Switch to Stage 2.** Run `agent-browser --session pendulum-<run-id> press 2`, wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-2.png`. The HUD reads `STAGE 2/3 · DEBRIS CHOKEPOINT` and the `RIG-09 "PENDULUM"` overlay body reads `Stage 2/3 · Debris Chokepoint`.
 - **Switch to Stage 3.** Run `agent-browser --session pendulum-<run-id> press 3`, wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-3.png`. The HUD reads `STAGE 3/3 · SLINGSHOT RUN` and the `RIG-09 "PENDULUM"` overlay body reads `Stage 3/3 · Slingshot Run`.
 - **Start play, pause/resume, and restart with R.** Press `Space`, wait `250` ms, verify overlay disappeared, press `p` (or `Escape`), wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-3-paused.png` (`PAUSED` overlay visible with `[T] Title` option). Press `p` again to resume, then press `r`, wait `150` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/stage-3-restarted.png`. The `RIG-09 "PENDULUM"` overlay returns for `Stage 3/3 · Slingshot Run` with hooks `STOWED`.
-- **Toggle mute.** Press `m`, wait `100` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-off.png`. The top-right HUD reads `SFX OFF [M]` in red. Press `m` again, wait `100` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-on.png`. The top-right HUD returns to `SFX ON [M]`.
+- **Toggle mute.** With the Dev Panel collapsed, press `m`, click `#dev-panel-toggle`, wait `100` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-off.png`. `#dev-sfx-toggle` has `aria-pressed="false"`. Collapse the panel, press `m` again, reopen the panel, and capture `/tmp/pendulum-verify-evidence/<run-id>/mute-on.png`; `#dev-sfx-toggle` has `aria-pressed="true"`. Collapse the panel.
 - **Return to TitleScene via T and resume.** From `ready` (or `paused`), press `t`, wait `200` ms, and capture `/tmp/pendulum-verify-evidence/<run-id>/returned-title.png` (`TitleScene` is visible and `CONTINUE GAME` is enabled). Press `Enter` to re-enter `PlayScene`, then press `1` and wait `150` ms so the session returns to baseline Stage 1.
+- **Verify on-screen touch controls.** From Stage 1 `ready`, press `t` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, then `Enter` to open it. Press `ArrowDown` three times to select `TOUCH CONTROLS`, then press `Enter` until its value reads `ON`. Press `Escape` to close `OPTIONS`, `ArrowUp` twice to select the saved `CONTINUE GAME` entry, and `Enter` to resume. In Stage 1 `ready`, capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-ready.png`. The on-screen `#touch-btn-left-hook`, `#touch-btn-right-hook`, `#touch-btn-cannon`, `#touch-btn-pause`, `#touch-btn-restart`, `#touch-btn-title`, and `#touch-btn-mute` buttons are visible. Press `Space` to start play, click `#touch-btn-pause`, and capture `/tmp/pendulum-verify-evidence/<run-id>/touch-controls-paused.png`; the `PAUSED` overlay appears. Click `#touch-btn-pause` to resume, then click `#touch-btn-title` to return to `TitleScene`. Press `ArrowDown` twice to select `OPTIONS`, press `Enter`, then press `ArrowDown` three times to select `TOUCH CONTROLS`. Press `Enter` until the value reads `AUTO`. Press `Escape`, `ArrowUp` twice, and `Enter` to resume the saved Stage 1 run.
 - **Verify zero runtime errors.** Run `agent-browser --session pendulum-<run-id> errors`. Output reports no uncaught exceptions.
 
 ## Gotchas
