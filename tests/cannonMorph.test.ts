@@ -11,20 +11,11 @@ import {
 } from '../src/phaser/cannonMorph';
 
 describe('resolveCannonMorphTrigger', () => {
-  it('returns walkMode when walking regardless of hook state', () => {
-    expect(resolveCannonMorphTrigger('walking', 'stowed', 'stowed')).toBe('walkMode');
-    expect(resolveCannonMorphTrigger('walking', 'anchored', 'anchored')).toBe('walkMode');
-  });
-
-  it('returns dualHook when not walking and both hooks are anchored', () => {
-    expect(resolveCannonMorphTrigger('none', 'anchored', 'anchored')).toBe('dualHook');
-  });
-
-  it('returns none for single hook or stowed states', () => {
-    expect(resolveCannonMorphTrigger('none', 'anchored', 'stowed')).toBe('none');
-    expect(resolveCannonMorphTrigger('none', 'flying', 'anchored')).toBe('none');
-    expect(resolveCannonMorphTrigger('none', 'stowed', 'stowed')).toBe('none');
-    expect(resolveCannonMorphTrigger('none', 'damaged', 'retracting')).toBe('none');
+  it('arms overload only when both hooks are anchored', () => {
+    expect(resolveCannonMorphTrigger('anchored', 'anchored')).toBe('dualHook');
+    expect(resolveCannonMorphTrigger('anchored', 'stowed')).toBe('none');
+    expect(resolveCannonMorphTrigger('flying', 'anchored')).toBe('none');
+    expect(resolveCannonMorphTrigger('damaged', 'retracting')).toBe('none');
   });
 });
 
@@ -91,7 +82,7 @@ describe('stepCannonMorph', () => {
     const deployed = stepCannonMorph(
       createCannonMorphState(),
       true,
-      'walkMode',
+      'dualHook',
       CANNON_MORPH_DEPLOY_SEC,
     );
     expect(deployed.state.progress).toBe(1);
@@ -106,25 +97,6 @@ describe('stepCannonMorph', () => {
     );
     expect(retracted.state.progress).toBe(0);
     expect(retracted.retractStarted).toBe(true);
-  });
-
-  it('preserves full deployment when transitioning from dualHook to walkMode without re-firing deployStarted', () => {
-    const deployed = stepCannonMorph(
-      createCannonMorphState(),
-      true,
-      'dualHook',
-      CANNON_MORPH_DEPLOY_SEC,
-    );
-    expect(deployed.state.progress).toBe(1);
-    expect(deployed.state.trigger).toBe('dualHook');
-
-    const switched = stepCannonMorph(deployed.state, true, 'walkMode', 1 / 60);
-    expect(switched.state.progress).toBe(1);
-    expect(switched.state.target).toBe(1);
-    expect(switched.state.trigger).toBe('walkMode');
-    expect(switched.deployStarted).toBe(false);
-    expect(switched.lockCompleted).toBe(false);
-    expect(switched.retractStarted).toBe(false);
   });
 });
 
@@ -148,7 +120,7 @@ describe('evaluateCannonMorphPose', () => {
     expect(midPose.coilIgnition[2]).toBe(0);
 
     const lockedPose = evaluateCannonMorphPose(
-      { progress: 1, target: 1, trigger: 'walkMode', lockFlash: 0.5 },
+      { progress: 1, target: 1, trigger: 'dualHook', lockFlash: 0.5 },
       0,
     );
     expect(lockedPose.collarExpand).toBe(1);

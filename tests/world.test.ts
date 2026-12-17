@@ -39,7 +39,6 @@ import {
   PROPULSION_IGNITE_MS,
   ROBOT_DEATH_EXPLOSION_MS,
   ROBOT_MAX_HP,
-  ROBOT_RADIUS,
   SCORE_BOSS,
   SCORE_BREAKABLE,
   SCORE_ENEMY,
@@ -3109,120 +3108,17 @@ describe('GameWorld', () => {
     expect(world.getSnapshot().enemies.find((e) => e.id === bigId)?.disabledRemainingMs).toBe(0);
   });
 
-  it('engages walking mode ONLY when hook is launched with hold and pulled to asteroid, supports walkAxis, and exits cleanly', () => {
-    const rockId = createAsteroidId('walk-rock');
-    const makeWalkStage = () =>
+  it('keeps a hook anchored during asteroid reel-in', () => {
+    const rockId = createAsteroidId('reel-rock');
+    const world = new GameWorld([
       makeSandboxStage({
         scrollSpeed: 0,
         robotSpawn: { x: 300, y: 360 },
         asteroids: [{ id: rockId, kind: 'anchor', x: 460, y: 360, radius: 44 }],
-      });
-
-    // 1. Tap-launch (holdLeftHook: false) then hold later must NOT engage walking mode
-    const tapWorld = new GameWorld([makeWalkStage()]);
-    tapWorld.step({
-      aimWorld: { x: 460, y: 360 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdLeftHook: false,
-    });
-    for (let i = 0; i < 120; i++) {
-      const evs = tapWorld.step({
-        aimWorld: { x: 460, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdLeftHook: true,
-      });
-      expect(evs.some((e) => e.kind === 'walkModeEntered')).toBe(false);
-    }
-    expect(tapWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
-
-    // 2. Launch WITH holdLeftHook: true and keep holding until pulled to surface -> engages walking mode
-    const holdWorld = new GameWorld([makeWalkStage()]);
-    holdWorld.step({
-      aimWorld: { x: 460, y: 360 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdLeftHook: true,
-    });
-
-    let enteredEvent: WorldEvent | undefined;
-    for (let i = 0; i < 120; i++) {
-      const evs = holdWorld.step({
-        aimWorld: { x: 460, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdLeftHook: true,
-      });
-      enteredEvent = evs.find((e) => e.kind === 'walkModeEntered');
-      if (enteredEvent) break;
-    }
-
-    expect(enteredEvent).toBeDefined();
-    const walkSnap1 = holdWorld.getSnapshot();
-    expect(walkSnap1.robot.walking.kind).toBe('walking');
-    expect(walkSnap1.robot.hooks.left.kind).toBe('stowed');
-    expect(walkSnap1.robot.hooks.right.kind).toBe('stowed');
-    const initialAngle =
-      walkSnap1.robot.walking.kind === 'walking' ? walkSnap1.robot.walking.surfaceAngle : 0;
-
-    // Walk around perimeter with walkAxis: 1
-    for (let i = 0; i < 20; i++) {
-      holdWorld.step({ ...idleInput({ x: 460, y: 360 }), walkAxis: 1 });
-    }
-    const walkSnap2 = holdWorld.getSnapshot();
-    expect(walkSnap2.robot.walking.kind).toBe('walking');
-    if (walkSnap2.robot.walking.kind === 'walking') {
-      expect(walkSnap2.robot.walking.surfaceAngle).toBeGreaterThan(initialAngle + 0.3);
-      expect(walkSnap2.robot.walking.stridePhase).toBeGreaterThan(0);
-      const distFromCenter = distance(walkSnap2.robot.position, walkSnap2.robot.walking.asteroidCenter);
-      expect(distFromCenter).toBeCloseTo(44 + ROBOT_RADIUS, 1);
-    }
-
-    // 3. Toggling a hook while walking exits walking mode and launches the hook
-    const hookExitWorld = new GameWorld([makeWalkStage()]);
-    hookExitWorld.step({
-      aimWorld: { x: 460, y: 360 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdLeftHook: true,
-    });
-    for (let i = 0; i < 120; i++) {
-      hookExitWorld.step({
-        aimWorld: { x: 460, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdLeftHook: true,
-      });
-      if (hookExitWorld.getSnapshot().robot.walking.kind === 'walking') break;
-    }
-    expect(hookExitWorld.getSnapshot().robot.walking.kind).toBe('walking');
-    const launchExitEvents = hookExitWorld.step({
-      aimWorld: { x: 100, y: 200 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-    });
-    expect(launchExitEvents.some((e) => e.kind === 'walkModeExited')).toBe(true);
-    expect(launchExitEvents.some((e) => e.kind === 'hookLaunched')).toBe(true);
-    expect(hookExitWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
-
-    // 4. Shattering the host breakable asteroid exits walking mode
-    const breakId = createAsteroidId('walk-break');
-    const shatterWorld = new GameWorld([
-      makeSandboxStage({
-        scrollSpeed: 0,
-        robotSpawn: { x: 300, y: 360 },
-        asteroids: [{ id: breakId, kind: 'breakable', x: 460, y: 360, radius: 40, hp: 1 }],
       }),
     ]);
-    shatterWorld.step({
+
+    world.step({
       aimWorld: { x: 460, y: 360 },
       toggleLeftHook: true,
       toggleRightHook: false,
@@ -3230,36 +3126,21 @@ describe('GameWorld', () => {
       holdLeftHook: true,
     });
     for (let i = 0; i < 120; i++) {
-      shatterWorld.step({
+      world.step({
         aimWorld: { x: 460, y: 360 },
         toggleLeftHook: false,
         toggleRightHook: false,
         fireCannon: false,
         holdLeftHook: true,
       });
-      if (shatterWorld.getSnapshot().robot.walking.kind === 'walking') break;
     }
-    expect(shatterWorld.getSnapshot().robot.walking.kind).toBe('walking');
-    let exitedOnShatter = false;
-    const astPos = shatterWorld.getSnapshot().asteroids.find((a) => a.id === breakId)!.position;
-    const fireEvs = shatterWorld.step({
-      aimWorld: astPos,
-      toggleLeftHook: false,
-      toggleRightHook: false,
-      fireCannon: true,
-    });
-    if (fireEvs.some((e) => e.kind === 'walkModeExited')) {
-      exitedOnShatter = true;
+
+    const hook = world.getSnapshot().robot.hooks.left;
+    expect(hook.kind).toBe('anchored');
+    if (hook.kind === 'anchored') {
+      expect(hook.asteroidId).toBe(rockId);
+      expect(hook.reeling).toBe(true);
     }
-    for (let i = 0; i < 20 && !exitedOnShatter; i++) {
-      const evs = shatterWorld.step(idleInput(astPos));
-      if (evs.some((e) => e.kind === 'walkModeExited')) {
-        exitedOnShatter = true;
-        break;
-      }
-    }
-    expect(exitedOnShatter).toBe(true);
-    expect(shatterWorld.getSnapshot().robot.walking).toEqual({ kind: 'none' });
   });
 
   it('keeps habited asteroid crawlers walking strictly along their host asteroid perimeter', () => {
@@ -3386,163 +3267,6 @@ describe('GameWorld', () => {
     expect(afterSnap.enemies.some((e) => e.id === nearEnemyId)).toBe(false);
     expect(afterSnap.asteroids.some((a) => a.id === nearBreakId)).toBe(false);
     expect(afterSnap.enemies.some((e) => e.id === farEnemyId)).toBe(true);
-  });
-
-  it('enables cannon overload in walking mode with stowed hooks, fires AoE without recoil knockoff, and clamps charge on walk exit', () => {
-    const hostId = createAsteroidId('walk-overload-host');
-    const targetId = createAsteroidId('walk-overload-target');
-    const splashBreakId = createAsteroidId('walk-overload-splash');
-
-    const makeStage = () =>
-      makeSandboxStage({
-        scrollSpeed: 0,
-        robotSpawn: { x: 300, y: 360 },
-        asteroids: [
-          { id: hostId, kind: 'anchor', x: 420, y: 360, radius: 40 },
-          { id: targetId, kind: 'anchor', x: 120, y: 360, radius: 34 },
-          { id: splashBreakId, kind: 'breakable', x: 120, y: 445, radius: 24, hp: 3 },
-        ],
-      });
-
-    const enterWalkingMode = (world: GameWorld): void => {
-      world.step({
-        aimWorld: { x: 420, y: 360 },
-        toggleLeftHook: true,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdLeftHook: true,
-      });
-      for (let i = 0; i < 120; i++) {
-        world.step({
-          aimWorld: { x: 420, y: 360 },
-          toggleLeftHook: false,
-          toggleRightHook: false,
-          fireCannon: false,
-          holdLeftHook: true,
-        });
-        if (world.getSnapshot().robot.walking.kind === 'walking') {
-          break;
-        }
-      }
-    };
-
-    const world = new GameWorld([makeStage()]);
-    enterWalkingMode(world);
-
-    const walkSnap = world.getSnapshot();
-    expect(walkSnap.robot.walking.kind).toBe('walking');
-    expect(walkSnap.robot.hooks.left.kind).toBe('stowed');
-    expect(walkSnap.robot.hooks.right.kind).toBe('stowed');
-    expect(walkSnap.robot.cannonCharge.canOverload).toBe(true);
-
-    const overloadSteps = Math.ceil(CANNON_OVERLOAD_MS / FIXED_DT_MS) + 2;
-    for (let i = 0; i < overloadSteps; i++) {
-      world.step({
-        aimWorld: { x: 120, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdCannon: true,
-      });
-    }
-
-    const chargedSnap = world.getSnapshot();
-    expect(chargedSnap.robot.cannonCharge.tier).toBe('overload');
-    expect(chargedSnap.robot.cannonCharge.overloadRatio).toBe(1);
-
-    const fireEvents = world.step(idleInput({ x: 120, y: 360 }));
-    const cannonFired = fireEvents.find(
-      (e): e is Extract<WorldEvent, { kind: 'cannonFired' }> => e.kind === 'cannonFired',
-    );
-    expect(cannonFired?.chargeTier).toBe('overload');
-
-    const postFireSnap = world.getSnapshot();
-    expect(postFireSnap.robot.walking.kind).toBe('walking');
-    if (postFireSnap.robot.walking.kind === 'walking') {
-      expect(postFireSnap.robot.walking.asteroidId).toBe(hostId);
-      expect(distance(postFireSnap.robot.position, postFireSnap.robot.walking.asteroidCenter)).toBeCloseTo(
-        40 + ROBOT_RADIUS,
-        1,
-      );
-    }
-
-    let explosionEvent: Extract<WorldEvent, { kind: 'overloadExplosion' }> | undefined;
-    for (let i = 0; i < 40; i++) {
-      const evs = world.step(idleInput({ x: 120, y: 360 }));
-      const found = evs.find(
-        (e): e is Extract<WorldEvent, { kind: 'overloadExplosion' }> =>
-          e.kind === 'overloadExplosion',
-      );
-      if (found) {
-        explosionEvent = found;
-        break;
-      }
-    }
-
-    expect(explosionEvent).toBeDefined();
-    expect(world.getSnapshot().asteroids.some((a) => a.id === splashBreakId)).toBe(false);
-    expect(world.getSnapshot().robot.walking.kind).toBe('walking');
-
-    const hookToggleClampWorld = new GameWorld([makeStage()]);
-    enterWalkingMode(hookToggleClampWorld);
-    for (let i = 0; i < overloadSteps; i++) {
-      hookToggleClampWorld.step({
-        aimWorld: { x: 120, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdCannon: true,
-      });
-    }
-    expect(hookToggleClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
-
-    const walkExitEvents = hookToggleClampWorld.step({
-      aimWorld: { x: 120, y: 360 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdCannon: true,
-    });
-
-    const clampedAfterHookToggle = hookToggleClampWorld.getSnapshot();
-    expect(walkExitEvents.some((event) => event.kind === 'walkModeExited')).toBe(true);
-    expect(clampedAfterHookToggle.robot.walking).toEqual({ kind: 'none' });
-    expect(clampedAfterHookToggle.robot.cannonCharge.canOverload).toBe(false);
-    expect(clampedAfterHookToggle.robot.cannonCharge.tier).toBe('charged');
-    expect(clampedAfterHookToggle.robot.cannonCharge.overloadRatio).toBe(0);
-
-    const releasedAfterHookToggle = hookToggleClampWorld.step(idleInput({ x: 120, y: 360 }));
-    const clampedShot = releasedAfterHookToggle.find(
-      (e): e is Extract<WorldEvent, { kind: 'cannonFired' }> => e.kind === 'cannonFired',
-    );
-    expect(clampedShot?.chargeTier).toBe('charged');
-
-    const hookClampWorld = new GameWorld([makeStage()]);
-    enterWalkingMode(hookClampWorld);
-    for (let i = 0; i < overloadSteps; i++) {
-      hookClampWorld.step({
-        aimWorld: { x: 120, y: 360 },
-        toggleLeftHook: false,
-        toggleRightHook: false,
-        fireCannon: false,
-        holdCannon: true,
-      });
-    }
-    expect(hookClampWorld.getSnapshot().robot.cannonCharge.tier).toBe('overload');
-
-    hookClampWorld.step({
-      aimWorld: { x: 120, y: 360 },
-      toggleLeftHook: true,
-      toggleRightHook: false,
-      fireCannon: false,
-      holdCannon: true,
-    });
-
-    const clampedAfterHook = hookClampWorld.getSnapshot();
-    expect(clampedAfterHook.robot.walking).toEqual({ kind: 'none' });
-    expect(clampedAfterHook.robot.cannonCharge.canOverload).toBe(false);
-    expect(clampedAfterHook.robot.cannonCharge.tier).toBe('charged');
-    expect(clampedAfterHook.robot.cannonCharge.overloadRatio).toBe(0);
   });
 
   it('blocks re-launching a detached hook while it is recoiling until it reaches stowed', () => {

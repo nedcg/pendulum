@@ -685,7 +685,6 @@ interface PlaySceneInitData {
 
 interface TutorialProgress {
   hookAnchored: boolean;
-  walkedOnAsteroid: boolean;
   cannonFired: boolean;
   reachedExit: boolean;
 }
@@ -693,20 +692,9 @@ interface TutorialProgress {
 function createEmptyTutorialProgress(): TutorialProgress {
   return {
     hookAnchored: false,
-    walkedOnAsteroid: false,
     cannonFired: false,
     reachedExit: false,
   };
-}
-
-function computeWalkAxis(leftHeld: boolean, rightHeld: boolean): -1 | 0 | 1 {
-  if (leftHeld && !rightHeld) {
-    return -1;
-  }
-  if (rightHeld && !leftHeld) {
-    return 1;
-  }
-  return 0;
 }
 
 interface HudElements {
@@ -916,8 +904,6 @@ export class PlayScene extends Phaser.Scene {
   private leftHookHeld = false;
   private rightHookHeld = false;
   private cannonHeld = false;
-  private walkLeftHeld = false;
-  private walkRightHeld = false;
   private lastOverlaySignature = '';
   private lastTutorialBannerText = '';
 
@@ -1008,18 +994,6 @@ export class PlayScene extends Phaser.Scene {
       onRightHookUp: () => this.triggerRightHookUp(),
       onCannonDown: () => this.triggerCannonDown(),
       onCannonUp: () => this.triggerCannonUp(),
-      onWalkLeftChange: (held) => {
-        if (held) {
-          this.audio.unlock();
-        }
-        this.walkLeftHeld = held;
-      },
-      onWalkRightChange: (held) => {
-        if (held) {
-          this.audio.unlock();
-        }
-        this.walkRightHeld = held;
-      },
       onPauseToggle: () => this.togglePause(),
       onPhaseAction: () => this.handlePhaseAction(),
       onRestart: () => {
@@ -1097,7 +1071,6 @@ export class PlayScene extends Phaser.Scene {
         holdRightHook: this.rightHookHeld,
         fireCannon: !this.cannonHeld && this.pendingCannonTap,
         holdCannon: this.cannonHeld,
-        walkAxis: computeWalkAxis(this.walkLeftHeld, this.walkRightHeld),
       };
       this.pendingLeftHook = false;
       this.pendingRightHook = false;
@@ -1228,8 +1201,6 @@ export class PlayScene extends Phaser.Scene {
       if (this.isTutorial) {
         if (event.kind === 'hookAnchored') {
           this.tutorialProgress.hookAnchored = true;
-        } else if (event.kind === 'walkModeEntered') {
-          this.tutorialProgress.walkedOnAsteroid = true;
         } else if (event.kind === 'cannonFired') {
           this.tutorialProgress.cannonFired = true;
         } else if (event.kind === 'stageCleared') {
@@ -1244,8 +1215,6 @@ export class PlayScene extends Phaser.Scene {
     this.rightHookHeld = false;
     this.cannonHeld = false;
     this.pendingCannonTap = false;
-    this.walkLeftHeld = false;
-    this.walkRightHeld = false;
   }
 
   private resetStage(stageIndex?: number): void {
@@ -1485,28 +1454,6 @@ export class PlayScene extends Phaser.Scene {
     keyboard.on(`${ku}SPACE`, () => {
       this.triggerCannonUp();
     });
-
-    const handleWalkLeftDown = (): void => {
-      this.walkLeftHeld = true;
-    };
-    const handleWalkLeftUp = (): void => {
-      this.walkLeftHeld = false;
-    };
-    const handleWalkRightDown = (): void => {
-      this.walkRightHeld = true;
-    };
-    const handleWalkRightUp = (): void => {
-      this.walkRightHeld = false;
-    };
-
-    keyboard.on(`${kd}A`, handleWalkLeftDown);
-    keyboard.on(`${ku}A`, handleWalkLeftUp);
-    keyboard.on(`${kd}LEFT`, handleWalkLeftDown);
-    keyboard.on(`${ku}LEFT`, handleWalkLeftUp);
-    keyboard.on(`${kd}D`, handleWalkRightDown);
-    keyboard.on(`${ku}D`, handleWalkRightUp);
-    keyboard.on(`${kd}RIGHT`, handleWalkRightDown);
-    keyboard.on(`${ku}RIGHT`, handleWalkRightUp);
 
     const handlePauseToggle = (event: KeyboardEvent): void => {
       if (event.repeat) {
@@ -1787,26 +1734,20 @@ export class PlayScene extends Phaser.Scene {
     if (!this.tutorialProgress.hookAnchored) {
       bannerText = i18n.t('tutorial.bannerFormat', {
         step: 1,
-        total: 4,
+        total: 3,
         instruction: i18n.t('tutorial.step1'),
-      });
-    } else if (!this.tutorialProgress.walkedOnAsteroid) {
-      bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 2,
-        total: 4,
-        instruction: i18n.t('tutorial.step2'),
       });
     } else if (!this.tutorialProgress.cannonFired) {
       bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 3,
-        total: 4,
-        instruction: i18n.t('tutorial.step3'),
+        step: 2,
+        total: 3,
+        instruction: i18n.t('tutorial.step2'),
       });
     } else if (!this.tutorialProgress.reachedExit) {
       bannerText = i18n.t('tutorial.bannerFormat', {
-        step: 4,
-        total: 4,
-        instruction: i18n.t('tutorial.step4'),
+        step: 3,
+        total: 3,
+        instruction: i18n.t('tutorial.step3'),
       });
     } else {
       bannerText = i18n.t('tutorial.completeBanner');

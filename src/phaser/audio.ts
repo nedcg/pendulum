@@ -223,12 +223,6 @@ export class GameAudio {
             this.playEnemyDisabled(ctx);
           }
           break;
-        case 'walkModeEntered':
-          this.playWalkModeEntered(ctx);
-          break;
-        case 'walkModeExited':
-          this.playWalkModeExited(ctx);
-          break;
         case 'overloadExplosion':
           this.playOverloadExplosion(ctx);
           break;
@@ -1509,63 +1503,6 @@ export class GameAudio {
       filterType: 'highpass',
       startFreq: 2400,
       endFreq: 1100,
-    });
-  }
-
-  private playWalkModeEntered(ctx: AudioContext): void {
-    const now = ctx.currentTime;
-    const thud = ctx.createOscillator();
-    const thudGain = ctx.createGain();
-    thud.type = 'triangle';
-    thud.frequency.setValueAtTime(185, now);
-    thud.frequency.exponentialRampToValueAtTime(64, now + 0.11);
-
-    thudGain.gain.setValueAtTime(0.18, now);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-
-    thud.connect(thudGain);
-    thudGain.connect(ctx.destination);
-    thud.start(now);
-    thud.stop(now + 0.13);
-
-    const clink = ctx.createOscillator();
-    const clinkGain = ctx.createGain();
-    clink.type = 'square';
-    clink.frequency.setValueAtTime(760, now + 0.02);
-    clink.frequency.exponentialRampToValueAtTime(420, now + 0.08);
-
-    clinkGain.gain.setValueAtTime(0.07, now + 0.02);
-    clinkGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-
-    clink.connect(clinkGain);
-    clinkGain.connect(ctx.destination);
-    clink.start(now + 0.02);
-    clink.stop(now + 0.095);
-  }
-
-  private playWalkModeExited(ctx: AudioContext): void {
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(320, now);
-    osc.frequency.exponentialRampToValueAtTime(540, now + 0.08);
-
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.095);
-
-    this.playNoiseBurst(ctx, {
-      startTime: now,
-      durationSec: 0.08,
-      peakGain: 0.08,
-      filterType: 'bandpass',
-      startFreq: 1400,
-      endFreq: 680,
     });
   }
 

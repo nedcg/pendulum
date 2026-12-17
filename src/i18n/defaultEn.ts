@@ -19,7 +19,7 @@ export const DEFAULT_EN_MESSAGES = {
   'title.statusNewGame': 'LAUNCH FROM SECTOR 01 // FRESH LOG',
   'title.statusContinue': '[STAGE {stage}/{total} · SCORE {score}]',
   'title.statusNoActiveRun': '[NO ACTIVE RUN]',
-  'title.statusTutorial': 'TRAINING YARD // HOOKS, WALK & CANNON',
+  'title.statusTutorial': 'TRAINING YARD // HOOKS & CANNON',
   'title.statusOptions': 'SFX {sfx} · SHAKE {shake} · {lang}',
   'title.statusHistory': 'ARCHIVE DOSSIER // RIG-09 "PENDULUM"',
   'title.tutorialPromptTitle': 'FIRST LAUNCH // TRAINING YARD',
@@ -72,10 +72,9 @@ export const DEFAULT_EN_MESSAGES = {
   'hud.cannonMaxShort': 'MAX!',
   'hud.sfxOn': 'SFX ON [M]',
   'hud.sfxOff': 'SFX OFF [M]',
-  'hud.walkMode': 'WALK [A/D]',
   'hud.bossHud': '{designation} "{callsign}" · HULL {pct}%',
   'hud.desktopHint':
-    'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge) | A/D Walk | P/ESC Pause | R Restart | T Title | 1-3 Stage | M Mute | `/F2 Dev',
+    'MOUSE Aim | LMB/Q & RMB/E Hooks (Hold Reel) | SPACE Cannon (Hold Charge) | P/ESC Pause | R Restart | T Title | 1-3 Stage | M Mute | `/F2 Dev',
   'hud.touchHint':
     'DRAG Playfield to Aim | L/R Hooks (Hold Reel) | FIRE Cannon (Hold Charge) | Top Bar: Pause / Restart / Title / SFX',
 
@@ -155,13 +154,12 @@ export const DEFAULT_EN_MESSAGES = {
 
   'tutorial.bannerFormat': 'TUTORIAL {step}/{total} · {instruction}',
   'tutorial.step1': 'Anchor a hook onto an asteroid with LMB/Q or RMB/E',
-  'tutorial.step2': 'Reel close to an asteroid and walk its surface with A / D',
-  'tutorial.step3': 'Press SPACE to fire the cannon (hold to charge)',
-  'tutorial.step4': 'Swing and thrust through the exit Oculus on the right',
+  'tutorial.step2': 'Press SPACE to fire the cannon (hold to charge)',
+  'tutorial.step3': 'Swing and thrust through the exit Oculus on the right',
   'tutorial.completeBanner': 'TRAINING OBJECTIVES COMPLETE · PROCEED TO EXIT OCULUS',
   'tutorial.clearedTitle': 'TRAINING COMPLETE',
   'tutorial.clearedBody':
-    'RIG-09 systems certified in {time}.\nHooks, surface walk, and cannon online.',
+    'RIG-09 systems certified in {time}.\nHooks and cannon online.',
   'tutorial.clearedPrompt': 'Press SPACE or ENTER for Sector 01 · [T] Title',
   'tutorial.clearedPromptTouch': 'Tap NEXT STAGE to launch Sector 01',
 
@@ -178,9 +176,6 @@ export const DEFAULT_EN_MESSAGES = {
   'touch.retry': 'RETRY',
   'touch.nextStage': 'NEXT STAGE',
   'touch.loopStage': 'STAGE 1',
-  'touch.walkLeft': '◄ WALK',
-  'touch.walkRight': 'WALK ►',
-
   'orientation.title': 'ROTATE DEVICE',
   'orientation.body':
     'IRON HULL is built for widescreen play. Turn your device sideways for full visibility and controls.',

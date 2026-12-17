@@ -17,9 +17,6 @@ export const ROBOT_RESTITUTION = 0.45;
 export const ROBOT_DENSITY = 0.002;
 export const MAX_ROBOT_SPEED = 620;
 export const SHOULDER_OFFSET = 14;
-export const WALK_DETACH_IMPULSE = 220;
-export const ROBOT_WALK_LINEAR_SPEED = 145;
-export const WALK_ENGAGE_DISTANCE_EPS = 12;
 
 export const SCORE_BREAKABLE = 100;
 export const SCORE_HEAVY_BREAKABLE = 350;
