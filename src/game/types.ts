@@ -146,17 +146,6 @@ export interface BossSnapshot {
   readonly phaseNumber: 1 | 2;
 }
 
-export type RobotWalkingSnapshot =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'walking';
-      readonly asteroidId: AsteroidId;
-      readonly asteroidCenter: Vec2;
-      readonly asteroidRadius: number;
-      readonly surfaceAngle: number;
-      readonly stridePhase: number;
-    };
-
 export interface StageScoreBreakdown {
   readonly breakablesDestroyed: number;
   readonly heavyBreakablesDestroyed: number;
@@ -224,7 +213,6 @@ export interface InputFrame {
   readonly holdLeftHook?: boolean;
   readonly holdRightHook?: boolean;
   readonly holdCannon?: boolean;
-  readonly walkAxis?: -1 | 0 | 1;
 }
 
 export type AsteroidConfig =
@@ -332,7 +320,6 @@ export interface RobotSnapshot {
   readonly cannonCooldownMs: number;
   readonly cannonCooldownMaxMs: number;
   readonly cannonCharge: CannonChargeSnapshot;
-  readonly walking: RobotWalkingSnapshot;
   readonly hooks: {
     readonly left: HookState;
     readonly right: HookState;
@@ -488,15 +475,6 @@ export type WorldEvent =
       readonly position: Vec2;
       readonly durationMs: number;
       readonly resisted: boolean;
-    }
-  | {
-      readonly kind: 'walkModeEntered';
-      readonly asteroidId: AsteroidId;
-      readonly position: Vec2;
-    }
-  | {
-      readonly kind: 'walkModeExited';
-      readonly position: Vec2;
     }
   | {
       readonly kind: 'overloadExplosion';

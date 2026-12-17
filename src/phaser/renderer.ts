@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import {
   BOSS_DEATH_CLIMAX_MS,
   CANNON_MUZZLE_OFFSET,
+  SHOULDER_OFFSET,
   VIEWPORT_HEIGHT,
   VIEWPORT_WIDTH,
 } from '../game/config';
@@ -106,6 +107,19 @@ interface AsteroidCrater {
   readonly rx: number;
   readonly ry: number;
   readonly tilt: number;
+}
+
+interface HookHeadRenderData {
+  readonly hand: HookHand;
+  readonly tip: Vec2;
+  readonly angle: number;
+  readonly accent: number;
+  readonly isAnchored: boolean;
+  readonly isTaut: boolean;
+  readonly isReeling: boolean;
+  readonly isDamaged: boolean;
+  readonly latchProgress: number;
+  readonly normalAngle: number;
 }
 
 interface AsteroidFleck {
@@ -499,6 +513,29 @@ export class WorldRenderer {
           this.spawnEnemyExplosion(event.position, event.radius, event.tier, event.overloadKill);
           break;
         case 'robotDamaged':
+          this.particles.push({
+            kind: 'flash',
+            x: event.point.x,
+            y: event.point.y,
+            maxRadius: 18,
+            color: 0xffe6b3,
+            age: 0,
+            maxAge: 0.14,
+          });
+          for (let i = 0; i < 3; i++) {
+            this.particles.push({
+              kind: 'dust',
+              x: event.point.x + (i - 1) * 3,
+              y: event.point.y,
+              vx: (i - 1) * 28,
+              vy: -24 - i * 5,
+              startRadius: 2.5,
+              endRadius: 10 + i * 1.5,
+              color: 0x302b26,
+              age: 0,
+              maxAge: 0.4,
+            });
+          }
           this.spawnRadialSparks(event.point, COLOR_HAZARD, 12, 220, 0.3);
           this.particles.push({
             kind: 'ring',
@@ -680,35 +717,6 @@ export class WorldRenderer {
               maxAge: 0.26,
             });
           }
-          break;
-        }
-        case 'walkModeEntered': {
-          this.spawnRadialSparks(event.position, COLOR_BRASS_BRIGHT, 10, 150, 0.24);
-          this.spawnRadialSparks(event.position, COLOR_LEFT_HOOK, 6, 110, 0.22);
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: 8,
-            endRadius: 32,
-            color: COLOR_BRASS_BRIGHT,
-            age: 0,
-            maxAge: 0.24,
-          });
-          break;
-        }
-        case 'walkModeExited': {
-          this.spawnRadialSparks(event.position, 0x94a3b8, 8, 130, 0.2);
-          this.particles.push({
-            kind: 'ring',
-            x: event.position.x,
-            y: event.position.y,
-            startRadius: 6,
-            endRadius: 26,
-            color: COLOR_LEFT_HOOK,
-            age: 0,
-            maxAge: 0.2,
-          });
           break;
         }
         case 'overloadExplosion': {
@@ -925,7 +933,6 @@ export class WorldRenderer {
     this.lastRenderTimeMs = timeMs;
 
     const trigger = resolveCannonMorphTrigger(
-      snapshot.robot.walking.kind,
       snapshot.robot.hooks.left.kind,
       snapshot.robot.hooks.right.kind,
     );
@@ -966,6 +973,21 @@ export class WorldRenderer {
       this.drawFinishLine(g, snapshot.finishLineX, timeMs);
     }
 
+    const leftHookHead = this.drawHookChain(
+      g,
+      snapshot.robot,
+      'left',
+      snapshot.robot.hooks.left,
+      timeMs,
+    );
+    const rightHookHead = this.drawHookChain(
+      g,
+      snapshot.robot,
+      'right',
+      snapshot.robot.hooks.right,
+      timeMs,
+    );
+
     for (const asteroid of snapshot.asteroids) {
       this.drawAsteroid(g, asteroid, timeMs);
     }
@@ -998,9 +1020,19 @@ export class WorldRenderer {
       }
     }
 
-    this.drawHook(g, snapshot.robot, 'left', snapshot.robot.hooks.left, timeMs);
-    this.drawHook(g, snapshot.robot, 'right', snapshot.robot.hooks.right, timeMs);
-    this.drawAimReticle(g, snapshot.robot, aimWorld, snapshot.phase.kind);
+    if (leftHookHead !== null) {
+      this.drawHookHead(g, leftHookHead, timeMs);
+    }
+    if (rightHookHead !== null) {
+      this.drawHookHead(g, rightHookHead, timeMs);
+    }
+    this.drawAimReticle(
+      g,
+      snapshot.robot,
+      aimWorld,
+      snapshot.devParams.hookMaxChainLength,
+      snapshot.phase.kind,
+    );
     if (snapshot.phase.kind === 'propelling') {
       this.drawPropulsionPlume(g, snapshot.robot, snapshot.phase, timeMs);
     }
@@ -1025,15 +1057,6 @@ export class WorldRenderer {
     }
 
     this.drawParticles(g);
-    if (!inBossArena) {
-      this.drawLeftHazardWall(
-        g,
-        snapshot.cameraX,
-        timeMs,
-        snapshot.signal.drainingBoundary === 'left',
-        snapshot.signal.strength,
-      );
-    }
     this.drawOverlayElements(snapshot, timeMs);
     return morphStep;
   }
@@ -2535,15 +2558,15 @@ export class WorldRenderer {
     g.restore();
   }
 
-  private drawHook(
+  private drawHookChain(
     g: Phaser.GameObjects.Graphics,
     robot: RobotSnapshot,
     hand: HookHand,
     hook: HookState,
     timeMs: number,
-  ): void {
+  ): HookHeadRenderData | null {
     if (hook.kind === 'stowed') {
-      return;
+      return null;
     }
 
     const shoulder = computeShoulderWorldPosition(robot.position, robot.aimAngle, hand);
@@ -2554,7 +2577,7 @@ export class WorldRenderer {
     const dy = tip.y - shoulder.y;
     const dist = Math.hypot(dx, dy);
     if (dist < 1) {
-      return;
+      return null;
     }
 
     const isAnchored = hook.kind === 'anchored';
@@ -2708,32 +2731,48 @@ export class WorldRenderer {
     const tangentX = straight ? dx : tip.x - ctrlX;
     const tangentY = straight ? dy : tip.y - ctrlY;
     const headAngle = Math.atan2(tangentY, tangentX);
-
-    if (isDamaged) {
-      this.drawSeveredChainTip(g, tip, headAngle, hand);
-      return;
-    }
-
     const latchAnim = isAnchored ? this.hookLatchAnim[hand] : null;
     const latchProgress = isAnchored
       ? latchAnim !== null
         ? Phaser.Math.Clamp(latchAnim.elapsed / latchAnim.duration, 0, 1)
         : 1
       : 0;
-    const normalAngle = latchAnim !== null ? latchAnim.normalAngle : headAngle + Math.PI;
-    this.drawHarpoonHead(
-      g,
+    return {
+      hand,
       tip,
-      headAngle,
+      angle: headAngle,
       accent,
       isAnchored,
       isTaut,
       isReeling,
+      isDamaged,
       latchProgress,
-      normalAngle,
+      normalAngle: latchAnim !== null ? latchAnim.normalAngle : headAngle + Math.PI,
+    };
+  }
+
+  private drawHookHead(
+    g: Phaser.GameObjects.Graphics,
+    head: HookHeadRenderData,
+    timeMs: number,
+  ): void {
+    if (head.isDamaged) {
+      this.drawSeveredChainTip(g, head.tip, head.angle, head.hand);
+      return;
+    }
+
+    this.drawHarpoonHead(
+      g,
+      head.tip,
+      head.angle,
+      head.accent,
+      head.isAnchored,
+      head.isTaut,
+      head.isReeling,
+      head.latchProgress,
+      head.normalAngle,
       timeMs,
     );
-
   }
 
   private drawSeveredChainTip(
@@ -2971,6 +3010,7 @@ export class WorldRenderer {
     g: Phaser.GameObjects.Graphics,
     robot: RobotSnapshot,
     aimWorld: Vec2,
+    maxChainLength: number,
     phaseKind: WorldSnapshot['phase']['kind'],
   ): void {
     if (
@@ -2998,7 +3038,7 @@ export class WorldRenderer {
       const gapLen = 8;
       const ux = dx / dist;
       const uy = dy / dist;
-      const maxLen = Math.min(dist - 10, 420);
+      const maxLen = Math.min(dist - 10, maxChainLength);
       g.lineStyle(1.2, 0x9a9284, 0.35);
       for (let d = 0; d < maxLen; d += dashLen + gapLen) {
         const segEnd = Math.min(d + dashLen, maxLen);
@@ -3034,17 +3074,12 @@ export class WorldRenderer {
     const perpX = -sinA;
     const perpY = cosA;
     const isPropelling = phase.kind === 'propelling';
-    const isWalking = robot.walking.kind === 'walking';
     const thrustRatio = isPropelling ? Phaser.Math.Clamp(phase.thrustRatio, 0, 1) : 0;
-
-    if (robot.walking.kind === 'walking') {
-      this.drawRobotWalkingLegs(g, robot.position, r, robot.walking.surfaceAngle, robot.walking.stridePhase);
-    }
 
     // Subtle maneuvering steam/rcs jets during normal movement
     const nozzleBack = r * 0.94;
     const nozzleSpread = 6.2;
-    if (!isPropelling && !isWalking && speed > 30) {
+    if (!isPropelling && speed > 30) {
       const vx = -robot.velocity.x / speed;
       const vy = -robot.velocity.y / speed;
       const sideX = -vy;
@@ -3180,14 +3215,14 @@ export class WorldRenderer {
 
     // Heavy riveted cast-iron bathyscaphe pressure sphere (outer collar -> main shell -> sunlit bevel)
     g.fillStyle(0x24211d, 1);
-    g.fillEllipse(-r * 0.04, 0, r * 2.08, r * 1.96);
+    g.fillEllipse(-r * 0.04, 0, r * 2.46, r * 1.95);
 
     g.fillStyle(0x3e3a34, 1);
-    g.fillEllipse(-r * 0.03, 0, r * 1.92, r * 1.82);
+    g.fillEllipse(-r * 0.03, 0, r * 2.3, r * 1.82);
 
     // Sunlit upper-left cast-iron bevel
     g.fillStyle(0x595247, 0.78);
-    g.fillEllipse(-r * 0.14, -r * 0.22, r * 1.38, r * 1.08);
+    g.fillEllipse(-r * 0.14, -r * 0.22, r * 1.64, r * 1.29);
     g.lineStyle(1.2, 0x595247, 0.65);
     g.beginPath();
     g.arc(-r * 0.03, 0, r * 0.84, Math.PI * 0.95, Math.PI * 1.62, false);
@@ -3226,9 +3261,9 @@ export class WorldRenderer {
 
     // Thick tarnished-brass equatorial waist band & vertical bulkhead seam
     g.lineStyle(2.6, COLOR_BRASS_MID, 0.95);
-    g.strokeEllipse(-r * 0.03, 0, r * 1.92, r * 1.82);
+    g.strokeEllipse(-r * 0.03, 0, r * 2.3, r * 1.82);
     g.lineStyle(1.1, COLOR_BRASS_BRIGHT, 0.86);
-    g.strokeEllipse(-r * 0.03, 0, r * 1.82, r * 1.72);
+    g.strokeEllipse(-r * 0.03, 0, r * 2.2, r * 1.72);
 
     g.lineStyle(1.4, 0x211e1a, 0.82);
     g.lineBetween(-r * 0.36, -r * 0.84, -r * 0.36, r * 0.84);
@@ -3286,12 +3321,27 @@ export class WorldRenderer {
     g.lineStyle(0.6, COLOR_BRASS_MID, 0.55);
     g.lineBetween(vpX - 4.8, -0.35, vpX + 4.8, -0.35);
 
+    for (const side of [-1, 1] as const) {
+      const armY = side * SHOULDER_OFFSET;
+      const hullJointX = r * 0.82;
+      const podJointX = 6.2;
+      const hingeX = (hullJointX + podJointX) * 0.5;
+      g.lineStyle(4.2, 0x1b1814, 0.98);
+      g.lineBetween(hullJointX, armY, podJointX, armY);
+      g.lineStyle(2.2, 0x595247, 0.92);
+      g.lineBetween(hullJointX, armY, podJointX, armY);
+      g.fillStyle(COLOR_BRASS_DARK, 0.98);
+      g.fillCircle(hingeX, armY, 2.5);
+      g.fillStyle(COLOR_BRASS_BRIGHT, 0.9);
+      g.fillCircle(hingeX, armY, 1.1);
+    }
+
     const collarX = r * 0.56;
     const barrelStart = r * 0.68;
     const barrelLen = Math.max(9, barrelEnd - barrelStart);
-    const collarHalfH = 6.4 + 2.6 * pose.collarExpand;
-    const collarW = 7.5 + 1.8 * pose.collarExpand;
-    const barrelHalfH = 5.2 + 3.8 * pose.barrelExtend;
+    const collarHalfH = 7.4 + 2.6 * pose.collarExpand;
+    const collarW = 9 + 1.8 * pose.collarExpand;
+    const barrelHalfH = 6.2 + 3.8 * pose.barrelExtend;
     const overloadActive =
       charge.tier === 'overload' || (charge.canOverload && charge.overloadRatio > 0);
 
@@ -3367,8 +3417,8 @@ export class WorldRenderer {
       }
     }
 
-    let conduitColor = COLOR_LEFT_HOOK;
-    let conduitAlpha = readyRatio >= 1 ? 0.68 : 0.32;
+    let conduitColor = 0x24211d;
+    let conduitAlpha = 0.95;
     if (isPropelling && thrustRatio > 0.02) {
       conduitColor = COLOR_RIGHT_HOOK;
       conduitAlpha = 0.7 + 0.3 * thrustRatio;
@@ -3422,8 +3472,8 @@ export class WorldRenderer {
       }
     }
 
-    const muzzleW = 4.2 + 3.2 * pose.muzzleFlare;
-    const muzzleHalfH = 6.2 + 4.4 * pose.muzzleFlare;
+    const muzzleW = 5.3 + 3.2 * pose.muzzleFlare;
+    const muzzleHalfH = 7.4 + 4.4 * pose.muzzleFlare;
     const muzzleLeft = barrelEnd - muzzleW + 0.6;
     g.fillStyle(0x3e3a34, 1);
     g.fillRoundedRect(muzzleLeft, -muzzleHalfH, muzzleW, muzzleHalfH * 2, 1.5 + 0.4 * pose.muzzleFlare);
@@ -3461,8 +3511,8 @@ export class WorldRenderer {
       }
     }
 
-    const boreHalfH = 3.2 + 2.0 * pose.muzzleFlare;
-    const boreW = 2.4 + 0.8 * pose.muzzleFlare;
+    const boreHalfH = 3.8 + 2.0 * pose.muzzleFlare;
+    const boreW = 3.0 + 0.8 * pose.muzzleFlare;
     const boreX = barrelEnd - 1.6 - 0.8 * pose.muzzleFlare;
     g.fillStyle(0x0f0e0c, 1);
     g.fillRect(boreX, -boreHalfH, boreW, boreHalfH * 2);
@@ -3648,45 +3698,6 @@ export class WorldRenderer {
     });
   }
 
-  private drawRobotWalkingLegs(
-    g: Phaser.GameObjects.Graphics,
-    position: Vec2,
-    radius: number,
-    surfaceAngle: number,
-    stridePhase: number,
-  ): void {
-    g.save();
-    g.translateCanvas(position.x, position.y);
-    g.rotateCanvas(surfaceAngle + Math.PI);
-
-    const legs: readonly { readonly y: number; readonly stride: number }[] = [
-      { y: -radius * 0.56, stride: 0 },
-      { y: 0, stride: Math.PI * 0.67 },
-      { y: radius * 0.56, stride: Math.PI * 1.34 },
-    ];
-    for (const leg of legs) {
-      const swing = Math.sin(stridePhase + leg.stride) * (radius * 0.2);
-      const lift = Math.max(0, Math.cos(stridePhase + leg.stride)) * (radius * 0.14);
-      const hipX = radius * 0.35;
-      const hipY = leg.y * 0.72;
-      const kneeX = radius * 0.84 - lift * 0.4;
-      const kneeY = leg.y * 1.15 + swing * 0.5;
-      const footX = radius * 1.06 - lift;
-      const footY = leg.y * 1.24 + swing;
-
-      g.lineStyle(3.0, 0x26221e, 0.98);
-      g.lineBetween(hipX, hipY, kneeX, kneeY);
-      g.lineStyle(2.2, COLOR_BRASS_MID, 0.95);
-      g.lineBetween(kneeX, kneeY, footX, footY);
-      g.fillStyle(COLOR_BRASS_BRIGHT, 0.96);
-      g.fillCircle(kneeX, kneeY, 2.2);
-      g.fillStyle(COLOR_LEFT_HOOK, 0.92);
-      g.fillCircle(footX, footY, 2.1);
-    }
-
-    g.restore();
-  }
-
   private drawShoulderPod(
     g: Phaser.GameObjects.Graphics,
     pos: Vec2,
@@ -3748,6 +3759,18 @@ export class WorldRenderer {
     } else {
       g.fillStyle(accent, 0.95);
       g.fillCircle(0, 0, 1.6);
+    }
+
+    if (hook.kind === 'stowed') {
+      g.lineStyle(2.2, 0x171512, 0.98);
+      g.lineBetween(2.4, 0, 6.1, 0);
+      g.lineStyle(1.25, 0x81796b, 0.96);
+      g.lineBetween(2.4, 0, 6.1, 0);
+      g.lineStyle(1.8, COLOR_BRASS_MID, 0.98);
+      g.lineBetween(5.9, 0, 7.8, -1.9);
+      g.lineBetween(5.9, 0, 7.8, 1.9);
+      g.fillStyle(COLOR_BRASS_DARK, 1);
+      g.fillCircle(2.7, 0, 1.25);
     }
 
     g.restore();
@@ -4134,42 +4157,6 @@ export class WorldRenderer {
     g.fillCircle(nozzleX, nozzleY, 6 * power);
   }
 
-  private drawLeftHazardWall(
-    g: Phaser.GameObjects.Graphics,
-    cameraX: number,
-    timeMs: number,
-    drainingLeft: boolean,
-    signalStrength: number,
-  ): void {
-    const pulse = 0.72 + 0.28 * Math.sin(timeMs * 0.008);
-    const drainUrgency = drainingLeft
-      ? 0.55 + 0.45 * (1 - Phaser.Math.Clamp(signalStrength, 0, 1))
-      : 0;
-
-    const stripWidth = drainingLeft ? 8 : 4;
-    const washAlpha = drainingLeft ? (0.11 + 0.08 * drainUrgency) * pulse : 0.045 * pulse;
-    g.fillStyle(COLOR_HAZARD, washAlpha);
-    g.fillRect(cameraX, 0, stripWidth, VIEWPORT_HEIGHT);
-
-    if (drainingLeft) {
-      g.fillStyle(COLOR_HAZARD, 0.045 * drainUrgency * pulse);
-      g.fillRect(cameraX + stripWidth, 0, 8, VIEWPORT_HEIGHT);
-    }
-
-    const edgeWidth = drainingLeft ? 1.5 : 1;
-    const edgeAlpha = drainingLeft ? (0.35 + 0.15 * drainUrgency) * pulse : 0.14 * pulse;
-    g.lineStyle(edgeWidth, 0xfca5a5, edgeAlpha);
-    g.lineBetween(cameraX + 1, 0, cameraX + 1, VIEWPORT_HEIGHT);
-
-    const tickSpacing = 60;
-    const tickLength = drainingLeft ? stripWidth : 4;
-    const offset = positiveMod(timeMs * 0.024, tickSpacing);
-    g.lineStyle(drainingLeft ? 1.3 : 1, COLOR_HAZARD, drainingLeft ? 0.32 : 0.09);
-    for (let y = offset; y < VIEWPORT_HEIGHT; y += tickSpacing) {
-      g.lineBetween(cameraX + 1, y, cameraX + tickLength, y - 4);
-    }
-  }
-
   private drawOverlayElements(snapshot: WorldSnapshot, timeMs: number): void {
     const g = this.overlayGraphics;
     g.clear();
@@ -4376,18 +4363,11 @@ export class WorldRenderer {
     pulse: number,
   ): void {
     const intensity = (0.35 + 0.65 * (1 - Phaser.Math.Clamp(strength, 0, 1))) * (0.75 + 0.25 * pulse);
-    const layers: readonly { readonly thickness: number; readonly alpha: number }[] =
-      boundary === 'left'
-        ? [
-            { thickness: 24, alpha: 0.06 * intensity },
-            { thickness: 10, alpha: 0.12 * intensity },
-            { thickness: 3, alpha: 0.24 * intensity },
-          ]
-        : [
-            { thickness: 40, alpha: 0.11 * intensity },
-            { thickness: 18, alpha: 0.2 * intensity },
-            { thickness: 6, alpha: 0.38 * intensity },
-          ];
+    const layers: readonly { readonly thickness: number; readonly alpha: number }[] = [
+      { thickness: 40, alpha: 0.11 * intensity },
+      { thickness: 18, alpha: 0.2 * intensity },
+      { thickness: 6, alpha: 0.38 * intensity },
+    ];
 
     for (const layer of layers) {
       g.fillStyle(COLOR_HAZARD, layer.alpha);

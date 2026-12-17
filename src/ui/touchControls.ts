@@ -1,4 +1,4 @@
-import type { WorldSnapshot } from '../game/types';
+import type { Vec2, WorldSnapshot } from '../game/types';
 import { i18n } from '../i18n/i18n';
 import type { TouchControlsMode } from '../i18n/types';
 
@@ -10,6 +10,18 @@ export interface ViewportMetrics {
 
 export const SMALL_SCREEN_MAX_WIDTH = 960;
 export const SMALL_SCREEN_MAX_HEIGHT = 600;
+const AIM_DEAD_ZONE = 0.18;
+
+export function normalizeAimDirection(direction: Vec2): Vec2 | null {
+  const magnitude = Math.hypot(direction.x, direction.y);
+  if (magnitude <= AIM_DEAD_ZONE) {
+    return null;
+  }
+  return {
+    x: direction.x / magnitude,
+    y: direction.y / magnitude,
+  };
+}
 
 export function shouldShowTouchControls(
   mode: TouchControlsMode,
@@ -41,8 +53,7 @@ export interface TouchControlsOptions {
   readonly onRightHookUp: () => void;
   readonly onCannonDown: () => void;
   readonly onCannonUp: () => void;
-  readonly onWalkLeftChange: (held: boolean) => void;
-  readonly onWalkRightChange: (held: boolean) => void;
+  readonly onAimDirection: (direction: Vec2) => void;
   readonly onPauseToggle: () => void;
   readonly onPhaseAction: () => void;
   readonly onRestart: () => void;
@@ -58,12 +69,15 @@ interface HoldButtonBinding {
 
 const PROPAGATION_EVENTS: readonly (keyof HTMLElementEventMap)[] = [
   'pointerdown',
+  'pointermove',
   'pointerup',
   'pointercancel',
   'mousedown',
   'mouseup',
   'touchstart',
+  'touchmove',
   'touchend',
+  'touchcancel',
   'click',
   'contextmenu',
 ];
@@ -163,28 +177,29 @@ function createTapButton(config: {
 
 export class TouchControls {
   private readonly root: HTMLDivElement | null;
+  private readonly aimPad: HTMLDivElement | null;
+  private readonly aimKnob: HTMLDivElement | null;
+  private readonly aimLabel: HTMLSpanElement | null;
   private readonly pauseButton: HTMLButtonElement | null;
   private readonly restartButton: HTMLButtonElement | null;
   private readonly titleButton: HTMLButtonElement | null;
   private readonly muteButton: HTMLButtonElement | null;
   private readonly leftHookButton: HTMLButtonElement | null;
   private readonly rightHookButton: HTMLButtonElement | null;
-  private readonly walkRow: HTMLDivElement | null;
-  private readonly walkLeftButton: HTMLButtonElement | null;
-  private readonly walkRightButton: HTMLButtonElement | null;
   private readonly cannonButton: HTMLButtonElement | null;
   private readonly phaseActionButton: HTMLButtonElement | null;
   private readonly holdBindings: readonly HoldButtonBinding[];
-  private readonly walkHoldBindings: readonly HoldButtonBinding[];
   private readonly mediaQuery: MediaQueryList | null;
   private readonly onVisibilityChange: ((visible: boolean) => void) | undefined;
   private readonly unsubscribeI18n: (() => void) | null;
+  private readonly onAimDirection: (direction: Vec2) => void;
 
   private mode: TouchControlsMode;
   private visible = false;
   private lastMuted = false;
   private lastPhaseKind: WorldSnapshot['phase']['kind'] = 'ready';
   private lastIsFinalCleared = false;
+  private activeAimPointerId: number | null = null;
 
   private readonly handleViewportChange = (): void => {
     this.updateVisibility();
@@ -194,25 +209,49 @@ export class TouchControls {
     this.releaseAllHolds();
   };
 
+  private readonly handleDocumentVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.releaseAllHolds();
+    }
+  };
+
+  private readonly handleAimPointerMove = (event: PointerEvent): void => {
+    if (event.pointerId !== this.activeAimPointerId) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.updateAimFromPointer(event);
+  };
+
+  private readonly handleAimPointerEnd = (event: PointerEvent): void => {
+    if (event.pointerId !== this.activeAimPointerId) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.resetAimGesture();
+  };
+
   constructor(options: TouchControlsOptions) {
     this.mode = options.mode;
     this.onVisibilityChange = options.onVisibilityChange;
+    this.onAimDirection = options.onAimDirection;
 
     if (typeof document === 'undefined' || !document.body) {
       this.root = null;
+      this.aimPad = null;
+      this.aimKnob = null;
+      this.aimLabel = null;
       this.pauseButton = null;
       this.restartButton = null;
       this.titleButton = null;
       this.muteButton = null;
       this.leftHookButton = null;
       this.rightHookButton = null;
-      this.walkRow = null;
-      this.walkLeftButton = null;
-      this.walkRightButton = null;
       this.cannonButton = null;
       this.phaseActionButton = null;
       this.holdBindings = [];
-      this.walkHoldBindings = [];
       this.mediaQuery = null;
       this.unsubscribeI18n = null;
       this.visible = shouldShowTouchControls(this.mode, readViewportMetrics(null));
@@ -227,6 +266,18 @@ export class TouchControls {
     const root = document.createElement('div');
     root.className = 'touch-controls-root';
     root.setAttribute('aria-label', 'Touch Controls');
+
+    const aimPad = document.createElement('div');
+    aimPad.id = 'touch-aim-pad';
+    aimPad.className = 'touch-aim-pad';
+    aimPad.setAttribute('role', 'group');
+    const aimLabel = document.createElement('span');
+    aimLabel.className = 'touch-aim-label';
+    const aimKnob = document.createElement('div');
+    aimKnob.className = 'touch-aim-knob';
+    aimKnob.setAttribute('aria-hidden', 'true');
+    aimPad.append(aimLabel, aimKnob);
+    stopCanvasPropagation(aimPad);
 
     const utilityBar = document.createElement('div');
     utilityBar.className = 'touch-utility-bar';
@@ -255,28 +306,6 @@ export class TouchControls {
 
     utilityBar.append(pauseButton, restartButton, titleButton, muteButton);
 
-    const clusterLeft = document.createElement('div');
-    clusterLeft.className = 'touch-cluster-left';
-    stopCanvasPropagation(clusterLeft);
-
-    const walkRow = document.createElement('div');
-    walkRow.className = 'touch-walk-row';
-    walkRow.hidden = true;
-
-    const walkLeft = createHoldButton({
-      id: 'touch-btn-walk-left',
-      className: 'touch-btn touch-btn-walk',
-      onDown: () => options.onWalkLeftChange(true),
-      onUp: () => options.onWalkLeftChange(false),
-    });
-    const walkRight = createHoldButton({
-      id: 'touch-btn-walk-right',
-      className: 'touch-btn touch-btn-walk',
-      onDown: () => options.onWalkRightChange(true),
-      onUp: () => options.onWalkRightChange(false),
-    });
-    walkRow.append(walkLeft.button, walkRight.button);
-
     const leftHook = createHoldButton({
       id: 'touch-btn-left-hook',
       className: 'touch-btn touch-btn-left-hook',
@@ -289,7 +318,6 @@ export class TouchControls {
       onDown: options.onRightHookDown,
       onUp: options.onRightHookUp,
     });
-    clusterLeft.append(walkRow, leftHook.button, rightHook.button);
 
     const clusterRight = document.createElement('div');
     clusterRight.className = 'touch-cluster-right';
@@ -302,7 +330,7 @@ export class TouchControls {
       onUp: options.onCannonUp,
     });
 
-    clusterRight.append(cannon.button);
+    clusterRight.append(leftHook.button, rightHook.button, cannon.button);
 
     const phaseActionButton = createTapButton({
       id: 'touch-btn-phase-action',
@@ -312,29 +340,42 @@ export class TouchControls {
     phaseActionButton.hidden = true;
     stopCanvasPropagation(phaseActionButton);
 
-    root.append(utilityBar, phaseActionButton, clusterLeft, clusterRight);
+    root.append(utilityBar, phaseActionButton, aimPad, clusterRight);
     document.body.append(root);
 
     this.root = root;
+    this.aimPad = aimPad;
+    this.aimKnob = aimKnob;
+    this.aimLabel = aimLabel;
     this.pauseButton = pauseButton;
     this.restartButton = restartButton;
     this.titleButton = titleButton;
     this.muteButton = muteButton;
     this.leftHookButton = leftHook.button;
     this.rightHookButton = rightHook.button;
-    this.walkRow = walkRow;
-    this.walkLeftButton = walkLeft.button;
-    this.walkRightButton = walkRight.button;
     this.cannonButton = cannon.button;
     this.phaseActionButton = phaseActionButton;
-    this.walkHoldBindings = [walkLeft, walkRight];
-    this.holdBindings = [walkLeft, walkRight, leftHook, rightHook, cannon];
+    this.holdBindings = [leftHook, rightHook, cannon];
 
+    aimPad.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.activeAimPointerId !== null) {
+        return;
+      }
+      this.activeAimPointerId = event.pointerId;
+      aimPad.classList.add('is-active');
+      this.updateAimFromPointer(event);
+    });
+    document.addEventListener('pointermove', this.handleAimPointerMove, true);
+    document.addEventListener('pointerup', this.handleAimPointerEnd, true);
+    document.addEventListener('pointercancel', this.handleAimPointerEnd, true);
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.handleViewportChange);
       window.addEventListener('orientationchange', this.handleViewportChange);
       window.addEventListener('blur', this.handleWindowBlur);
     }
+    document.addEventListener('visibilitychange', this.handleDocumentVisibilityChange);
     this.mediaQuery?.addEventListener('change', this.handleViewportChange);
     this.unsubscribeI18n = i18n.onChange(() => {
       this.refreshLabels();
@@ -357,7 +398,6 @@ export class TouchControls {
     const phaseKind = snapshot.phase.kind;
     const isFinalCleared =
       phaseKind === 'cleared' && snapshot.stageIndex + 1 >= snapshot.stageCount;
-    const isWalking = snapshot.robot.walking.kind === 'walking';
 
     const needsLabelRefresh =
       muted !== this.lastMuted ||
@@ -401,15 +441,6 @@ export class TouchControls {
       this.cannonButton.classList.toggle('is-charging', isCharging);
     }
 
-    if (this.walkRow) {
-      this.walkRow.hidden = !isWalking;
-    }
-    if (!isWalking) {
-      for (const binding of this.walkHoldBindings) {
-        binding.release();
-      }
-    }
-
     if (this.phaseActionButton) {
       const showPhaseAction =
         phaseKind === 'paused' ||
@@ -436,17 +467,15 @@ export class TouchControls {
         ? i18n.t('touch.sfxOff')
         : i18n.t('touch.sfxOn');
     }
+    if (this.aimLabel) {
+      this.aimLabel.textContent = i18n.t('touch.aim');
+      this.aimPad?.setAttribute('aria-label', i18n.t('touch.aim'));
+    }
     if (this.leftHookButton) {
       this.leftHookButton.textContent = i18n.t('touch.leftHook');
     }
     if (this.rightHookButton) {
       this.rightHookButton.textContent = i18n.t('touch.rightHook');
-    }
-    if (this.walkLeftButton) {
-      this.walkLeftButton.textContent = i18n.t('touch.walkLeft');
-    }
-    if (this.walkRightButton) {
-      this.walkRightButton.textContent = i18n.t('touch.walkRight');
     }
     if (this.cannonButton) {
       this.cannonButton.textContent = i18n.t('touch.cannon');
@@ -463,6 +492,12 @@ export class TouchControls {
       window.removeEventListener('orientationchange', this.handleViewportChange);
       window.removeEventListener('blur', this.handleWindowBlur);
     }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleDocumentVisibilityChange);
+      document.removeEventListener('pointermove', this.handleAimPointerMove, true);
+      document.removeEventListener('pointerup', this.handleAimPointerEnd, true);
+      document.removeEventListener('pointercancel', this.handleAimPointerEnd, true);
+    }
     this.mediaQuery?.removeEventListener('change', this.handleViewportChange);
     this.unsubscribeI18n?.();
     this.root?.remove();
@@ -472,6 +507,7 @@ export class TouchControls {
     for (const binding of this.holdBindings) {
       binding.release();
     }
+    this.resetAimGesture();
   }
 
   private getPhaseActionLabel(): string {
@@ -501,6 +537,45 @@ export class TouchControls {
     }
     if (changed) {
       this.onVisibilityChange?.(nextVisible);
+    }
+  }
+
+  private updateAimFromPointer(event: PointerEvent): void {
+    if (!this.aimPad || !this.aimKnob) {
+      return;
+    }
+    const bounds = this.aimPad.getBoundingClientRect();
+    const travelRadius = Math.max(
+      1,
+      Math.min(bounds.width, bounds.height) / 2 - this.aimKnob.offsetWidth / 2,
+    );
+    const centerX = bounds.left + bounds.width / 2;
+    const centerY = bounds.top + bounds.height / 2;
+    const rawX = event.clientX - centerX;
+    const rawY = event.clientY - centerY;
+    const rawDistance = Math.hypot(rawX, rawY);
+    const knobScale = rawDistance > travelRadius ? travelRadius / rawDistance : 1;
+    const offsetX = rawX * knobScale;
+    const offsetY = rawY * knobScale;
+
+    this.aimKnob.style.left = `${bounds.width / 2 + offsetX}px`;
+    this.aimKnob.style.top = `${bounds.height / 2 + offsetY}px`;
+
+    const direction = normalizeAimDirection({
+      x: offsetX / travelRadius,
+      y: offsetY / travelRadius,
+    });
+    if (direction) {
+      this.onAimDirection(direction);
+    }
+  }
+
+  private resetAimGesture(): void {
+    this.activeAimPointerId = null;
+    this.aimPad?.classList.remove('is-active');
+    if (this.aimKnob) {
+      this.aimKnob.style.left = '50%';
+      this.aimKnob.style.top = '50%';
     }
   }
 }

@@ -17,9 +17,6 @@ export const ROBOT_RESTITUTION = 0.45;
 export const ROBOT_DENSITY = 0.002;
 export const MAX_ROBOT_SPEED = 620;
 export const SHOULDER_OFFSET = 14;
-export const WALK_DETACH_IMPULSE = 220;
-export const ROBOT_WALK_LINEAR_SPEED = 145;
-export const WALK_ENGAGE_DISTANCE_EPS = 12;
 
 export const SCORE_BREAKABLE = 100;
 export const SCORE_HEAVY_BREAKABLE = 350;
@@ -128,8 +125,7 @@ export const BREAKABLE_AIR_FRICTION = 0.006;
 export const BREAKABLE_RESTITUTION = 0.35;
 export const BREAKABLE_DENSITY = 0.0025;
 
-export const SIGNAL_GRACE_LEFT_MS = 1400;
-export const SIGNAL_GRACE_OTHER_MS = 3200;
+export const SIGNAL_GRACE_MS = 3200;
 export const SIGNAL_RECOVER_RATE = 1.6;
 
 export const STAGE_SPAWN_CLEARANCE = 24;

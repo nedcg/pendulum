@@ -1,9 +1,11 @@
+import type { HookState } from '../game/types';
+
 export const CANNON_MORPH_DEPLOY_SEC = 0.54;
 export const CANNON_MORPH_RETRACT_SEC = 0.34;
 export const CANNON_MORPH_LOCK_THRESHOLD = 0.88;
 export const CANNON_MORPH_LOCK_FLASH_DECAY_SEC = 0.24;
 
-export type CannonMorphTrigger = 'none' | 'dualHook' | 'walkMode';
+export type CannonMorphTrigger = 'none' | 'dualHook';
 
 export interface CannonMorphState {
   readonly progress: number;
@@ -63,13 +65,9 @@ export function createCannonMorphState(): CannonMorphState {
 }
 
 export function resolveCannonMorphTrigger(
-  walkingKind: 'none' | 'walking',
-  leftHookKind: string,
-  rightHookKind: string,
+  leftHookKind: HookState['kind'],
+  rightHookKind: HookState['kind'],
 ): CannonMorphTrigger {
-  if (walkingKind === 'walking') {
-    return 'walkMode';
-  }
   if (leftHookKind === 'anchored' && rightHookKind === 'anchored') {
     return 'dualHook';
   }

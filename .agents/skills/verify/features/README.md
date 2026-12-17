@@ -38,11 +38,11 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Title menu and persistence](./title-menu-and-persistence.md) covers `TitleScene` (`NEW GAME`, `CONTINUE GAME`, `OPTIONS`, `HISTORY`), keyboard and pointer navigation, `localStorage` persistence, and returning to the title screen via `T`.
+- [Title menu and persistence](./title-menu-and-persistence.md) covers `TitleScene` (`NEW GAME`, `CONTINUE GAME`, `TUTORIAL`, `OPTIONS`, `HISTORY`), keyboard and pointer navigation, language and touch-control settings, `localStorage` persistence, and returning to the title screen via `T`.
 - [Boot and ready overlay](./boot-and-ready-overlay.md) covers initial load onto `TitleScene`, entering Stage 1 `ready` (`RIG-09 "PENDULUM"`), the analog HUD gauges (`SECT`, `HULL`, `L-HOOK`, `R-HOOK`, `CANNON`), `#dev-panel-toggle` mounting, and dismissing the ready card.
-- [Harpoons and swinging](./harpoons-and-swinging.md) covers aiming, launching, anchoring, reeling, and retracting left/right harpoon hooks across all four asteroid kinds, plus chain damage (`REPAIR X.Xs`).
+- [Harpoons and swinging](./harpoons-and-swinging.md) covers the aim guide, aiming, launching, anchoring, reeling, and retracting left/right harpoon hooks across all four asteroid kinds, plus chain damage (`REPAIR X.Xs`).
 - [Cannon recoil and breakables](./cannon-recoil-and-breakables.md) covers base, charged, and dual-hook overload shots, piercing, enemy-shot cancellation, `heavyBreakable` deflection, breakable score/heal rewards, and `habited` asteroid disturbance.
 - [Enemies and boss](./enemies-and-boss.md) covers retro enemy tiers and crawler defenders, plus the Stage 3 `RIG-04 "BALLAST"` boss encounter and epilogue.
-- [Stage navigation and controls](./stage-navigation-and-controls.md) covers switching stages `1`-`3`, pausing with `P`/`Escape`, returning to title with `T`, restarting with `R` (including Stage 3 boss checkpoint), toggling SFX mute with `M`, and persistence boundaries.
+- [Stage navigation and controls](./stage-navigation-and-controls.md) covers switching stages `1`-`3`, pausing with `P`/`Escape`, on-screen touch controls, returning to title with `T`, restarting with `R` (including Stage 3 boss checkpoint), toggling SFX mute with `M`, and persistence boundaries.
 - [Hazards and retry](./hazards-and-retry.md) covers viewport-edge signal drain (`SIGNAL LOST`), hull destruction (`HULL DESTROYED`), and retrying via `R`, `Space`, or `Enter` (or returning to title via `T`).
-- [Dev panel](./dev-panel.md) covers toggling `#dev-panel` in `PlayScene`, tuning all 7 live sliders, and resetting defaults.
+- [Dev panel](./dev-panel.md) covers toggling `#dev-panel` in `PlayScene`, tuning all 10 live sliders, and resetting defaults.
