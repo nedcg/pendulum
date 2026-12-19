@@ -171,6 +171,8 @@
   "orientation.continueAnyway": "Seguir en vertical",
   "orientation.fullscreenTitle": "PANTALLA COMPLETA",
   "orientation.fullscreenBody": "Se recomienda la pantalla completa en dispositivos compactos en horizontal.",
+  "orientation.installTitle": "JUEGA DESDE LA PANTALLA DE INICIO",
+  "orientation.installBody": "En Safari, toca Compartir > Agregar a pantalla de inicio y abre IRON HULL desde su ícono.",
   "orientation.fullscreenAction": "ENTRAR EN PANTALLA COMPLETA",
   "orientation.fullscreenContinue": "CONTINUAR EN VENTANA",
   "orientation.fullscreenError": "No se pudo activar la pantalla completa: {error}",

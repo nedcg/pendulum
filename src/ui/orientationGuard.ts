@@ -8,6 +8,15 @@ import {
 export const PORTRAIT_PROMPT_MAX_WIDTH = 720;
 export const PORTRAIT_PROMPT_COARSE_MAX_WIDTH = 960;
 
+export interface StandaloneDisplaySignals {
+  readonly displayModeStandalone: boolean;
+  readonly appleStandalone: boolean;
+}
+
+export function isStandaloneDisplayMode(signals: StandaloneDisplaySignals): boolean {
+  return signals.displayModeStandalone || signals.appleStandalone;
+}
+
 export function shouldPromptLandscape(viewport: ViewportMetrics): boolean {
   if (viewport.width >= viewport.height) {
     return false;
@@ -18,8 +27,12 @@ export function shouldPromptLandscape(viewport: ViewportMetrics): boolean {
   );
 }
 
-export function shouldRequestLandscapeFullscreen(viewport: ViewportMetrics): boolean {
+export function shouldRequestLandscapeFullscreen(
+  viewport: ViewportMetrics,
+  signals: StandaloneDisplaySignals = { displayModeStandalone: false, appleStandalone: false },
+): boolean {
   return (
+    !isStandaloneDisplayMode(signals) &&
     viewport.width > viewport.height &&
     viewport.coarsePointer &&
     (viewport.width <= SMALL_SCREEN_MAX_WIDTH || viewport.height <= SMALL_SCREEN_MAX_HEIGHT)
@@ -35,7 +48,7 @@ type OrientationPresentation =
   | { readonly kind: 'portrait'; readonly error: string | null }
   | {
       readonly kind: 'landscape';
-      readonly phase: 'requesting' | 'fullscreen' | 'windowed';
+      readonly phase: 'requesting' | 'fullscreen' | 'windowed' | 'install';
     }
   | {
       readonly kind: 'landscape';
@@ -91,6 +104,31 @@ function readViewportMetrics(mediaQuery: MediaQueryList | null): ViewportMetrics
     height: window.innerHeight,
     coarsePointer: mediaQuery ? mediaQuery.matches : false,
   };
+}
+
+function readStandaloneDisplaySignals(): StandaloneDisplaySignals {
+  return {
+    displayModeStandalone:
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches,
+    appleStandalone:
+      typeof navigator !== 'undefined' &&
+      'standalone' in navigator &&
+      navigator.standalone === true,
+  };
+}
+
+function isIPhoneSafari(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const userAgent = navigator.userAgent;
+  return (
+    /iPhone/.test(userAgent) &&
+    /Safari/.test(userAgent) &&
+    !/CriOS|FxiOS|EdgiOS|OPiOS/.test(userAgent)
+  );
 }
 
 function getErrorMessage(error: unknown): string {
@@ -334,7 +372,8 @@ export class OrientationGuard {
   isActive(): boolean {
     return (
       this.state.kind === 'portrait' ||
-      (this.state.kind === 'landscape' && this.state.phase === 'blocked')
+      (this.state.kind === 'landscape' &&
+        (this.state.phase === 'blocked' || this.state.phase === 'install'))
     );
   }
 
@@ -356,11 +395,15 @@ export class OrientationGuard {
   private refreshLabels(): void {
     if (this.state.kind === 'landscape') {
       if (this.titleEl) {
-        this.titleEl.textContent = i18n.t('orientation.fullscreenTitle');
+        this.titleEl.textContent = i18n.t(
+          this.state.phase === 'install' ? 'orientation.installTitle' : 'orientation.fullscreenTitle',
+        );
       }
       if (this.bodyEl) {
         this.bodyEl.textContent = [
-          i18n.t('orientation.fullscreenBody'),
+          i18n.t(
+            this.state.phase === 'install' ? 'orientation.installBody' : 'orientation.fullscreenBody',
+          ),
           this.state.phase === 'blocked' ? this.state.error : null,
         ]
           .filter((line): line is string => line !== null)
@@ -368,6 +411,7 @@ export class OrientationGuard {
       }
       if (this.fullscreenButton) {
         this.fullscreenButton.textContent = i18n.t('orientation.fullscreenAction');
+        this.fullscreenButton.hidden = this.state.phase === 'install';
       }
       if (this.dismissButton) {
         this.dismissButton.textContent = i18n.t('orientation.fullscreenContinue');
@@ -390,6 +434,7 @@ export class OrientationGuard {
     }
     if (this.fullscreenButton) {
       this.fullscreenButton.textContent = i18n.t('orientation.rotateAction');
+      this.fullscreenButton.hidden = false;
     }
     if (this.dismissButton) {
       this.dismissButton.textContent = i18n.t('orientation.continueAnyway');
@@ -425,7 +470,9 @@ export class OrientationGuard {
   }
 
   private async requestLandscapeFullscreen(): Promise<void> {
-    if (!shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+    if (
+      !shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery), readStandaloneDisplaySignals())
+    ) {
       this.updateState();
       return;
     }
@@ -433,7 +480,9 @@ export class OrientationGuard {
 
     try {
       await this.requestDocumentFullscreen();
-      if (!shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+      if (
+        !shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery), readStandaloneDisplaySignals())
+      ) {
         this.updateState();
         return;
       }
@@ -447,7 +496,7 @@ export class OrientationGuard {
         });
       }
     } catch (error) {
-      if (shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+      if (shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery), readStandaloneDisplaySignals())) {
         this.commitState({
           kind: 'landscape',
           phase: 'blocked',
@@ -459,7 +508,7 @@ export class OrientationGuard {
   }
 
   private async requestDocumentFullscreen(): Promise<void> {
-    if (document.fullscreenElement) {
+    if (document.fullscreenElement || isStandaloneDisplayMode(readStandaloneDisplaySignals())) {
       return;
     }
     const root = document.documentElement;
@@ -486,7 +535,7 @@ export class OrientationGuard {
     }
 
     this.dismissedInPortrait = false;
-    if (shouldRequestLandscapeFullscreen(viewport)) {
+    if (shouldRequestLandscapeFullscreen(viewport, readStandaloneDisplaySignals())) {
       if (document.fullscreenElement) {
         this.commitState({ kind: 'landscape', phase: 'fullscreen' });
       } else if (this.state.kind === 'landscape') {
@@ -499,6 +548,8 @@ export class OrientationGuard {
         } else {
           this.refreshLabels();
         }
+      } else if (isIPhoneSafari()) {
+        this.commitState({ kind: 'landscape', phase: 'install' });
       } else {
         void this.requestLandscapeFullscreen();
       }

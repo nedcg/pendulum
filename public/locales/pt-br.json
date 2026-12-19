@@ -171,6 +171,8 @@
   "orientation.continueAnyway": "Continuar em retrato",
   "orientation.fullscreenTitle": "TELA CHEIA",
   "orientation.fullscreenBody": "A tela cheia é recomendada em dispositivos compactos na horizontal.",
+  "orientation.installTitle": "JOGUE PELA TELA DE INÍCIO",
+  "orientation.installBody": "No Safari, toque em Compartilhar > Adicionar à Tela de Início e abra IRON HULL pelo ícone.",
   "orientation.fullscreenAction": "ENTRAR EM TELA CHEIA",
   "orientation.fullscreenContinue": "CONTINUAR EM JANELA",
   "orientation.fullscreenError": "Não foi possível ativar a tela cheia: {error}",

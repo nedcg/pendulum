@@ -184,6 +184,9 @@ export const DEFAULT_EN_MESSAGES = {
   'orientation.continueAnyway': 'Continue in portrait',
   'orientation.fullscreenTitle': 'FULLSCREEN',
   'orientation.fullscreenBody': 'Fullscreen is recommended for compact landscape screens.',
+  'orientation.installTitle': 'PLAY FROM HOME SCREEN',
+  'orientation.installBody':
+    'In Safari, tap Share > Add to Home Screen, then open IRON HULL from its icon.',
   'orientation.fullscreenAction': 'ENTER FULLSCREEN',
   'orientation.fullscreenContinue': 'CONTINUE WINDOWED',
   'orientation.fullscreenError': 'Fullscreen failed: {error}',
