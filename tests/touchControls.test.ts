@@ -292,10 +292,10 @@ describe('OrientationGuard', () => {
   });
 
   it('offers Home Screen guidance instead of requesting fullscreen in an iPhone Safari tab', () => {
-    const { requestFullscreen, elements } = stubOrientationBrowser({
-      displayModeStandalone: false,
-      appleStandalone: false,
-    });
+    const { requestFullscreen, elements } = stubOrientationBrowser(
+      { displayModeStandalone: false, appleStandalone: false },
+      { fullscreenAvailable: false },
+    );
     const guard = new OrientationGuard();
     const body = elements.find((element) => element.id === 'orientation-guard-body');
     const fullscreenButton = elements.find((element) => element.id === 'orientation-fullscreen-btn');
@@ -303,17 +303,26 @@ describe('OrientationGuard', () => {
 
     expect(guard.isActive()).toBe(true);
     expect(body?.textContent).toContain('Share > Add to Home Screen');
-    expect(fullscreenButton?.hidden).toBe(true);
+    expect(fullscreenButton).toBeUndefined();
     expect(requestFullscreen).not.toHaveBeenCalled();
     dismissButton?.dispatchEvent(new Event('click'));
     expect(guard.isActive()).toBe(false);
     guard.destroy();
   });
 
+  it('uses the fullscreen API when the browser exposes it', () => {
+    const { requestFullscreen } = stubOrientationBrowser(
+      { displayModeStandalone: false, appleStandalone: false },
+    );
+    const guard = new OrientationGuard();
+
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+    guard.destroy();
+  });
+
   it('keeps the fullscreen request on compact iPad screens', async () => {
     const { requestFullscreen } = stubOrientationBrowser(
       { displayModeStandalone: false, appleStandalone: false },
-      'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
     );
     const guard = new OrientationGuard();
 
@@ -340,7 +349,7 @@ class StubElement extends EventTarget {
 
 function stubOrientationBrowser(
   signals: { displayModeStandalone: boolean; appleStandalone: boolean },
-  userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
+  options: { fullscreenAvailable?: boolean; appleStandaloneAvailable?: boolean } = {},
 ) {
   const elements: StubElement[] = [];
   const createElement = (): StubElement => {
@@ -349,9 +358,10 @@ function stubOrientationBrowser(
     return element;
   };
   const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+  const documentElement = options.fullscreenAvailable === false ? {} : { requestFullscreen };
   const document = Object.assign(new EventTarget(), {
     body: createElement(),
-    documentElement: { requestFullscreen },
+    documentElement,
     fullscreenElement: null,
     createElement,
     createElementNS: createElement,
@@ -367,10 +377,10 @@ function stubOrientationBrowser(
 
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', window);
-  vi.stubGlobal('navigator', {
-    userAgent,
-    standalone: signals.appleStandalone,
-  });
+  vi.stubGlobal(
+    'navigator',
+    options.appleStandaloneAvailable === false ? {} : { standalone: signals.appleStandalone },
+  );
   vi.stubGlobal('screen', {});
   return { requestFullscreen, elements, window };
 }

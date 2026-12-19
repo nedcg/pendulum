@@ -1,6 +1,6 @@
 # Stage navigation and controls
 
-Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`. On-screen touch controls provide a circular aim pad on the left, both hooks and the cannon in a right-side action cluster, plus pause, restart, title, mute, and phase actions when enabled in `OPTIONS` or detected automatically on a compact screen or coarse pointer.
+Players can jump directly to any of the three stages with keys `1`, `2`, and `3`, pause and resume live play with `P` or `Escape`, return to `TitleScene` with `T` from non-playing overlays, restart the current stage (or Stage 3 boss checkpoint) with `R`, toggle procedural Web Audio sound effects with `M`, and toggle the Development Panel with `` ` ``, `F2`, or `#dev-panel-toggle`. On-screen touch controls provide a circular aim pad on the left, both hooks and the cannon in a right-side action cluster, plus pause, restart, title, mute, and phase actions when enabled in `OPTIONS` or detected automatically on a compact screen or coarse pointer. On iPhone, add IRON HULL to the Home Screen and launch its icon to play without Safari's browser controls.
 
 ## Sub-features
 
@@ -12,6 +12,7 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - `dev-panel-shortcut` toggles `#dev-panel` visibility via `` ` ``, `F2`, or `#dev-panel-toggle`.
 - `touch-aim-pad` aims by dragging the left circular pad; its knob recenters on release while the last aim direction remains active.
 - `touch-control-buttons` groups both hook controls and the cannon on the right, with pause, restart, title, mute, and phase-action controls retained.
+- `iphone-safari-home-screen` opens IRON HULL without Safari's browser controls after the player adds it to the iPhone Home Screen and launches its icon. A regular Safari tab shows the installation steps when page fullscreen is unavailable.
 
 ## How to get to it (user POV)
 
@@ -23,6 +24,7 @@ Players can jump directly to any of the three stages with keys `1`, `2`, and `3`
 - Press `` ` `` or `F2`, or click the top-right `DEV` button, to toggle the Development Panel.
 - Set `TOUCH CONTROLS` to `ON` in `TitleScene` `OPTIONS`, or use `AUTO` on a compact screen or coarse-pointer device, to show on-screen controls.
 - On a compact landscape screen, drag the lower-left `AIM` pad to aim and use the lower-right cluster for both hooks and the cannon.
+- In iPhone Safari, tap **Share**, choose **Add to Home Screen**, then open IRON HULL from its icon.
 
 ## Driving it with agent-browser
 
@@ -66,6 +68,9 @@ Preconditions:
   11. Set the viewport to `390x844`, then `844x390`. Confirm portrait still shows `ROTATE DEVICE` and `FULLSCREEN & ROTATE`. Confirm compact landscape attempts fullscreen again.
   12. Verify physical orientation on a mobile device or simulator.
 - **Verify desktop landscape stays windowed.** Disable coarse-pointer emulation and set the viewport to `1280x720`. Confirm the OrientationGuard stays hidden and the browser remains windowed.
+- **Emulate the iPhone Safari tab fallback.** Set the viewport to `844x390`. Run `agent-browser --session pendulum-<run-id> eval "(() => { const media = Object.getPrototypeOf(matchMedia('(pointer: coarse)')); Object.defineProperty(media, 'matches', { configurable: true, get() { return this.media.includes('(pointer: coarse)'); } }); Object.defineProperty(Object.getPrototypeOf(navigator), 'standalone', { configurable: true, get() { return false; } }); Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: undefined }); window.dispatchEvent(new Event('resize')); })()"`. Wait for `#orientation-guard` to appear and capture `/tmp/pendulum-verify-evidence/<run-id>/safari-tab-install-guidance.png`. Confirm the title is `PLAY FROM HOME SCREEN` and the body gives the Share and Add to Home Screen steps.
+- **Emulate an iPhone Home Screen launch.** Run `agent-browser --session pendulum-<run-id> eval "(() => { const media = Object.getPrototypeOf(matchMedia('(display-mode: standalone)')); Object.defineProperty(media, 'matches', { configurable: true, get() { return this.media.includes('(pointer: coarse)') || this.media.includes('(display-mode: standalone)'); } }); window.dispatchEvent(new Event('resize')); })()"`. Confirm `matchMedia('(display-mode: standalone)').matches` is true, `#orientation-guard` is hidden, and `document.fullscreenElement` is `null`. Capture `/tmp/pendulum-verify-evidence/<run-id>/standalone-landscape.png`. This emulates app display mode in Chromium. It does not test iPhone Safari or Home Screen installation.
+- **Verify on iPhone Safari.** On an iPhone, open the deployed site in Safari, tap **Share**, choose **Add to Home Screen**, and launch IRON HULL from its new icon in landscape. Confirm Safari's browser controls are absent and the OrientationGuard is hidden. Rotate to portrait and confirm `ROTATE DEVICE` appears. Return to the regular Safari tab in landscape and confirm the Home Screen installation guidance appears. Capture screenshots on the device and record the iOS version. This route requires an iPhone and cannot run in `agent-browser`.
 - **Verify zero runtime errors.** Run `agent-browser --session pendulum-<run-id> errors`. Output reports no uncaught exceptions.
 
 ## Gotchas
@@ -73,3 +78,5 @@ Preconditions:
 - Audio mute state (`M`) and active stage progress persist in `localStorage` across page reloads and `TitleScene` round-trips, whereas Dev Panel parameters live only in memory for the current `PlayScene` session (they persist across stage switches `1`/`2`/`3` and restarts `R`, but reset when reloading or leaving `PlayScene`).
 - Pressing `T` returns to `TitleScene` only from `ready`, `paused`, `dead`, or `cleared` — not directly during active `playing` (pause first with `P` or `Escape`).
 - Pressing `R` resets the current stage index (and restarts at the boss checkpoint if already on the Stage 3 boss encounter); press `3` to force a full Stage 3 reset from the start.
+- iPhone Safari cannot make an ordinary tab fullscreen. Add IRON HULL to the Home Screen and launch its icon for the full-screen web app.
+- Chromium display-mode emulation checks the app's standalone behavior but does not verify Safari's browser controls or iPhone installation.

@@ -119,16 +119,16 @@ function readStandaloneDisplaySignals(): StandaloneDisplaySignals {
   };
 }
 
-function isIPhoneSafari(): boolean {
-  if (typeof navigator === 'undefined') {
-    return false;
+function getFullscreenRequestElement(): HTMLElement | null {
+  if (typeof document === 'undefined') {
+    return null;
   }
-  const userAgent = navigator.userAgent;
-  return (
-    /iPhone/.test(userAgent) &&
-    /Safari/.test(userAgent) &&
-    !/CriOS|FxiOS|EdgiOS|OPiOS/.test(userAgent)
-  );
+  const root = document.documentElement;
+  return typeof root?.requestFullscreen === 'function' ? root : null;
+}
+
+function supportsAppleStandaloneInstallation(): boolean {
+  return typeof navigator !== 'undefined' && 'standalone' in navigator;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -308,8 +308,7 @@ export class OrientationGuard {
     const actions = document.createElement('div');
     actions.className = 'orientation-guard-actions';
 
-    const canRequestFullscreen =
-      typeof document.documentElement?.requestFullscreen === 'function';
+    const canRequestFullscreen = getFullscreenRequestElement() !== null;
     const canLockOrientation = getLockableOrientation() !== null;
 
     let fullscreenButton: HTMLButtonElement | null = null;
@@ -511,8 +510,8 @@ export class OrientationGuard {
     if (document.fullscreenElement || isStandaloneDisplayMode(readStandaloneDisplaySignals())) {
       return;
     }
-    const root = document.documentElement;
-    if (typeof root?.requestFullscreen !== 'function') {
+    const root = getFullscreenRequestElement();
+    if (!root) {
       throw new Error(i18n.t('orientation.fullscreenUnavailable'));
     }
     await root.requestFullscreen();
@@ -548,7 +547,10 @@ export class OrientationGuard {
         } else {
           this.refreshLabels();
         }
-      } else if (isIPhoneSafari()) {
+      } else if (
+        getFullscreenRequestElement() === null &&
+        supportsAppleStandaloneInstallation()
+      ) {
         this.commitState({ kind: 'landscape', phase: 'install' });
       } else {
         void this.requestLandscapeFullscreen();
