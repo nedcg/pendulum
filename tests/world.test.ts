@@ -61,7 +61,6 @@ import {
 import {
   createAsteroidId,
   createEnemyId,
-  type HealthDropId,
   type InputFrame,
   type StageDefinition,
   type WorldEvent,
@@ -1556,7 +1555,7 @@ describe('GameWorld', () => {
     }
     const hpBeforeBreakable = world.getSnapshot().robot.hp;
 
-    // Shatter breakable asteroid -> +SCORE_BREAKABLE and a collectible drop.
+    // Shatter breakable asteroid -> +SCORE_BREAKABLE and +HEAL_BREAKABLE
     const bPos = world.getSnapshot().asteroids.find((a) => a.id === breakId)?.position ?? {
       x: 250,
       y: 360,
@@ -1567,23 +1566,22 @@ describe('GameWorld', () => {
       toggleRightHook: false,
       fireCannon: true,
     });
-    let spawnedDrop: Extract<WorldEvent, { kind: 'healthDropSpawned' }> | undefined;
+    let healedEvent: Extract<WorldEvent, { kind: 'robotHealed' }> | undefined;
     for (let i = 0; i < 30; i++) {
       const evs = world.step(idleInput(bPos));
       const found = evs.find(
-        (e): e is Extract<WorldEvent, { kind: 'healthDropSpawned' }> =>
-          e.kind === 'healthDropSpawned',
+        (e): e is Extract<WorldEvent, { kind: 'robotHealed' }> => e.kind === 'robotHealed',
       );
       if (found) {
-        spawnedDrop = found;
+        healedEvent = found;
         break;
       }
     }
-    expect(spawnedDrop?.amount).toBe(HEAL_BREAKABLE);
-    expect(world.getSnapshot().robot.hp).toBe(hpBeforeBreakable);
-    expect(
-      world.collectHealthDrop(spawnedDrop!.id).some((event) => event.kind === 'robotHealed'),
-    ).toBe(true);
+    expect(healedEvent).toBeDefined();
+    expect(healedEvent?.amount).toBe(HEAL_BREAKABLE);
+    expect(world.getSnapshot().robot.hp).toBe(
+      Math.min(ROBOT_MAX_HP, hpBeforeBreakable + HEAL_BREAKABLE),
+    );
     expect(world.getSnapshot().score).toBe(SCORE_ENEMY + SCORE_BREAKABLE);
 
     // Wait cooldown then shatter heavyBreakable with overload -> capped at ROBOT_MAX_HP
@@ -1610,14 +1608,10 @@ describe('GameWorld', () => {
     };
     const hpBeforeHeavy = world.getSnapshot().robot.hp;
     world.step(idleInput(hPos));
-    let heavyDropId: HealthDropId | undefined;
     for (let i = 0; i < 35; i++) {
-      const events = world.step(idleInput(hPos));
-      heavyDropId ??= events.find((event) => event.kind === 'healthDropSpawned')?.id;
+      world.step(idleInput(hPos));
       if (!world.getSnapshot().asteroids.some((a) => a.id === heavyId)) break;
     }
-    expect(heavyDropId).toBeDefined();
-    world.collectHealthDrop(heavyDropId!);
     expect(world.getSnapshot().robot.hp).toBe(
       Math.min(ROBOT_MAX_HP, hpBeforeHeavy + HEAL_HEAVY_BREAKABLE),
     );

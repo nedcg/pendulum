@@ -1,7 +1,6 @@
 export type AsteroidId = string & { readonly __brand: 'AsteroidId' };
 export type ProjectileId = string & { readonly __brand: 'ProjectileId' };
 export type EnemyId = string & { readonly __brand: 'EnemyId' };
-export type HealthDropId = string & { readonly __brand: 'HealthDropId' };
 
 export function isAsteroidId(value: string): value is AsteroidId {
   return value.length > 0;
@@ -32,17 +31,6 @@ export function isEnemyId(value: string): value is EnemyId {
 export function createEnemyId(value: string): EnemyId {
   if (!isEnemyId(value)) {
     throw new Error('EnemyId must be a non-empty string');
-  }
-  return value;
-}
-
-export function isHealthDropId(value: string): value is HealthDropId {
-  return value.length > 0;
-}
-
-export function createHealthDropId(value: string): HealthDropId {
-  if (!isHealthDropId(value)) {
-    throw new Error('HealthDropId must be a non-empty string');
   }
   return value;
 }
@@ -126,50 +114,6 @@ export interface ArenaBounds {
   readonly maxX: number;
   readonly minY: number;
   readonly maxY: number;
-}
-
-export type PlanetConfig =
-  | {
-      readonly kind: 'planet';
-      readonly id: string;
-      readonly x: number;
-      readonly y: number;
-      readonly radius: number;
-      readonly color: number;
-      readonly ring?: boolean;
-    }
-  | {
-      readonly kind: 'moon';
-      readonly id: string;
-      readonly x: number;
-      readonly y: number;
-      readonly radius: number;
-      readonly color: number;
-      readonly orbitRadius: number;
-    };
-
-export type ObstacleConfig =
-  | {
-      readonly kind: 'minefield';
-      readonly id: string;
-      readonly x: number;
-      readonly y: number;
-      readonly radius: number;
-      readonly count: number;
-    }
-  | {
-      readonly kind: 'bulkhead';
-      readonly id: string;
-      readonly x: number;
-      readonly y: number;
-      readonly width: number;
-      readonly height: number;
-    };
-
-export interface HealthDropSpawnConfig {
-  readonly amount: number;
-  readonly radius: number;
-  readonly lifetimeMs: number;
 }
 
 export type BossAttackPattern = 'aimedVolley' | 'radialFlak' | 'heavyShell';
@@ -278,7 +222,6 @@ export type AsteroidConfig =
       readonly x: number;
       readonly y: number;
       readonly radius: number;
-      readonly healthDrop?: HealthDropSpawnConfig;
     }
   | {
       readonly id: AsteroidId;
@@ -288,7 +231,6 @@ export type AsteroidConfig =
       readonly radius: number;
       readonly defenderHp: number;
       readonly defenderFireIntervalMs: number;
-      readonly healthDrop?: HealthDropSpawnConfig;
     }
   | {
       readonly id: AsteroidId;
@@ -297,7 +239,6 @@ export type AsteroidConfig =
       readonly y: number;
       readonly radius: number;
       readonly hp: number;
-      readonly healthDrop?: HealthDropSpawnConfig;
     }
   | {
       readonly id: AsteroidId;
@@ -306,7 +247,6 @@ export type AsteroidConfig =
       readonly y: number;
       readonly radius: number;
       readonly hp: number;
-      readonly healthDrop?: HealthDropSpawnConfig;
     };
 
 export interface EnemyConfig {
@@ -318,7 +258,6 @@ export interface EnemyConfig {
   readonly fireIntervalMs: number;
   readonly tier?: EnemyTier;
   readonly archetype?: EnemyArchetype;
-  readonly healthDrop?: HealthDropSpawnConfig;
 }
 
 export interface StageDefinition {
@@ -330,8 +269,6 @@ export interface StageDefinition {
   readonly finishLineX: number;
   readonly asteroids: readonly AsteroidConfig[];
   readonly enemies: readonly EnemyConfig[];
-  readonly planets?: readonly PlanetConfig[];
-  readonly obstacles?: readonly ObstacleConfig[];
   readonly boss?: BossConfig;
 }
 
@@ -360,24 +297,6 @@ export interface AsteroidSnapshot {
   readonly hp: number;
   readonly maxHp: number;
   readonly disturbed?: boolean;
-}
-
-export type PlanetSnapshot = PlanetConfig & {
-  readonly position: Vec2;
-};
-
-export type ObstacleSnapshot = ObstacleConfig & {
-  readonly position: Vec2;
-};
-
-export interface HealthDropSnapshot {
-  readonly id: HealthDropId;
-  readonly position: Vec2;
-  readonly velocity: Vec2;
-  readonly amount: number;
-  readonly radius: number;
-  readonly remainingMs: number;
-  readonly lifetimeMs: number;
 }
 
 export type ProjectileOwner = 'player' | 'enemy';
@@ -467,7 +386,6 @@ export type WorldEvent =
       readonly radius: number;
       readonly scoreAwarded: number;
       readonly healAwarded: number;
-      readonly healthDropId: HealthDropId | undefined;
     }
   | {
       readonly kind: 'enemyFired';
@@ -492,24 +410,6 @@ export type WorldEvent =
       readonly scoreAwarded: number;
       readonly overloadKill: boolean;
       readonly overloadBonusAwarded: number;
-      readonly healthDropId: HealthDropId | undefined;
-    }
-  | {
-      readonly kind: 'healthDropSpawned';
-      readonly id: HealthDropId;
-      readonly position: Vec2;
-      readonly amount: number;
-    }
-  | {
-      readonly kind: 'healthDropCollected';
-      readonly id: HealthDropId;
-      readonly amount: number;
-      readonly position: Vec2;
-    }
-  | {
-      readonly kind: 'healthDropExpired';
-      readonly id: HealthDropId;
-      readonly position: Vec2;
     }
   | {
       readonly kind: 'robotDamaged';
@@ -601,10 +501,7 @@ export interface WorldSnapshot {
   readonly effectiveScrollSpeed: number;
   readonly robot: RobotSnapshot;
   readonly asteroids: readonly AsteroidSnapshot[];
-  readonly planets: readonly PlanetSnapshot[];
-  readonly obstacles: readonly ObstacleSnapshot[];
   readonly enemies: readonly EnemySnapshot[];
-  readonly healthDrops: readonly HealthDropSnapshot[];
   readonly boss: BossSnapshot | null;
   readonly projectiles: readonly ProjectileSnapshot[];
   readonly finishLineX: number;
