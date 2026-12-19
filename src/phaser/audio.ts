@@ -186,6 +186,10 @@ export class GameAudio {
         case 'enemyDestroyed':
           this.playEnemyDestroyed(ctx);
           break;
+        case 'healthDropSpawned':
+        case 'healthDropCollected':
+        case 'healthDropExpired':
+          break;
         case 'robotDamaged':
           this.playRobotDamaged(ctx);
           break;

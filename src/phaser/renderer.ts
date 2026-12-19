@@ -279,6 +279,54 @@ function positiveMod(value: number, modulus: number): number {
 }
 
 export class WorldRenderer {
+  private drawPlanetsAndObstacles(
+    g: Phaser.GameObjects.Graphics,
+    snapshot: WorldSnapshot,
+    timeMs: number,
+  ): void {
+    for (const planet of snapshot.planets) {
+      g.fillStyle(planet.color, 0.88);
+      g.fillCircle(planet.position.x, planet.position.y, planet.radius);
+      g.lineStyle(3, 0xb7c6d6, 0.36);
+      g.strokeCircle(planet.position.x, planet.position.y, planet.radius + 3);
+      if (planet.kind === 'planet' && planet.ring) {
+        g.lineStyle(3, 0xd6b56a, 0.45);
+        g.strokeEllipse(planet.position.x, planet.position.y, planet.radius * 2.5, planet.radius * 0.62);
+      } else if (planet.kind === 'moon') {
+        g.lineStyle(1.5, 0xcbd5e1, 0.28);
+        g.strokeCircle(planet.position.x, planet.position.y, planet.orbitRadius);
+      }
+    }
+    for (const obstacle of snapshot.obstacles) {
+      if (obstacle.kind === 'minefield') {
+        const count = Math.max(1, obstacle.count);
+        for (let i = 0; i < count; i++) {
+          const angle = (i / count) * Phaser.Math.TAU + timeMs * 0.0001;
+          const x = obstacle.position.x + Math.cos(angle) * obstacle.radius * 0.7;
+          const y = obstacle.position.y + Math.sin(angle) * obstacle.radius * 0.7;
+          g.fillStyle(0xd97706, 0.88);
+          g.fillCircle(x, y, 7);
+          g.lineStyle(1.2, 0xfef3c7, 0.7);
+          g.strokeCircle(x, y, 10);
+        }
+      } else {
+        g.fillStyle(0x334155, 0.85);
+        g.fillRect(
+          obstacle.position.x - obstacle.width / 2,
+          obstacle.position.y - obstacle.height / 2,
+          obstacle.width,
+          obstacle.height,
+        );
+        g.lineStyle(2, 0x94a3b8, 0.8);
+        g.strokeRect(
+          obstacle.position.x - obstacle.width / 2,
+          obstacle.position.y - obstacle.height / 2,
+          obstacle.width,
+          obstacle.height,
+        );
+      }
+    }
+  }
   private readonly bgGraphics: Phaser.GameObjects.Graphics;
   private readonly worldGraphics: Phaser.GameObjects.Graphics;
   private readonly overlayGraphics: Phaser.GameObjects.Graphics;
@@ -511,6 +559,14 @@ export class WorldRenderer {
           break;
         case 'enemyDestroyed':
           this.spawnEnemyExplosion(event.position, event.radius, event.tier, event.overloadKill);
+          break;
+        case 'healthDropSpawned':
+          this.spawnRadialSparks(event.position, COLOR_HEAL, 8, 90, 0.3);
+          break;
+        case 'healthDropCollected':
+          this.spawnRadialSparks(event.position, COLOR_HEAL, 12, 170, 0.4);
+          break;
+        case 'healthDropExpired':
           break;
         case 'robotDamaged':
           this.particles.push({
@@ -972,6 +1028,7 @@ export class WorldRenderer {
     if (!inBossArena) {
       this.drawFinishLine(g, snapshot.finishLineX, timeMs);
     }
+    this.drawPlanetsAndObstacles(g, snapshot, timeMs);
 
     const leftHookHead = this.drawHookChain(
       g,
@@ -994,6 +1051,16 @@ export class WorldRenderer {
 
     for (const enemy of snapshot.enemies) {
       this.drawEnemy(g, enemy, timeMs);
+    }
+    for (const drop of snapshot.healthDrops) {
+      const pulse = 1 + 0.14 * Math.sin(timeMs * 0.008 + drop.id.length);
+      g.lineStyle(2.5, 0x86efac, 0.85);
+      g.strokeCircle(drop.position.x, drop.position.y, drop.radius * pulse);
+      g.fillStyle(0x22c55e, 0.9);
+      g.fillCircle(drop.position.x, drop.position.y, drop.radius * 0.68);
+      g.lineStyle(1.4, 0xd1fae5, 0.9);
+      g.lineBetween(drop.position.x - 5, drop.position.y, drop.position.x + 5, drop.position.y);
+      g.lineBetween(drop.position.x, drop.position.y - 5, drop.position.x, drop.position.y + 5);
     }
 
     if (snapshot.boss !== null) {

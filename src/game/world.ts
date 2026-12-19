@@ -116,6 +116,7 @@ import {
 import { buildStageWithDevParams, STAGES } from './stages';
 import {
   createEnemyId,
+  createHealthDropId,
   createProjectileId,
   type ArenaBounds,
   type AsteroidConfig,
@@ -134,6 +135,9 @@ import {
   type EnemyId,
   type EnemySnapshot,
   type EnemyTier,
+  type HealthDropId,
+  type HealthDropSnapshot,
+  type HealthDropSpawnConfig,
   type HookHand,
   type HookState,
   type InputFrame,
@@ -308,6 +312,7 @@ interface AsteroidEntity {
   disturbed: boolean;
   readonly defenderHp: number;
   readonly defenderFireIntervalMs: number;
+  readonly healthDrop: HealthDropSpawnConfig | undefined;
 }
 
 type EnemyMotion =
@@ -335,6 +340,7 @@ interface EnemyEntity {
   readonly phaseOffset: number;
   disabledMs: number;
   disabledDurationMs: number;
+  readonly healthDrop: HealthDropSpawnConfig | undefined;
 }
 
 interface ProjectileEntity {
@@ -348,6 +354,16 @@ interface ProjectileEntity {
   readonly chargeTier: CannonChargeTier;
   remainingMs: number;
   readonly hitIds: Set<string>;
+}
+
+interface HealthDropEntity {
+  readonly id: HealthDropId;
+  position: Vec2;
+  velocity: Vec2;
+  readonly amount: number;
+  readonly radius: number;
+  remainingMs: number;
+  readonly lifetimeMs: number;
 }
 
 interface BossEntity {
@@ -406,6 +422,8 @@ export class GameWorld {
   private asteroids = new Map<AsteroidId, AsteroidEntity>();
   private enemies = new Map<EnemyId, EnemyEntity>();
   private projectiles: ProjectileEntity[] = [];
+  private healthDrops = new Map<HealthDropId, HealthDropEntity>();
+  private nextHealthDropSeq = 1;
   private nextProjectileSeq = 1;
   private phase: RunPhase = { kind: 'ready' };
   private elapsedMs = 0;
@@ -533,6 +551,8 @@ export class GameWorld {
     this.enemies.clear();
     this.boss = null;
     this.projectiles = [];
+    this.healthDrops.clear();
+    this.nextHealthDropSeq = 1;
   }
 
   step(input: InputFrame, dtMs: number = FIXED_DT_MS): readonly WorldEvent[] {
@@ -610,6 +630,7 @@ export class GameWorld {
       this.stepBoss(dtMs, dtSec, events);
     }
     this.stepProjectiles(dtMs, dtSec, events);
+    this.stepHealthDrops(dtMs, dtSec, events);
     this.clampCannonChargeForHooks();
 
     const postStepPhase = this.getPhase();
@@ -717,6 +738,19 @@ export class GameWorld {
       radius: proj.radius,
       chargeTier: proj.chargeTier,
     }));
+    const healthDropSnapshots: HealthDropSnapshot[] = [...this.healthDrops.values()].map((drop) => ({
+      ...drop,
+      position: { ...drop.position },
+      velocity: { ...drop.velocity },
+    }));
+    const planets = (this.stage.planets ?? []).map((planet) => ({
+      ...planet,
+      position: { x: planet.x, y: planet.y },
+    }));
+    const obstacles = (this.stage.obstacles ?? []).map((obstacle) => ({
+      ...obstacle,
+      position: { x: obstacle.x, y: obstacle.y },
+    }));
 
     return {
       stageIndex: this.stageIndex,
@@ -757,7 +791,10 @@ export class GameWorld {
         },
       },
       asteroids: asteroidSnapshots,
+      planets,
+      obstacles,
       enemies: enemySnapshots,
+      healthDrops: healthDropSnapshots,
       boss: this.getBossSnapshot(),
       projectiles: projectileSnapshots,
       finishLineX: this.stage.finishLineX,
@@ -813,6 +850,7 @@ export class GameWorld {
         phaseOffset: i * 1.7,
         disabledMs: 0,
         disabledDurationMs: 0,
+        healthDrop: cfg.healthDrop,
       });
     }
 
@@ -824,6 +862,8 @@ export class GameWorld {
       right: { kind: 'stowed' },
     };
     this.projectiles = [];
+    this.healthDrops = new Map();
+    this.nextHealthDropSeq = 1;
     this.nextProjectileSeq = 1;
     this.phase = { kind: 'ready' };
     this.elapsedMs = 0;
@@ -870,6 +910,7 @@ export class GameWorld {
       disturbed: false,
       defenderHp: cfg.kind === 'habited' ? cfg.defenderHp : 0,
       defenderFireIntervalMs: cfg.kind === 'habited' ? cfg.defenderFireIntervalMs : 0,
+      healthDrop: cfg.healthDrop,
     });
   }
 
@@ -2036,6 +2077,9 @@ export class GameWorld {
         scoreAwarded,
         overloadKill,
         overloadBonusAwarded,
+        healthDropId: enemy.healthDrop
+          ? this.spawnHealthDrop(enemy.position, enemy.healthDrop, events)?.id
+          : undefined,
       });
     }
   }
@@ -2319,9 +2363,11 @@ export class GameWorld {
     }
     this.asteroidPoints += scoreAwarded;
     this.score += scoreAwarded;
-    const prevHp = this.robotHp;
-    this.robotHp = Math.min(ROBOT_MAX_HP, this.robotHp + healAmount);
-    const actualHeal = this.robotHp - prevHp;
+    const healthDrop = this.spawnHealthDrop(
+      { x: ast.body.position.x, y: ast.body.position.y },
+      ast.healthDrop ?? { amount: healAmount, radius: 13, lifetimeMs: 12000 },
+      events,
+    );
 
     events.push({
       kind: 'asteroidShattered',
@@ -2330,17 +2376,9 @@ export class GameWorld {
       position: { x: ast.body.position.x, y: ast.body.position.y },
       radius: ast.radius,
       scoreAwarded,
-      healAwarded: actualHeal,
+      healAwarded: 0,
+      healthDropId: healthDrop?.id,
     });
-
-    if (actualHeal > 0) {
-      events.push({
-        kind: 'robotHealed',
-        amount: actualHeal,
-        hp: this.robotHp,
-        position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
-      });
-    }
 
     for (const hand of HANDS) {
       const hook = this.hooks[hand];
@@ -2353,6 +2391,85 @@ export class GameWorld {
           point: hook.worldAnchor,
         });
       }
+    }
+
+  }
+
+  private spawnHealthDrop(
+      position: Vec2,
+      config: HealthDropSpawnConfig,
+      events: WorldEvent[],
+    ): HealthDropEntity | null {
+      if (config.amount <= 0 || config.radius <= 0 || config.lifetimeMs <= 0) {
+        return null;
+      }
+
+      const id = createHealthDropId(`health-drop-${this.nextHealthDropSeq++}`);
+      const drop: HealthDropEntity = {
+        id,
+        position: { ...position },
+        velocity: { x: 0, y: 0 },
+        amount: config.amount,
+        radius: config.radius,
+        remainingMs: config.lifetimeMs,
+        lifetimeMs: config.lifetimeMs,
+      };
+      this.healthDrops.set(id, drop);
+      events.push({
+        kind: 'healthDropSpawned',
+        id,
+        position: { ...position },
+        amount: config.amount,
+      });
+      return drop;
+    }
+
+    collectHealthDrop(id: HealthDropId): readonly WorldEvent[] {
+      const events: WorldEvent[] = [];
+      const drop = this.healthDrops.get(id);
+      if (!drop) {
+        return events;
+      }
+      this.healthDrops.delete(id);
+      const amount = Math.min(drop.amount, ROBOT_MAX_HP - this.robotHp);
+      if (amount <= 0) {
+        return events;
+      }
+      this.robotHp += amount;
+      events.push(
+        {
+          kind: 'healthDropCollected',
+          id,
+          amount,
+          position: { ...drop.position },
+        },
+        {
+          kind: 'robotHealed',
+          amount,
+          hp: this.robotHp,
+          position: { x: this.robotBody.position.x, y: this.robotBody.position.y },
+        },
+      );
+      return events;
+    }
+
+    private stepHealthDrops(dtMs: number, dtSec: number, events: WorldEvent[]): void {
+      const robotPosition = this.robotBody.position;
+      for (const drop of this.healthDrops.values()) {
+        drop.remainingMs -= dtMs;
+        drop.position = add(drop.position, scale(drop.velocity, dtSec));
+        if (drop.remainingMs <= 0) {
+          this.healthDrops.delete(drop.id);
+          events.push({
+            kind: 'healthDropExpired',
+            id: drop.id,
+            position: { ...drop.position },
+          });
+          continue;
+        }
+        if (distance(drop.position, robotPosition) <= ROBOT_RADIUS + drop.radius) {
+          events.push(...this.collectHealthDrop(drop.id));
+        }
     }
   }
 
@@ -2447,6 +2564,7 @@ export class GameWorld {
         phaseOffset: this.enemies.size * 1.7,
         disabledMs: 0,
         disabledDurationMs: 0,
+        healthDrop: undefined,
       });
     }
 

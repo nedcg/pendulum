@@ -132,8 +132,17 @@ export const STAGES: readonly StageDefinition[] = [
       anchor('s1-a12', 3180, 500, 42),
     ],
     enemies: [
-      enemy('s1-e1', 1080, 210, 18, 2, 2500, 'small'),
+      {
+        ...enemy('s1-e1', 1080, 210, 18, 2, 2500, 'small'),
+        healthDrop: { amount: 10, radius: 12, lifetimeMs: 12000 },
+      },
       enemy('s1-e2', 2160, 215, 25, 5, 2100, 'medium'),
+    ],
+    planets: [
+      { kind: 'planet', id: 's1-p1', x: 980, y: 90, radius: 58, color: 0x3b5c76, ring: true },
+    ],
+    obstacles: [
+      { kind: 'minefield', id: 's1-o1', x: 1660, y: 170, radius: 70, count: 6 },
     ],
   },
   {
@@ -173,8 +182,17 @@ export const STAGES: readonly StageDefinition[] = [
     ],
     enemies: [
       enemy('s2-e1', 1230, 190, 18, 2, 2400, 'small'),
-      enemy('s2-e2', 2380, 525, 25, 5, 2050, 'medium'),
+      {
+        ...enemy('s2-e2', 2380, 525, 25, 5, 2050, 'medium'),
+        healthDrop: { amount: 12, radius: 12, lifetimeMs: 12000 },
+      },
       enemy('s2-e3', 3620, 210, 34, 8, 1900, 'big'),
+    ],
+    planets: [
+      { kind: 'moon', id: 's2-p1', x: 1800, y: 110, radius: 72, color: 0x6a4f6d, orbitRadius: 96 },
+    ],
+    obstacles: [
+      { kind: 'bulkhead', id: 's2-o1', x: 3020, y: 120, width: 22, height: 470 },
     ],
   },
   {
@@ -212,8 +230,19 @@ export const STAGES: readonly StageDefinition[] = [
     enemies: [
       enemy('s3-e1', 860, 220, 18, 2, 2400, 'small'),
       enemy('s3-e2', 1940, 515, 25, 5, 2000, 'medium'),
-      enemy('s3-e3', 3180, 200, 34, 8, 1850, 'big'),
+      {
+        ...enemy('s3-e3', 3180, 200, 34, 8, 1850, 'big'),
+        healthDrop: { amount: 16, radius: 13, lifetimeMs: 12000 },
+      },
       enemy('s3-e4', 4420, 195, 34, 8, 1850, 'big'),
+    ],
+    planets: [
+      { kind: 'planet', id: 's3-p1', x: 2360, y: 90, radius: 86, color: 0x4a6f62, ring: true },
+      { kind: 'moon', id: 's3-p2', x: 4080, y: 610, radius: 42, color: 0x78624e, orbitRadius: 60 },
+    ],
+    obstacles: [
+      { kind: 'minefield', id: 's3-o1', x: 2860, y: 160, radius: 84, count: 8 },
+      { kind: 'bulkhead', id: 's3-o2', x: 4680, y: 90, width: 26, height: 500 },
     ],
     boss: {
       id: createEnemyId('s3-boss-rig04'),
@@ -275,7 +304,18 @@ export const TUTORIAL_STAGE: StageDefinition = {
     anchor('tut-a7', 2140, 230, 44),
   ],
   enemies: [
-    enemy('tut-e1', 1420, 430, 18, 2, 2600, 'small'),
+    {
+      ...enemy('tut-e1', 1420, 430, 18, 2, 2600, 'small'),
+      healthDrop: { amount: 10, radius: 12, lifetimeMs: 12000 },
+    },
+    enemy('tut-e2', 1840, 170, 22, 4, 2200, 'medium', 'crawler'),
+  ],
+  planets: [
+    { kind: 'planet', id: 'tut-p1', x: 650, y: 90, radius: 62, color: 0x4d6470, ring: true },
+  ],
+  obstacles: [
+    { kind: 'minefield', id: 'tut-o1', x: 1540, y: 160, radius: 54, count: 5 },
+    { kind: 'bulkhead', id: 'tut-o2', x: 2240, y: 110, width: 20, height: 480 },
   ],
 };
 
@@ -356,6 +396,22 @@ export function validateStageDefinition(stage: StageDefinition): readonly string
   }
 
   const seenEnemyIds = new Set<string>();
+  for (const planet of stage.planets ?? []) {
+    if (planet.radius <= 0) {
+      errors.push(`Planet ${planet.id} must have positive radius`);
+    }
+    if (planet.kind === 'moon' && planet.orbitRadius <= 0) {
+      errors.push(`Moon ${planet.id} must have positive orbitRadius`);
+    }
+  }
+  for (const obstacle of stage.obstacles ?? []) {
+    if (obstacle.kind === 'minefield' && (obstacle.radius <= 0 || obstacle.count <= 0)) {
+      errors.push(`Minefield ${obstacle.id} must have positive radius and count`);
+    }
+    if (obstacle.kind === 'bulkhead' && (obstacle.width <= 0 || obstacle.height <= 0)) {
+      errors.push(`Bulkhead ${obstacle.id} must have positive dimensions`);
+    }
+  }
   for (let i = 0; i < stage.enemies.length; i++) {
     const enemyCfg = stage.enemies[i];
     if (!enemyCfg) continue;
