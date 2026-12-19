@@ -1,6 +1,6 @@
 # Harpoons and swinging
 
-The player aims with the mouse and independently toggles a left harpoon (`Q` or LMB) and a right harpoon (`E` or RMB) to latch onto all four asteroid kinds (`anchor`, `habited`, `breakable`, `heavyBreakable`). The dashed aim guide reaches the active maximum chain length, which defaults to `560 px`. The player can swing on taut tethers in zero gravity, hold the hook input to reel the robot toward the anchor, recover severed chains through `REPAIR X.Xs`, and retract either hook on demand.
+The player aims with the mouse and independently toggles a left harpoon (`Q` or LMB) and a right harpoon (`E` or RMB) to latch onto all four asteroid kinds (`anchor`, `habited`, `breakable`, `heavyBreakable`). The dashed aim guide reaches the active maximum chain length, which defaults to `560 px`. The player can swing on taut tethers in zero gravity, hold the hook input to reel the robot toward the anchor, recover severed chains through the `REWINDING X.Xs` countdown, and retract either hook on demand.
 
 ## Sub-features
 
@@ -8,14 +8,14 @@ The player aims with the mouse and independently toggles a left harpoon (`Q` or 
 - `harpoon-right-launch` aims at an asteroid and fires the right hook via `E` or RMB.
 - `harpoon-aim-guide` draws a dashed guide up to the active maximum chain length.
 - `harpoon-hold-reel` pulls the robot toward the anchor and shortens the chain while `Q`/LMB or `E`/RMB stays held after latching, showing `REELING` on the HUD and cast-iron links with brass pins.
-- `harpoon-anchor-hud` updates the HUD across `STOWED`, `FLYING`, `ANCHORED`, `TAUT`, `REELING`, `RETRACT`, and `REPAIR X.Xs` (`damaged` state when enemy fire severs a chain).
-- `harpoon-retract` toggles an active hook back to `RETRACT` and `STOWED`.
+- `harpoon-anchor-hud` updates the HUD across `STOWED`, `FLYING`, `ANCHORED`, `TAUT`, `REELING`, and `REWINDING` (`damaged` state when enemy fire severs a chain).
+- `harpoon-retract` toggles an active hook back to `REWINDING` and `STOWED`.
 
 ## How to get to it (user POV)
 
 - Aim with the mouse and press `Q` or click LMB to toggle the left hook; hold after launching to reel in.
 - Aim with the mouse and press `E` or click RMB to toggle the right hook; hold after launching to reel in.
-- Enemy projectiles can sever a chain when they cross it. The cut chain shows scorched links and a `REPAIR X.Xs` countdown.
+- Enemy projectiles can sever a chain when they cross it. The cut chain shows scorched links and a `REWINDING X.Xs` countdown.
 
 ## Driving it with agent-browser
 
@@ -33,6 +33,6 @@ Preconditions:
 
 - The context menu is disabled on the canvas (`disableContextMenu`), so right-click must drive the right harpoon without popping up a native menu.
 - Once play starts, the camera scrolls right at `17 px/s` on Stage 1 (at default `1.0x` scroll speed scale), shifting screen positions of asteroids left over time; keep wait intervals short when aiming at fixed initial coordinates.
-- Hooks latch onto all four asteroid kinds (`anchor`, `habited`, `breakable`, `heavyBreakable`), auto-releasing to `RETRACT` if a latched breakable shatters.
-- Enemy projectiles hitting an active chain sever it into the `damaged` state (`REPAIR X.Xs` countdown on the HUD, default `3.00s` via `#dev-hook-repair-time`).
+- Hooks latch onto all four asteroid kinds (`anchor`, `habited`, `breakable`, `heavyBreakable`), auto-releasing to `REWINDING` if a latched breakable shatters.
+- Enemy projectiles hitting an active chain sever it into the `damaged` state (`REWINDING X.Xs` countdown on the HUD, default `3.00s` via `#dev-hook-repair-time`).
 - Firing a hook into empty space extends to max chain length (`560 px` default) and automatically retracts back to `STOWED`.

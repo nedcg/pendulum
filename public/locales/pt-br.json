@@ -168,5 +168,14 @@
   "orientation.title": "GIRE O DISPOSITIVO",
   "orientation.body": "IRON HULL foi feito para tela horizontal. Vire seu dispositivo de lado para ter visibilidade e controles completos.",
   "orientation.rotateAction": "TELA CHEIA E GIRAR",
-  "orientation.continueAnyway": "Continuar em retrato"
+  "orientation.continueAnyway": "Continuar em retrato",
+  "orientation.fullscreenTitle": "TELA CHEIA",
+  "orientation.fullscreenBody": "A tela cheia é recomendada em dispositivos compactos na horizontal.",
+  "orientation.fullscreenAction": "ENTRAR EM TELA CHEIA",
+  "orientation.fullscreenContinue": "CONTINUAR EM JANELA",
+  "orientation.fullscreenError": "Não foi possível ativar a tela cheia: {error}",
+  "orientation.fullscreenNoChange": "O navegador não ativou a tela cheia.",
+  "orientation.fullscreenUnavailable": "Este navegador não oferece suporte à tela cheia.",
+  "orientation.fullscreenExited": "A tela cheia terminou. Ative novamente ou continue em janela.",
+  "orientation.orientationLockError": "Não foi possível bloquear a orientação: {error}"
 }

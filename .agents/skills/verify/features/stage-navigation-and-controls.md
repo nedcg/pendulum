@@ -46,6 +46,26 @@ Preconditions:
   - `agent-browser --session pendulum-<run-id> mouse move 106 288`
 
   The knob moves within the circle and the aim indicator points upper-right. Run `agent-browser --session pendulum-<run-id> mouse up left`. The knob returns to center while the aim indicator keeps its direction. Repeat with pointer cancellation, browser blur, and document hide. Each action recenters the knob without resetting the aim direction.
+- **Verify compact landscape fullscreen.**
+  1. Set the viewport to `844x390` with `agent-browser --session pendulum-<run-id> set viewport 844 390`.
+  2. Capture `/tmp/pendulum-verify-evidence/<run-id>/fullscreen-landscape-before.png`.
+  3. Emulate a coarse pointer in desktop Chromium:
+
+     ```sh
+     agent-browser --session pendulum-<run-id> eval "(() => { const prototype = Object.getPrototypeOf(matchMedia('(pointer: coarse)')); Object.defineProperty(prototype, 'matches', { configurable: true, get() { return this.media.includes('pointer: coarse'); } }); window.dispatchEvent(new Event('resize')); })()"
+     ```
+
+     This overrides the pointer media query. It does not emulate physical device rotation.
+  4. Wait for fullscreen or the fallback with `agent-browser --session pendulum-<run-id> wait --fn "document.fullscreenElement !== null || document.querySelector('#orientation-guard')?.hidden === false"`.
+  5. If `document.fullscreenElement` is set, skip to step 8.
+  6. If the browser rejects the request, confirm the OrientationGuard shows the browser error, `ENTER FULLSCREEN`, and `CONTINUE WINDOWED`. Capture `/tmp/pendulum-verify-evidence/<run-id>/fullscreen-landscape-fallback.png`.
+  7. Click `#orientation-fullscreen-btn`. Confirm `document.fullscreenElement` is set.
+  8. Capture `/tmp/pendulum-verify-evidence/<run-id>/fullscreen-landscape-entered.png`.
+  9. Exit fullscreen with the browser control. Confirm the retry prompt returns.
+  10. Click `#orientation-dismiss-btn`. Confirm the prompt closes.
+  11. Set the viewport to `390x844`, then `844x390`. Confirm portrait still shows `ROTATE DEVICE` and `FULLSCREEN & ROTATE`. Confirm compact landscape attempts fullscreen again.
+  12. Verify physical orientation on a mobile device or simulator.
+- **Verify desktop landscape stays windowed.** Disable coarse-pointer emulation and set the viewport to `1280x720`. Confirm the OrientationGuard stays hidden and the browser remains windowed.
 - **Verify zero runtime errors.** Run `agent-browser --session pendulum-<run-id> errors`. Output reports no uncaught exceptions.
 
 ## Gotchas
