@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OrientationGuard,
   PORTRAIT_PROMPT_COARSE_MAX_WIDTH,
   PORTRAIT_PROMPT_MAX_WIDTH,
+  isStandaloneDisplayMode,
   shouldRequestLandscapeFullscreen,
   shouldPromptLandscape,
 } from '../src/ui/orientationGuard';
@@ -189,6 +190,21 @@ describe('shouldPromptLandscape', () => {
 });
 
 describe('shouldRequestLandscapeFullscreen', () => {
+  it('does not request fullscreen when the browser is already in standalone mode', () => {
+    expect(
+      shouldRequestLandscapeFullscreen(MOBILE_COARSE_LANDSCAPE, {
+        displayModeStandalone: true,
+        appleStandalone: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRequestLandscapeFullscreen(MOBILE_COARSE_LANDSCAPE, {
+        displayModeStandalone: false,
+        appleStandalone: true,
+      }),
+    ).toBe(false);
+  });
+
   it('requests fullscreen on compact coarse-pointer landscape screens', () => {
     expect(shouldRequestLandscapeFullscreen(MOBILE_COARSE_LANDSCAPE)).toBe(true);
     expect(
@@ -227,10 +243,144 @@ describe('shouldRequestLandscapeFullscreen', () => {
   });
 });
 
+describe('isStandaloneDisplayMode', () => {
+  it('recognizes either standalone signal', () => {
+    expect(isStandaloneDisplayMode({ displayModeStandalone: true, appleStandalone: false })).toBe(true);
+    expect(isStandaloneDisplayMode({ displayModeStandalone: false, appleStandalone: true })).toBe(true);
+    expect(isStandaloneDisplayMode({ displayModeStandalone: true, appleStandalone: true })).toBe(true);
+    expect(isStandaloneDisplayMode({ displayModeStandalone: false, appleStandalone: false })).toBe(false);
+  });
+});
+
 describe('OrientationGuard', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('can be destroyed when the document is unavailable', () => {
     const guard = new OrientationGuard();
 
     expect(() => guard.destroy()).not.toThrow();
   });
+
+  it.each([
+    { displayModeStandalone: true, appleStandalone: false },
+    { displayModeStandalone: false, appleStandalone: true },
+  ])('does not request fullscreen in standalone mode: %o', (signals) => {
+    const { requestFullscreen } = stubOrientationBrowser(signals);
+    const guard = new OrientationGuard();
+
+    expect(guard.isActive()).toBe(false);
+    expect(requestFullscreen).not.toHaveBeenCalled();
+    guard.destroy();
+  });
+
+  it('does not request fullscreen from the portrait action in standalone mode', () => {
+    const { requestFullscreen, elements, window } = stubOrientationBrowser({
+      displayModeStandalone: false,
+      appleStandalone: true,
+    });
+    window.innerWidth = 390;
+    window.innerHeight = 844;
+    const guard = new OrientationGuard();
+    const fullscreenButton = elements.find((element) => element.id === 'orientation-fullscreen-btn');
+
+    expect(guard.isActive()).toBe(true);
+    fullscreenButton?.dispatchEvent(new Event('click'));
+    expect(requestFullscreen).not.toHaveBeenCalled();
+    guard.destroy();
+  });
+
+  it('offers Home Screen guidance instead of requesting fullscreen in an iPhone Safari tab', () => {
+    const { requestFullscreen, elements } = stubOrientationBrowser(
+      { displayModeStandalone: false, appleStandalone: false },
+      { fullscreenAvailable: false },
+    );
+    const guard = new OrientationGuard();
+    const body = elements.find((element) => element.id === 'orientation-guard-body');
+    const fullscreenButton = elements.find((element) => element.id === 'orientation-fullscreen-btn');
+    const dismissButton = elements.find((element) => element.id === 'orientation-dismiss-btn');
+
+    expect(guard.isActive()).toBe(true);
+    expect(body?.textContent).toContain('Share > Add to Home Screen');
+    expect(fullscreenButton).toBeUndefined();
+    expect(requestFullscreen).not.toHaveBeenCalled();
+    dismissButton?.dispatchEvent(new Event('click'));
+    expect(guard.isActive()).toBe(false);
+    guard.destroy();
+  });
+
+  it('uses the fullscreen API when the browser exposes it', () => {
+    const { requestFullscreen } = stubOrientationBrowser(
+      { displayModeStandalone: false, appleStandalone: false },
+    );
+    const guard = new OrientationGuard();
+
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+    guard.destroy();
+  });
+
+  it('keeps the fullscreen request on compact iPad screens', async () => {
+    const { requestFullscreen } = stubOrientationBrowser(
+      { displayModeStandalone: false, appleStandalone: false },
+    );
+    const guard = new OrientationGuard();
+
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    await Promise.resolve();
+    guard.destroy();
+  });
 });
+
+class StubElement extends EventTarget {
+  id = '';
+  className = '';
+  textContent: string | null = null;
+  hidden = false;
+  type = '';
+  classList = { toggle: vi.fn() };
+
+  append(..._children: StubElement[]): void {}
+  setAttribute(_name: string, _value: string): void {}
+  remove(): void {}
+  blur(): void {}
+}
+
+function stubOrientationBrowser(
+  signals: { displayModeStandalone: boolean; appleStandalone: boolean },
+  options: { fullscreenAvailable?: boolean; appleStandaloneAvailable?: boolean } = {},
+) {
+  const elements: StubElement[] = [];
+  const createElement = (): StubElement => {
+    const element = new StubElement();
+    elements.push(element);
+    return element;
+  };
+  const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+  const documentElement = options.fullscreenAvailable === false ? {} : { requestFullscreen };
+  const document = Object.assign(new EventTarget(), {
+    body: createElement(),
+    documentElement,
+    fullscreenElement: null,
+    createElement,
+    createElementNS: createElement,
+  });
+  const window = Object.assign(new EventTarget(), {
+    innerWidth: 844,
+    innerHeight: 390,
+    visualViewport: null,
+    matchMedia: (query: string) => Object.assign(new EventTarget(), {
+      matches: query === '(pointer: coarse)' || signals.displayModeStandalone,
+    }),
+  });
+
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('window', window);
+  vi.stubGlobal(
+    'navigator',
+    options.appleStandaloneAvailable === false ? {} : { standalone: signals.appleStandalone },
+  );
+  vi.stubGlobal('screen', {});
+  return { requestFullscreen, elements, window };
+}

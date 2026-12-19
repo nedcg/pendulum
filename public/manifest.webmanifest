@@ -1,0 +1,15 @@
+{
+  "name": "IRON HULL",
+  "short_name": "IRON HULL",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#11100e",
+  "theme_color": "#11100e",
+  "icons": [
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
