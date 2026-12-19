@@ -168,5 +168,14 @@
   "orientation.title": "GIRA EL DISPOSITIVO",
   "orientation.body": "IRON HULL está diseñado para pantalla horizontal. Gira tu dispositivo de lado para tener visibilidad y controles completos.",
   "orientation.rotateAction": "PANTALLA COMPLETA Y GIRAR",
-  "orientation.continueAnyway": "Continuar en vertical"
+  "orientation.continueAnyway": "Continuar en vertical",
+  "orientation.fullscreenTitle": "PANTALLA COMPLETA",
+  "orientation.fullscreenBody": "Se recomienda la pantalla completa en dispositivos compactos en horizontal.",
+  "orientation.fullscreenAction": "ENTRAR EN PANTALLA COMPLETA",
+  "orientation.fullscreenContinue": "CONTINUAR EN VENTANA",
+  "orientation.fullscreenError": "No se pudo activar la pantalla completa: {error}",
+  "orientation.fullscreenNoChange": "El navegador no activó la pantalla completa.",
+  "orientation.fullscreenUnavailable": "Este navegador no admite la pantalla completa.",
+  "orientation.fullscreenExited": "La pantalla completa terminó. Vuelve a activarla o continúa en ventana.",
+  "orientation.orientationLockError": "No se pudo bloquear la orientación: {error}"
 }

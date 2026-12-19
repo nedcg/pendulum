@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OrientationGuard,
   PORTRAIT_PROMPT_COARSE_MAX_WIDTH,
   PORTRAIT_PROMPT_MAX_WIDTH,
+  shouldRequestLandscapeFullscreen,
   shouldPromptLandscape,
 } from '../src/ui/orientationGuard';
 import {
@@ -28,6 +30,12 @@ const MOBILE_LANDSCAPE: ViewportMetrics = {
   width: 844,
   height: 390,
   coarsePointer: false,
+};
+
+const MOBILE_COARSE_LANDSCAPE: ViewportMetrics = {
+  width: 844,
+  height: 390,
+  coarsePointer: true,
 };
 
 const TABLET_COARSE: ViewportMetrics = {
@@ -177,5 +185,52 @@ describe('shouldPromptLandscape', () => {
         coarsePointer: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe('shouldRequestLandscapeFullscreen', () => {
+  it('requests fullscreen on compact coarse-pointer landscape screens', () => {
+    expect(shouldRequestLandscapeFullscreen(MOBILE_COARSE_LANDSCAPE)).toBe(true);
+    expect(
+      shouldRequestLandscapeFullscreen({
+        width: 1280,
+        height: 600,
+        coarsePointer: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('does not request fullscreen on desktop, fine-pointer, portrait, or large screens', () => {
+    expect(shouldRequestLandscapeFullscreen(DESKTOP)).toBe(false);
+    expect(shouldRequestLandscapeFullscreen(MOBILE_LANDSCAPE)).toBe(false);
+    expect(
+      shouldRequestLandscapeFullscreen({
+        width: 1280,
+        height: 720,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRequestLandscapeFullscreen({
+        width: 844,
+        height: 900,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRequestLandscapeFullscreen({
+        width: 720,
+        height: 720,
+        coarsePointer: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('OrientationGuard', () => {
+  it('can be destroyed when the document is unavailable', () => {
+    const guard = new OrientationGuard();
+
+    expect(() => guard.destroy()).not.toThrow();
   });
 });

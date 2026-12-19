@@ -435,6 +435,16 @@ body,
   gap: 14px;
 }
 
+.orientation-guard-landscape .orientation-guard-card {
+  max-width: 440px;
+  padding: 18px 22px;
+  gap: 10px;
+}
+
+.orientation-guard-landscape .orientation-guard-icon {
+  display: none;
+}
+
 .orientation-guard-card::before,
 .orientation-guard-card::after {
   content: '';
@@ -508,6 +518,7 @@ body,
   font-size: 12.5px;
   line-height: 1.55;
   color: #c9bfb0;
+  white-space: pre-line;
 }
 
 .orientation-guard-actions {

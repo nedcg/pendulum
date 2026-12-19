@@ -182,6 +182,15 @@ export const DEFAULT_EN_MESSAGES = {
     'IRON HULL is built for widescreen play. Turn your device sideways for full visibility and controls.',
   'orientation.rotateAction': 'FULLSCREEN & ROTATE',
   'orientation.continueAnyway': 'Continue in portrait',
+  'orientation.fullscreenTitle': 'FULLSCREEN',
+  'orientation.fullscreenBody': 'Fullscreen is recommended for compact landscape screens.',
+  'orientation.fullscreenAction': 'ENTER FULLSCREEN',
+  'orientation.fullscreenContinue': 'CONTINUE WINDOWED',
+  'orientation.fullscreenError': 'Fullscreen failed: {error}',
+  'orientation.fullscreenNoChange': 'The browser did not enter fullscreen.',
+  'orientation.fullscreenUnavailable': 'Fullscreen is not supported by this browser.',
+  'orientation.fullscreenExited': 'Fullscreen ended. Enter fullscreen again or continue windowed.',
+  'orientation.orientationLockError': 'Could not lock screen orientation: {error}',
 } as const;
 
 export type TranslationKey = keyof typeof DEFAULT_EN_MESSAGES;

@@ -1,5 +1,9 @@
 import { i18n } from '../i18n/i18n';
-import type { ViewportMetrics } from './touchControls';
+import {
+  SMALL_SCREEN_MAX_HEIGHT,
+  SMALL_SCREEN_MAX_WIDTH,
+  type ViewportMetrics,
+} from './touchControls';
 
 export const PORTRAIT_PROMPT_MAX_WIDTH = 720;
 export const PORTRAIT_PROMPT_COARSE_MAX_WIDTH = 960;
@@ -14,9 +18,30 @@ export function shouldPromptLandscape(viewport: ViewportMetrics): boolean {
   );
 }
 
+export function shouldRequestLandscapeFullscreen(viewport: ViewportMetrics): boolean {
+  return (
+    viewport.width > viewport.height &&
+    viewport.coarsePointer &&
+    (viewport.width <= SMALL_SCREEN_MAX_WIDTH || viewport.height <= SMALL_SCREEN_MAX_HEIGHT)
+  );
+}
+
 export interface OrientationGuardOptions {
   readonly onActiveChange?: (active: boolean) => void;
 }
+
+type OrientationPresentation =
+  | { readonly kind: 'hidden' }
+  | { readonly kind: 'portrait'; readonly error: string | null }
+  | {
+      readonly kind: 'landscape';
+      readonly phase: 'requesting' | 'fullscreen' | 'windowed';
+    }
+  | {
+      readonly kind: 'landscape';
+      readonly phase: 'blocked';
+      readonly error: string;
+    };
 
 interface LockableScreenOrientation {
   lock(orientation: string): Promise<void>;
@@ -66,6 +91,13 @@ function readViewportMetrics(mediaQuery: MediaQueryList | null): ViewportMetrics
     height: window.innerHeight,
     coarsePointer: mediaQuery ? mediaQuery.matches : false,
   };
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return typeof error === 'string' ? error : String(error);
 }
 
 function createSvgElement<K extends keyof SVGElementTagNameMap>(
@@ -168,7 +200,7 @@ export class OrientationGuard {
   private readonly onActiveChange: ((active: boolean) => void) | undefined;
   private readonly unsubscribeI18n: (() => void) | null;
 
-  private active = false;
+  private state: OrientationPresentation = { kind: 'hidden' };
   private dismissedInPortrait = false;
   private destroyed = false;
 
@@ -190,7 +222,9 @@ export class OrientationGuard {
       this.mediaQuery = null;
       this.visualViewport = null;
       this.unsubscribeI18n = null;
-      this.active = shouldPromptLandscape(readViewportMetrics(null));
+      this.state = shouldPromptLandscape(readViewportMetrics(null))
+        ? { kind: 'portrait', error: null }
+        : { kind: 'hidden' };
       return;
     }
 
@@ -248,7 +282,11 @@ export class OrientationGuard {
       fullscreenButton.className = 'orientation-guard-btn orientation-guard-btn-primary';
       fullscreenButton.addEventListener('click', () => {
         fullscreenButton?.blur();
-        void this.requestFullscreenAndLandscape();
+        if (this.state.kind === 'landscape') {
+          void this.requestLandscapeFullscreen();
+        } else {
+          void this.requestFullscreenAndLandscape();
+        }
       });
       actions.append(fullscreenButton);
     }
@@ -258,8 +296,12 @@ export class OrientationGuard {
     dismissButton.id = 'orientation-dismiss-btn';
     dismissButton.className = 'orientation-guard-btn orientation-guard-btn-secondary';
     dismissButton.addEventListener('click', () => {
-      this.dismissedInPortrait = true;
       dismissButton.blur();
+      if (this.state.kind === 'landscape') {
+        this.commitState({ kind: 'landscape', phase: 'windowed' });
+      } else {
+        this.dismissedInPortrait = true;
+      }
       this.updateState();
     });
     actions.append(dismissButton);
@@ -278,6 +320,7 @@ export class OrientationGuard {
       window.addEventListener('resize', this.handleViewportChange);
       window.addEventListener('orientationchange', this.handleViewportChange);
     }
+    document.addEventListener('fullscreenchange', this.handleViewportChange);
     this.visualViewport?.addEventListener('resize', this.handleViewportChange);
     this.mediaQuery?.addEventListener('change', this.handleViewportChange);
     this.unsubscribeI18n = i18n.onChange(() => {
@@ -289,7 +332,10 @@ export class OrientationGuard {
   }
 
   isActive(): boolean {
-    return this.active;
+    return (
+      this.state.kind === 'portrait' ||
+      (this.state.kind === 'landscape' && this.state.phase === 'blocked')
+    );
   }
 
   destroy(): void {
@@ -298,6 +344,9 @@ export class OrientationGuard {
       window.removeEventListener('resize', this.handleViewportChange);
       window.removeEventListener('orientationchange', this.handleViewportChange);
     }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('fullscreenchange', this.handleViewportChange);
+    }
     this.visualViewport?.removeEventListener('resize', this.handleViewportChange);
     this.mediaQuery?.removeEventListener('change', this.handleViewportChange);
     this.unsubscribeI18n?.();
@@ -305,11 +354,39 @@ export class OrientationGuard {
   }
 
   private refreshLabels(): void {
+    if (this.state.kind === 'landscape') {
+      if (this.titleEl) {
+        this.titleEl.textContent = i18n.t('orientation.fullscreenTitle');
+      }
+      if (this.bodyEl) {
+        this.bodyEl.textContent = [
+          i18n.t('orientation.fullscreenBody'),
+          this.state.phase === 'blocked' ? this.state.error : null,
+        ]
+          .filter((line): line is string => line !== null)
+          .join('\n');
+      }
+      if (this.fullscreenButton) {
+        this.fullscreenButton.textContent = i18n.t('orientation.fullscreenAction');
+      }
+      if (this.dismissButton) {
+        this.dismissButton.textContent = i18n.t('orientation.fullscreenContinue');
+      }
+      return;
+    }
+
     if (this.titleEl) {
       this.titleEl.textContent = i18n.t('orientation.title');
     }
     if (this.bodyEl) {
-      this.bodyEl.textContent = i18n.t('orientation.body');
+      this.bodyEl.textContent = [
+        i18n.t('orientation.body'),
+        this.state.kind === 'portrait'
+          ? this.state.error
+          : null,
+      ]
+        .filter((line): line is string => line !== null)
+        .join('\n');
     }
     if (this.fullscreenButton) {
       this.fullscreenButton.textContent = i18n.t('orientation.rotateAction');
@@ -320,47 +397,133 @@ export class OrientationGuard {
   }
 
   private async requestFullscreenAndLandscape(): Promise<void> {
+    const errors: string[] = [];
     try {
-      if (
-        !document.fullscreenElement &&
-        typeof document.documentElement?.requestFullscreen === 'function'
-      ) {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
-      // Fullscreen may be unsupported or blocked outside supported mobile browsers
+      await this.requestDocumentFullscreen();
+    } catch (error) {
+      errors.push(
+        i18n.t('orientation.fullscreenError', { error: getErrorMessage(error) }),
+      );
     }
 
     try {
       const lockable = getLockableOrientation();
       await lockable?.lock('landscape');
-    } catch {
-      // Orientation lock is unsupported or rejected on desktop and iOS browsers
+    } catch (error) {
+      errors.push(
+        i18n.t('orientation.orientationLockError', { error: getErrorMessage(error) }),
+      );
     }
 
+    if (this.state.kind === 'portrait') {
+      this.commitState({
+        kind: 'portrait',
+        error: errors.length > 0 ? errors.join(' ') : null,
+      });
+    }
     this.updateState();
+  }
+
+  private async requestLandscapeFullscreen(): Promise<void> {
+    if (!shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+      this.updateState();
+      return;
+    }
+    this.commitState({ kind: 'landscape', phase: 'requesting' });
+
+    try {
+      await this.requestDocumentFullscreen();
+      if (!shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+        this.updateState();
+        return;
+      }
+      if (document.fullscreenElement) {
+        this.commitState({ kind: 'landscape', phase: 'fullscreen' });
+      } else {
+        this.commitState({
+          kind: 'landscape',
+          phase: 'blocked',
+          error: i18n.t('orientation.fullscreenNoChange'),
+        });
+      }
+    } catch (error) {
+      if (shouldRequestLandscapeFullscreen(readViewportMetrics(this.mediaQuery))) {
+        this.commitState({
+          kind: 'landscape',
+          phase: 'blocked',
+          error: i18n.t('orientation.fullscreenError', { error: getErrorMessage(error) }),
+        });
+      }
+    }
+    this.updateState();
+  }
+
+  private async requestDocumentFullscreen(): Promise<void> {
+    if (document.fullscreenElement) {
+      return;
+    }
+    const root = document.documentElement;
+    if (typeof root?.requestFullscreen !== 'function') {
+      throw new Error(i18n.t('orientation.fullscreenUnavailable'));
+    }
+    await root.requestFullscreen();
   }
 
   private updateState(): void {
     if (this.destroyed) {
       return;
     }
-    const shouldPrompt = shouldPromptLandscape(readViewportMetrics(this.mediaQuery));
-    if (!shouldPrompt) {
+    const viewport = readViewportMetrics(this.mediaQuery);
+    if (shouldPromptLandscape(viewport)) {
+      if (this.dismissedInPortrait) {
+        this.commitState({ kind: 'hidden' });
+      } else if (this.state.kind !== 'portrait') {
+        this.commitState({ kind: 'portrait', error: null });
+      } else {
+        this.refreshLabels();
+      }
+      return;
+    }
+
+    this.dismissedInPortrait = false;
+    if (shouldRequestLandscapeFullscreen(viewport)) {
+      if (document.fullscreenElement) {
+        this.commitState({ kind: 'landscape', phase: 'fullscreen' });
+      } else if (this.state.kind === 'landscape') {
+        if (this.state.phase === 'fullscreen') {
+          this.commitState({
+            kind: 'landscape',
+            phase: 'blocked',
+            error: i18n.t('orientation.fullscreenExited'),
+          });
+        } else {
+          this.refreshLabels();
+        }
+      } else {
+        void this.requestLandscapeFullscreen();
+      }
+      return;
+    }
+
+    if (this.state.kind !== 'hidden') {
       this.dismissedInPortrait = false;
+      this.commitState({ kind: 'hidden' });
     }
+  }
 
-    const nextActive = shouldPrompt && !this.dismissedInPortrait;
-    const changed = nextActive !== this.active;
-    this.active = nextActive;
-
+  private commitState(nextState: OrientationPresentation): void {
+    const wasActive = this.isActive();
+    this.state = nextState;
+    const active = this.isActive();
     if (this.root) {
-      this.root.hidden = !nextActive;
-      this.root.setAttribute('aria-hidden', String(!nextActive));
+      this.root.hidden = !active;
+      this.root.setAttribute('aria-hidden', String(!active));
+      this.root.classList.toggle('orientation-guard-landscape', nextState.kind === 'landscape');
     }
+    this.refreshLabels();
 
-    if (changed) {
-      this.onActiveChange?.(nextActive);
+    if (wasActive !== active) {
+      this.onActiveChange?.(active);
     }
   }
 }
